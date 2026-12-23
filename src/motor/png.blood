@@ -1,0 +1,99 @@
+// Codificador PNG rápido (RGB8, filtro promedio y deflate nivel 1) para fotogramas opacos.
+namespace motor.png
+
+/// 8 bytes de firma + 13 de IHDR + 3 cabeceras/CRC de bloque (IHDR, IDAT, IEND).
+priv const MARCO_PNG: u64 = 8 + 13 + 3 * 12
+
+priv fn empuja32(mut sal: Vec<u8>, v: u64) {
+    sal.push((v >> 24).to_u8())
+    sal.push((v >> 16).to_u8())
+    sal.push((v >> 8).to_u8())
+    sal.push(v.to_u8())
+}
+
+priv fn bloque(mut sal: Vec<u8>, nombre: [u8; 4], datos: [u8]) {
+    empuja32(mut sal, datos.len())
+    let inicio = sal.len()
+    sal.push_bytes(nombre)
+    sal.push_bytes(datos)
+    let crc = std.hash.crc32(sal.view_of()[inicio..sal.len()])
+    empuja32(mut sal, crc.to_u64())
+}
+
+/// Resta byte a byte (en módulo 256) los tres canales RGB empaquetados en los 24 bits bajos.
+@inline
+@overflow(wrap)
+priv fn resta_rgb(c: u32, pred: u32) -> u32 {
+    let rb = ((c & 0x00ff_00ffu32) + 0x0100_0100u32 - (pred & 0x00ff_00ffu32)) & 0x00ff_00ffu32
+    let g = ((c & 0x0000_ff00u32) + 0x0001_0000u32 - (pred & 0x0000_ff00u32)) & 0x0000_ff00u32
+    rb | g
+}
+
+/// Convierte RGBA8 opaco a filas RGB8 con filtro promedio (tipo 3).
+/// Devuelve un byte de holgura al final para escribir los 3 canales de cada píxel con un solo acceso de 32 bits.
+@overflow(wrap)
+priv fn filtra_promedio(pixeles: [u8], ancho: u64, alto: u64) -> Vec<u8> {
+    let fila_in = ancho * 4
+    let fila_out = ancho * 3 + 1
+    let sal: Vec<u8> = Vec.filled(alto * fila_out + 1, 0)
+    let dst = sal.view_of_mut()
+    for y in 0..alto {
+        let s0 = y * fila_in
+        let d0 = y * fila_out
+        dst[d0] = 3
+        if y == 0 {
+            let pr = std.bytes.load_u32_le(pixeles, s0)
+            std.bytes.store_u32_le_slice(mut dst, d0 + 1, pr)
+            let si = s0 + 4
+            let di = d0 + 4
+            let fin = s0 + fila_in
+            while si < fin {
+                let c = std.bytes.load_u32_le(pixeles, si)
+                let avg = (pr >> 1) & 0x7f7f_7f7fu32
+                std.bytes.store_u32_le_slice(mut dst, di, resta_rgb(c, avg))
+                pr = c
+                si += 4; di += 3
+            }
+        } else {
+            let u0 = s0 - fila_in
+            let pr = std.bytes.load_u32_le(pixeles, s0)
+            let up0 = std.bytes.load_u32_le(pixeles, u0)
+            std.bytes.store_u32_le_slice(mut dst, d0 + 1, resta_rgb(pr, (up0 >> 1) & 0x7f7f_7f7fu32))
+            let si = s0 + 4
+            let ui = u0 + 4
+            let di = d0 + 4
+            let fin = s0 + fila_in
+            while si < fin {
+                let c = std.bytes.load_u32_le(pixeles, si)
+                let up = std.bytes.load_u32_le(pixeles, ui)
+                let avg = (pr & up) + (((pr ^ up) >> 1) & 0x7f7f_7f7fu32)
+                std.bytes.store_u32_le_slice(mut dst, di, resta_rgb(c, avg))
+                pr = c
+                si += 4; ui += 4; di += 3
+            }
+        }
+    }
+    sal
+}
+
+/// Codifica una imagen RGBA8 opaca en PNG RGB8 sin clonar el búfer de píxeles.
+pub fn codifica_rgb(ancho: u32, alto: u32, pixeles: [u8]) -> Vec<u8> fails { image.Error } {
+    if ancho == 0 || alto == 0 { fail image.Error.Malformed }
+    let w = ancho.to_u64()
+    let h = alto.to_u64()
+    if w * h > image.MAX_RASTER_PIXELS { fail image.Error.PixelLimit { w: ancho, h: alto } }
+    if pixeles.len() != w * h * 4 { fail image.Error.Malformed }
+    let filas = filtra_promedio(pixeles, w, h)
+    let comprimido = std.compress.deflate.deflate_zlib_level(filas.view_of()[0..filas.len() - 1], 1)
+    let sal: Vec<u8> = Vec.with_capacity_u8(comprimido.len() + MARCO_PNG)
+    sal.push_bytes(b"\x89PNG\r\n\x1a\n")
+    let ihdr = [0u8; 13]
+    std.bytes.store_u32_le_slice(mut ihdr, 0, ancho.swap_bytes())
+    std.bytes.store_u32_le_slice(mut ihdr, 4, alto.swap_bytes())
+    ihdr[8] = 8
+    ihdr[9] = 2
+    bloque(mut sal, b"IHDR", ihdr)
+    bloque(mut sal, b"IDAT", comprimido.view_of())
+    bloque(mut sal, b"IEND", [])
+    sal
+}

@@ -1,0 +1,40 @@
+// Las medidas de imagen, con series hechas a mano.
+namespace motor
+
+/// Un recorte liso de `w` por `h`.
+priv fn liso(w: u32, h: u32, v: u8) -> Vec<u8> { Vec.filled((w * h * 4).to_u64(), v) }
+
+test "lo que cambia a ritmo constante no tiembla" {
+    let t = tiembla([liso(40, 8, 10), liso(40, 8, 20), liso(40, 8, 30), liso(40, 8, 40)], 40, 8)
+    assert t.media == 0.0
+    assert t.alto == 0.0
+    assert t.peores.len() == 0
+}
+
+test "lo que va y vuelve tiembla, y se dice dónde" {
+    let raro = liso(70, 40, 100)
+    // un punto dentro de la segunda celda de la primera fila
+    for k in 0u64..3 { raro[(5 * 70 + 40) * 4 + k] = 160 }
+    let t = tiembla([liso(70, 40, 100), raro, liso(70, 40, 100)], 70, 40)
+    assert std.f32.abs(t.media - 120.0 / 2.449490 / (70.0 * 40.0)) < 0.0001
+    // un píxel de 2800 no llega a uno de cada mil
+    assert t.alto == 0.0
+    assert t.peores.len() == 1
+    assert t.peores[0].caja == Caja { x0: 32, y0: 0, x1: 64, y1: 32 }
+    // si salta entero, el valor alto es el del salto
+    let u = tiembla([liso(8, 8, 100), liso(8, 8, 110), liso(8, 8, 100)], 8, 8)
+    assert std.f32.abs(u.alto - 20.0 / 2.449490) < 0.001
+    assert std.f32.abs(u.media - u.alto) < 0.001
+}
+
+test "la tira cabe en su ancho, ampliada o reducida" {
+    let p = monta_tira([liso(100, 50, 7), liso(100, 50, 9), liso(100, 50, 7)], 100, 50)
+    assert p.ancho == 1800 && p.alto == 600
+    assert p.pixeles[0] == 7
+    // debajo del fotograma del medio, su salto por seis
+    assert p.pixeles[(400u64 * 1800 + 900) * 4] == 9
+    assert p.pixeles[(400u64 * 1800 + 10) * 4] == 0
+    let g = monta_tira([liso(1920, 20, 7), liso(1920, 20, 7), liso(1920, 20, 7)], 1920, 20)
+    assert g.ancho == 480 * 3 && g.alto == 10
+    assert g.pixeles[0] == 7
+}

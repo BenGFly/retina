@@ -1,0 +1,112 @@
+// Se prueba el mismo bloque de palabras que se lee por dirección desde la gráfica.
+namespace motor
+
+test "sRGB: tramo lineal, cambio de curva y gris medio" {
+    assert lineal(0) == 0.0 && lineal(255) == 1.0
+    assert std.f32.abs(lineal(1) - 0.000303527) < 1.0e-7
+    assert std.f32.abs(lineal(10) - 0.00303527) < 1.0e-7
+    assert std.f32.abs(lineal(11) - 0.003346536) < 1.0e-7
+    assert std.f32.abs(lineal(128) - 0.2158605) < 1.0e-6
+}
+
+test "los niveles de color se promedian tras pasar a lineal y los de datos conservan los canales" {
+    let foto = image.Image { w: 2, h: 1, pixels: [0, 128, 255, 0, 255, 128, 0, 255] }
+    let c = piramide(foto, true)
+    assert c[0] == 2 && c[1] == 1 && c[2] == 1 && c[3] == 5 && c[4] == 9
+    assert (c[5] >> 16) == 14146 && c[6] == 65535
+    assert (c[9] & 65535) == 32768 && (c[9] >> 16) == 14146 && (c[10] & 65535) == 32768
+    assert (c[6] >> 16) == 0 && (c[8] >> 16) == 65535 && (c[10] >> 16) == 32768
+    let gris = piramide(image.Image { w: 1, h: 1, pixels: [128, 128, 128, 128] }, true)
+    assert (gris[5] & 65535) == 14146 && (gris[5] >> 16) == 32896
+    let d = piramide(foto, false)
+    assert d[3] == 5 && d[4] == 7 && d[5] == 0xFF8000 && d[6] == 0x0080FF
+    assert d[7] == 0x808080
+}
+
+test "mipmaps de 5 por 3 y de 1 por 5: cuenta también el último píxel" {
+    let foto = image.Image { w: 5, h: 3, pixels: Vec.filled(60, 0) }
+    foto.pixels[56] = 255
+    let d = piramide(foto, false)
+    assert d[2] == 2 && d[3] == 6 && d[4] == 21 && d[5] == 23
+    assert d[21] == 0 && d[22] == 34 && d[23] == 17
+    let columna = image.Image { w: 1, h: 5, pixels: Vec.filled(20, 0) }
+    columna.pixels[17] = 255
+    let c = piramide(columna, true)
+    assert c[2] == 2 && c[4] == 16 && c[5] == 20 && c.len() == 22
+    assert (c[20] >> 16) == 13107
+}
+
+test "mapa de un píxel y bordes por eje independientes" {
+    let d = piramide(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 255] }, false)
+    assert d.len() == 5 && d[2] == 0 && d[3] == 4 && d[4] == 0x030201
+    let normal = Textura {}
+    let uv = Textura { u: .Sujeta, v: .Espejo }
+    let vu = Textura { u: .Espejo, v: .Sujeta }
+    assert bordes(normal) == 0 && bordes(uv) == 9 && bordes(vu) == 6
+}
+
+test "repetición, espejo y borde sujeto: vecinos a ambos lados y varias vueltas" {
+    let repite = [2u64, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0]
+    let espejo = [2u64, 2, 1, 0, 0, 1, 2, 2, 1, 0, 0]
+    let sujeta = [0u64, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2]
+    for k in 0..11 {
+        let i = k.to_i64() - 4
+        assert Borde.Repite.indice(i, 3) == repite[k]
+        assert Borde.Espejo.indice(i, 3) == espejo[k]
+        assert Borde.Sujeta.indice(i, 3) == sujeta[k]
+        assert Borde.Repite.indice(i, 1) == 0 && Borde.Espejo.indice(i, 1) == 0
+    }
+}
+
+test "las UV siguen a los vértices al unir una malla sencilla con otra de color" {
+    let a = formas.suelo(1.0, 1.0)
+    let b = formas.suelo(2.0, 2.0)
+    b.uv = [0.2f32, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+    b.vertices[3] = 16777215.0
+    formas.une(mut a, b)
+    assert a.uv.len() == 16 && a.uv[6] == 1.0 && a.uv[7] == 1.0
+    assert a.uv[8] == 0.2 && a.uv[15] == 0.9 && a.vertices[35] == 16777215.0
+    formas.une(mut a, formas.suelo(3.0, 3.0))
+    assert a.uv.len() == 24 && a.uv[20] == 1.0 && a.uv[21] == 0.0
+}
+
+test "no se confunde el color empaquetado con las coordenadas de una textura" {
+    let tela = Textura { imagen: 1 }
+    let m = Material { patron: .Vertices, mapa_base: tela }
+    comprueba_uv(m, true)?
+    comprueba_uv(Material { mapa_base: tela }, false)?
+    comprueba_uv(Material { patron: .Escamas }, false)?
+    let falta = try { comprueba_uv(m, false)?; false } catch { motor.gpu.Error { donde, .. } => std.text.contains(donde, "Malla.uv") }
+    assert falta
+}
+
+test "solo comparten el filtro los tres mapas del mismo tamaño y con los mismos bordes" {
+    let a = ImagenGpu { ancho: 5, alto: 3 }
+    let tabla: Vec<ImagenGpu> = [ImagenGpu {}, a, a, a, ImagenGpu { ancho: 3, alto: 5 }]
+    let t = Textura { imagen: 1, u: .Espejo, v: .Sujeta }
+    let m = Material { mapa_base: t, mapa_metal_rugosidad: t, mapa_normal: t }
+    m.mapa_metal_rugosidad.imagen = 2
+    m.mapa_normal.imagen = 3
+    m.mapa_emision.imagen = 4
+    assert filtro_comun(m, tabla)
+    m.mapa_base.imagen = 4
+    assert !filtro_comun(m, tabla)
+    m.mapa_base.imagen = 1
+    m.mapa_normal.u = .Repite
+    assert !filtro_comun(m, tabla)
+    m.mapa_normal.u = .Espejo
+    m.mapa_metal_rugosidad.v = .Espejo
+    assert !filtro_comun(m, tabla)
+    m.mapa_metal_rugosidad.v = .Sujeta
+    m.mapa_normal.imagen = 0
+    assert !filtro_comun(m, tabla)
+}
+
+test "asignar un mapa nuevo o cambiarlo de color a datos exige prepararlo primero" {
+    let tabla: Vec<ImagenGpu> = [ImagenGpu {}, ImagenGpu { color: 256 }]
+    let t = Textura { imagen: 1 }
+    assert dir_mapa(tabla, Textura {}, true)? == 0 && dir_mapa(tabla, t, true)? == 256
+    let mal_uso = try { let _ = dir_mapa(tabla, t, false)?; false } catch { motor.gpu.Error { .. } => true }
+    let falta = try { let _ = dir_mapa(tabla, Textura { imagen: 2 }, true)?; false } catch { motor.gpu.Error { .. } => true }
+    assert mal_uso && falta
+}

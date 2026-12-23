@@ -1,0 +1,43 @@
+#version 460
+// Laboratorio: resplandor, exposición, curva de película (AgX), viñeta y grano.
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform P {
+  uint64_t de, a, brillo; uvec2 rde, ra; uint modo; float fuerza, exposicion, contraste, saturacion, vineta, grano; uint semilla; vec3 tinte; float fundido;
+} pc;
+vec3 toma(uint64_t b, uvec2 r, vec2 uv) {
+  vec2 p = clamp(uv * vec2(r) - .5, vec2(0.), vec2(r) - 1.); uvec2 i = uvec2(p), j = min(i + 1u, r - 1u); vec2 f = p - vec2(i); Vec3s s = Vec3s(b);
+  return mix(mix(s.d[i.y * r.x + i.x], s.d[i.y * r.x + j.x], f.x), mix(s.d[j.y * r.x + i.x], s.d[j.y * r.x + j.x], f.x), f.y);
+}
+// Curva de película AgX con los contrastes de Blender (1 normal, 1.2 medio alto, 1.4 alto). Coeficientes ajustados
+// a su salida: error medio del 0,6 % y máximo del 8 % en colores extremos.
+float matiz(vec3 c) { float M = max(c.x, max(c.y, c.z)), d = max(M - min(c.x, min(c.y, c.z)), 1e-12); return (M == c.x ? (c.y - c.z) / d : M == c.y ? (c.z - c.x) / d + 2. : (c.x - c.y) / d + 4.) / 6.; }
+vec3 agx(vec3 v) {
+  v = (log2(max(mat3(0.544815, 0.140417, 0.0888104, 0.373787, 0.754138, 0.178872, 0.0813978, 0.105445, 0.732318) * v, 1e-10)) + 12.47393) / 25.; v = (v - .4) * pc.contraste + .4; v = mix(vec3(lum(v)), v, pc.saturacion);
+  v = max(mat3(1.32875, -0.0629764, -0.0249284, -0.0965033, 1.34844, -0.000788765, 0.0571391, 0.0172132, 1.32642) * exp2(clamp(v, -1., 1.) * 25. - 12.47393), 1e-10); float antes = matiz(v);
+  v = clamp((log2(v) + 12.47393) / 16.5, 0., 1.); vec3 x2 = v * v, x4 = x2 * x2;
+  v = 28.02145 * x4 * x2 + -76.57516 * x4 * v + 69.58227 * x4 + -19.49572 * x2 * v + -3.269171 * x2 + 2.717676 * v + -0.3377985; v = pow(max(v, 0.), vec3(2.4829));
+  // cada canal se comprime por su cuenta y eso tuerce el matiz: se devuelve parte del que tenía
+  float h = matiz(v); h += 0.5766 * (fract(antes - h + .5) - .5); float a = max(v.x, max(v.y, v.z)), b = min(v.x, min(v.y, v.z));
+  v = b + (a - b) * clamp(abs(fract(h + vec3(1., 2. / 3., 1. / 3.)) * 6. - 3.) - 1., 0., 1.);
+  return clamp(mat3(6.14571, -0.770812, -0.496903, -2.24889, 4.00619, -0.766771, -0.705737, -0.0736548, 4.4288) * v, 0., 1.);
+}
+void main() {
+  uvec2 p = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(p, pc.ra))) return; uint k = p.y * pc.ra.x + p.x; vec2 uv = (vec2(p) + .5) / vec2(pc.ra), t = 1. / vec2(pc.rde);
+  if (pc.modo == 0u) {   // encoge
+    vec3 c = .25 * toma(pc.de, pc.rde, uv); for (int i = 0; i < 4; i++) { vec2 s = vec2(i & 1, i >> 1) * 2. - 1.; c += .125 * toma(pc.de, pc.rde, uv + s * t) + .0625 * toma(pc.de, pc.rde, uv + 2. * s * t); }
+    Vec3s(pc.a).d[k] = min(c, vec3(400.));
+  } else if (pc.modo == 1u) {   // agranda y suma
+    vec3 c = .25 * toma(pc.de, pc.rde, uv); for (int i = 0; i < 4; i++) { vec2 s = vec2(i & 1, i >> 1) * 2. - 1.; c += .0625 * toma(pc.de, pc.rde, uv + s * t) + .125 * toma(pc.de, pc.rde, uv + (i < 2 ? vec2(s.x, 0.) : vec2(0., i == 2 ? 1. : -1.)) * t); }
+    Vec3s(pc.a).d[k] = mix(Vec3s(pc.a).d[k], c, .5);
+  } else {
+    vec3 c = Vec3s(pc.de).d[k]; if (pc.fuerza > 0.) c = mix(c, toma(pc.brillo, pc.rde, uv), pc.fuerza);
+    c = min(c, vec3(1e6));   // muy por encima del blanco: más allá se desborda y sale negro
+    vec2 q = (uv - .5) * vec2(float(pc.ra.x) / float(pc.ra.y), 1.); c *= pc.tinte * exp2(pc.exposicion) * mix(1., pow(1. / (1. + dot(q, q)), 2.), pc.vineta) * pc.fundido;
+    c = agx(c);
+    c = mix(12.92 * c, 1.055 * pow(max(c, 1e-8), vec3(1. / 2.4)) - .055, greaterThan(c, vec3(.0031308)));
+    uint s = mezcla(mezcla(p.x, p.y), pc.semilla); float g = a01(s) + a01(mezcla(s, 7u)) - 1.; float l = lum(c); c += g * (pc.grano * (.35 + 2. * l * (1. - l)) + 1. / 255.);
+    uvec3 b = uvec3(clamp(c, 0., 1.) * 255. + .5); Pixeles(pc.a).d[k] = b.x | (b.y << 8) | (b.z << 16) | 0xFF000000u;
+  }
+}

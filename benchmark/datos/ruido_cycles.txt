@@ -1,0 +1,2 @@
+./salida/calidad/y64/10145.png RMSE 5.15
+./salida/calidad/y64/10345.png RMSE 7.92

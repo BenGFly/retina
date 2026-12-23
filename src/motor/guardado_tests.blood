@@ -1,0 +1,57 @@
+namespace motor
+
+priv fn base_prueba_crudo() -> Claves {
+    Claves { escena: Clave { valor: 0x1234_5678_0000_0001 }, movimiento: 42 }
+}
+
+priv fn ejemplo_crudo(a: Ajustes, n: u32, pasos: bool, formato: FormatoCrudo) -> Vec<u8> {
+    let c = Camara { ojo: math.Vec3.Y, mira: math.Vec3.X, toma: 9, fov: 34.0, lente: 0.1, foco: 2.0 }
+    let v = Revelado { exposicion: -0.5, fundido: 0.9, tinte: math.Vec3.new(0.7, 0.8, 0.9) }
+    let f = FichaCrudo { fija: clave_para(base_prueba_crudo(), a, n, pasos).valor, dinamica: 23, pasos, vecinas: 46, camara: c, revelado: v }
+    let d: Vec<u8> = Vec.filled(CAB_CRUDO + bytes_crudo(a, pasos), 0)
+    d[CAB_CRUDO] = 77
+    let final = d.len() - 1
+    d[final] = 91
+    empaqueta_crudo(move d, a, n, f, formato)
+}
+
+test "crudo directo y Zstd conservan planos, pasos, cámara y revelado" {
+    let a = Ajustes { ancho: 33, alto: 9 }
+    for pasos in [false, true] {
+        for formato in [FormatoCrudo.Directo, FormatoCrudo.Zstd] {
+            let d = ejemplo_crudo(a, 7, pasos, formato)
+            let tam = bytes_crudo(a, pasos)
+            if formato == .Zstd { assert d.len() < tam } else { assert d.len() == tam + CAB_CRUDO }
+            let b = desempaqueta_crudo(move d, a, 7, base_prueba_crudo(), pasos)?
+            assert b.datos.len() == tam + b.desde && b.datos[b.desde] == 77 && b.datos[b.desde + tam - 1] == 91
+            assert b.ficha.pasos == pasos && b.ficha.dinamica == 23 && b.ficha.vecinas == 46
+            assert b.ficha.camara.toma == 9 && b.ficha.camara.lente == 0.1 && b.ficha.camara.foco == 2.0
+            assert b.ficha.revelado.exposicion == -0.5 && b.ficha.revelado.fundido == 0.9 && b.ficha.revelado.tinte.y == 0.8
+        }
+    }
+}
+
+priv fn rechaza_ficha(d: [u8], a: Ajustes, n: u32, pasos: bool, busca: str) -> bool {
+    let _ = lee_ficha(d, a, n, base_prueba_crudo(), pasos) catch { ErrorCrudo { que } => return que.contains(busca) }
+    false
+}
+
+test "crudo rechaza cortes, tamaño, n, clave, guía ausente, corrupción y versión antes de subir nada" {
+    let a = Ajustes { ancho: 17, alto: 7 }
+    let d = ejemplo_crudo(a, 7, false, .Directo)
+    assert rechaza_ficha(d.view_of()[0..13], a, 7, false, "cabecera")
+    assert rechaza_ficha(d.view_of()[0..d.len() - 1], a, 7, false, "cortados")
+    assert rechaza_ficha(d.view_of(), Ajustes { ancho: 7, alto: 17, ..a }, 7, false, "mide")
+    assert rechaza_ficha(d.view_of(), a, 8, false, "fotograma")
+    assert rechaza_ficha(d.view_of(), Ajustes { muestras: 10, ..a }, 7, false, "clave")
+    assert rechaza_ficha(d.view_of(), a, 7, true, "pasos")
+    d[CAB_CRUDO] = 78
+    assert rechaza_ficha(d.view_of(), a, 7, false, "dañado")
+    d[CAB_CRUDO] = 77
+    d[92] += 1
+    assert rechaza_ficha(d.view_of(), a, 7, false, "dañado")
+    d[4] = 2
+    assert rechaza_ficha(d.view_of(), a, 7, false, "versión")
+    let z = ejemplo_crudo(a, 7, true, .Zstd)
+    assert rechaza_ficha(z.view_of()[0..z.len() - 1], a, 7, true, "cortado")
+}

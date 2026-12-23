@@ -1,0 +1,8 @@
+.tools/
+.blood/
+salida/
+*.exe
+*.pdb
+*.spv
+package.lock.tmp
+escenas/

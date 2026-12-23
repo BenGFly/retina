@@ -1,0 +1,62 @@
+namespace anim
+
+priv fn cerca(a: f32, b: f32, e: f32) -> bool { std.f32.abs(a - b) <= e }
+
+test "una pista pasa por sus claves y no se sale de ellas" {
+    let c: Vec<Clave> = [Clave { t: 1.0, v: 2.0 }, Clave { t: 2.0, v: 6.0 }, Clave { t: 3.0, v: -1.0, paso: .Lineal }]
+    assert pista(c, 0.0) == 2.0
+    assert pista(c, 1.0) == 2.0
+    assert pista(c, 2.0) == 6.0
+    assert cerca(pista(c, 1.5), 4.0, 1.0e-5)
+    assert cerca(pista(c, 2.5), 2.5, 1.0e-5)
+    assert pista(c, 9.0) == -1.0
+}
+
+test "todos los pasos empiezan en 0 y acaban en 1" {
+    for p in [Paso.Suave, Paso.Lineal, Paso.Entra, Paso.Sale, Paso.Pasado, Paso.Corte] {
+        assert cerca(mezcla(p, 0.0), 0.0, 1.0e-5)
+        assert cerca(mezcla(p, 1.0), 1.0, 1.0e-5)
+    }
+}
+
+test "un recorrido pasa por sus puntos sin saltos" {
+    let a = math.Vec3.new(0.0, 0.0, 0.0)
+    let b = math.Vec3.new(1.0, 2.0, 0.0)
+    let c = math.Vec3.new(3.0, 0.0, 1.0)
+    let r: Vec<Punto> = [Punto { t: 0.0, p: a }, Punto { t: 1.0, p: b }, Punto { t: 1.5, p: c }]
+    assert recorrido(r, 1.0).distance(b) < 1.0e-5
+    assert recorrido(r, 0.9999).distance(recorrido(r, 1.0001)) < 0.01
+    assert recorrido(r, 5.0).distance(c) < 1.0e-5
+}
+
+test "el vaivén es continuo y no pasa de 1" {
+    let antes = vaiven(0.0, 3)
+    for i in 1..2000 {
+        let v = vaiven(i.to_f32() * 0.01, 3)
+        assert std.f32.abs(v) <= 1.0
+        assert std.f32.abs(v - antes) < 0.05
+        antes = v
+    }
+}
+
+test "la columna en reposo no mueve nada" {
+    let c = Columna { alto: 2.0 }
+    for y in [0.0f32, 0.7, 2.0, 2.4] {
+        let p = math.Vec3.new(0.3, y, -0.2)
+        assert c.en(y).transform_point3(p).distance(p) < 1.0e-4
+    }
+}
+
+test "al doblarse, la columna conserva su largo y su volumen" {
+    let c = Columna { alto: 2.0, hacia_x: 0.8, hacia_z: -0.3, estira: 1.2 }
+    let largo: f32 = 0.0
+    let antes = c.en(0.0).transform_point3(math.Vec3.ZERO)
+    for i in 1..=100 {
+        let y = i.to_f32() * 0.02
+        let p = c.en(y).transform_point3(math.Vec3.new(0.0, y, 0.0))
+        largo += p.distance(antes)
+        antes = p
+    }
+    assert cerca(largo, 2.4, 0.01)
+    assert cerca(std.f32.abs(c.en(1.0).matrix3().determinant()), 1.0, 1.0e-3)
+}

@@ -1,0 +1,141 @@
+namespace motor
+
+test "dos hebras no tienen un tramo entre ellas y se estrechan según la distancia" {
+    let m = Malla.vacia()
+    let a = m.hebra([math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y.scale(4.0)], 0.1, 0.02)
+    let b = m.hebra([math.Vec3.Z, math.Vec3.Z.add(math.Vec3.X)], 0.05, 0.05)
+    assert a == 0 && b == 3 && m.curvas && m.n_tramos() == 3 && m.n_triangulos() == 0
+    assert m.indices[0] == 0 && m.indices[1] == 1 && m.indices[2] == 3
+    assert m.vertices[3] == 0.1 && std.f32.abs(m.vertices[11] - 0.08) < 1e-6
+    assert m.vertices[19] == 0.02 && m.vertices[23] < 0.0 && m.vertices[31] == 0.0
+    comprueba_hebras(m)?
+}
+
+test "unir mechones conserva las dos expresiones y los pesos sin conectar las hebras" {
+    let m = Malla.vacia()
+    let a = Malla.vacia()
+    let _ = a.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.02, 0.01)
+    a.huesos = [0, 1]
+    a.pesos = [255, 255]
+    a.n_formas = 2
+    a.formas = [1, 0, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0]
+    formas.une(mut m, a)
+    formas.une(mut m, a)
+    comprueba_hebras(m)?
+    assert m.curvas && m.n_tramos() == 2 && m.indices[1] == 2
+    assert m.pesos.len() == 4 && m.huesos[3] == 1
+    assert m.formas.len() == 24 && m.formas[6] == 1 && m.formas[12] == 3 && m.formas[21] == 4
+}
+
+test "el tubo comparte el centro, los pesos y las expresiones de cada anillo" {
+    let m = Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.X, math.Vec3.X.add(math.Vec3.Y)], 0.02, 0.01)
+    m.huesos = [0, 1, 2]
+    m.pesos = [255, 255, 255]
+    m.n_formas = 1
+    m.formas = [1, 0, 0, 2, 0, 0, 3, 0, 0]
+    comprueba_hebras(m)?
+    let t = tubos(m)
+    let s = LADOS_PELO.to_u64()
+    assert t.n_vertices() == 3 * (s + 1) && t.n_triangulos() == 6 * s
+    assert t.huesos.len() == t.n_vertices() && t.formas.len() == 3 * t.n_vertices()
+    for i in 0..3 {
+        let centro = (s + 1) * i
+        assert t.punto(centro).distance(m.punto(i)) < 1.0e-6
+        for j in 1..=s {
+            let k = centro + j
+            assert std.f32.abs(t.punto(k).distance(m.punto(i)) - m.vertices[i * 8 + 3]) < 1.0e-6
+            assert t.huesos[k] == i.to_u32() && t.pesos[k] == 255 && t.formas[3 * k] == i.to_u32() + 1
+        }
+    }
+    for k in t.indices { assert k.to_u64() < t.n_vertices() }
+}
+
+test "absorción por melanina, por color y en ausencia de pigmento" {
+    let claro = datos_de_pelo(Pelo { melanina: 0.0 })
+    assert claro.base2.length() == 0.0 && claro.base.distance(math.Vec3.ONE) == 0.0
+    let rubio = datos_de_pelo(Pelo { melanina: 0.08 })
+    let negro = datos_de_pelo(Pelo { melanina: 0.92 })
+    assert rubio.base.x > negro.base.x && rubio.base2.z > rubio.base2.x
+    let rojo = datos_de_pelo(Pelo { melanina: 0.08, rojizo: 1.0 })
+    assert rojo.base.x > rubio.base.x
+    let directo = datos_de_pelo(Pelo { color: rubio.base })
+    assert directo.base2.distance(rubio.base2) < 1.0e-5
+    let mate = datos_de_pelo(Pelo { rugosidad: 0.6 })
+    assert mate.rugosidad > claro.rugosidad && mate.alcance.x == claro.alcance.x
+    let ancho = datos_de_pelo(Pelo { rugosidad_transversal: 0.8 })
+    assert ancho.rugosidad == claro.rugosidad && ancho.alcance.x > claro.alcance.x
+}
+
+test "el pelo, las texturas y el humo solo activan los bits que usan" {
+    let e = Escena.nueva()
+    assert funciones(e) == 0
+    let _ = e.material(Material { opacidad: 0.5 })
+    assert funciones(e) == ALFA
+    e.bruma.densidad = 0.08
+    assert funciones(e) == (ALFA | HUMO)
+    let m = Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.01, 0.0)
+    let _ = e.malla(m)
+    let _ = e.pelo(Pelo {})
+    assert funciones(e) == (ALFA | HUMO | PELO)
+    let _ = e.material(Material { patron: .Suelo, mapa_base: Textura { imagen: 1 } })
+    assert funciones(e) == (ALFA | HUMO | PELO | IMAGENES | SUELO)
+    let _ = e.material(Material { tela: math.Vec3.ONE })
+    assert funciones(e) == (ALFA | HUMO | PELO | IMAGENES | SUELO | TELA)
+    e.humos.push(Humo { centro: math.Vec3.ZERO, medio: math.Vec3.ONE, densidad: 0.5, color: math.Vec3.ONE })
+    assert funciones(e) == (ALFA | HUMO | PELO | IMAGENES | SUELO | TELA | CAJAS)
+    assert Patron.Suelo.numero() == 13
+}
+
+test "patrones, llama y mapa de emisión solo activan los bits que usan" {
+    assert funciones_de(Material {}) == 0
+    assert funciones_de(Material { patron: .Madera }) == PATRONES_BASE
+    assert funciones_de(Material { relieve: 0.1 }) == PATRONES_BASE
+    assert funciones_de(Material { fino: true }) == FINO_LLAMA && funciones_de(Material { llama: true }) == FINO_LLAMA
+    assert funciones_de(Material { mapa_emision: Textura { imagen: 1 } }) == (IMAGENES | EMISION_MAPA)
+}
+
+test "la córnea usa máscara salvo cuando comparte objeto con otras caras" {
+    let e = Escena.nueva()
+    let k = e.material(Material { cristal: 1.0, sin_sombra: true })
+    let m = e.malla(formas.suelo(1.0, 1.0))
+    assert funciones(e) == SIN_SOMBRA
+    e.mallas[m].mats = [k, k]
+    assert funciones(e) == (SIN_SOMBRA | CORNEA_MIXTA)
+}
+
+test "un tramo inválido se rechaza antes de construir la aceleración" {
+    let m = Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.02, 0.01)
+    m.indices[0] = 1
+    let mal = try { comprueba_hebras(m)?; false } catch { gpu.Error { .. } => true }
+    assert mal
+    m.indices[0] = 0
+    m.vertices[3] = -1.0
+    let radio = try { comprueba_hebras(m)?; false } catch { gpu.Error { .. } => true }
+    assert radio
+    m.vertices[3] = 0.02
+    m.vertices[7] = 1.0
+    assert try { comprueba_hebras(m)?; false } catch { gpu.Error { .. } => true }
+    m.vertices[7] = 0.0
+    m.vertices[15] = 1.0
+    assert try { comprueba_hebras(m)?; false } catch { gpu.Error { .. } => true }
+}
+
+test "las hebras rechazan huesos ausentes y materiales de triángulo" {
+    let m = Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.02, 0.01)
+    m.huesos = [0, 0x100]
+    m.pesos = [255, 255]
+    let o = Objeto { malla: 0, material: 0, huesos: [math.Transform.IDENTITY] }
+    assert try { comprueba_postura(m, o)?; false } catch { gpu.Error { .. } => true }
+    o.huesos.push(math.Transform.IDENTITY)
+    comprueba_postura(m, o)?
+    let f = Material { pelo: .Some(Pelo {}) }
+    comprueba_fibra(f, true)?
+    assert try { comprueba_fibra(f, false)?; false } catch { gpu.Error { .. } => true }
+    assert try { comprueba_fibra(Material {}, true)?; false } catch { gpu.Error { .. } => true }
+    f.opacidad = 0.4
+    assert try { comprueba_fibra(f, true)?; false } catch { gpu.Error { .. } => true }
+}

@@ -1,0 +1,138 @@
+// Las direcciones de Vulkan cambian entre procesos. La parte fija identifica los datos que se suben al arrancar.
+// La parte variable recoge los mismos bytes que se mandan al trazador, salvo punteros y relleno.
+// Es una clave de caché de 64 bits, no una firma de autenticidad.
+namespace motor
+
+@derive(Copy)
+priv struct Clave { valor: u64 = 0x4341_4E44_494C_0001 }
+
+@inline
+priv fn Clave.dato(mut h: Clave, x: u64) {
+    h.valor = std.hash.wymix(h.valor ^ x, 0xA076_1D64_78BD_642F).wrapping_add(0xE703_7ED1_A0B4_28DB)
+}
+
+@inline
+priv fn Clave.par(mut h: Clave, a: u32, b: u32) {
+    h.dato(a.to_u64() | (b.to_u64() << 32))
+}
+
+// La longitud separa listas contiguas. Leemos pares de palabras sin fabricar una copia en bytes de cada malla.
+priv fn Clave.enteros(mut h: Clave, v: [u32]) {
+    h.dato(v.len())
+    for i in 0..v.len() / 2 { h.par(v[2 * i], v[2 * i + 1]) }
+    if v.len() % 2 != 0 { h.dato(v[v.len() - 1].to_u64()) }
+}
+
+priv fn Clave.reales(mut h: Clave, v: [f32]) {
+    h.dato(v.len())
+    for i in 0..v.len() / 2 { h.par(std.f32.to_bits(v[2 * i]), std.f32.to_bits(v[2 * i + 1])) }
+    if v.len() % 2 != 0 { h.dato(std.f32.to_bits(v[v.len() - 1]).to_u64()) }
+}
+
+priv fn Clave.bytes(mut h: Clave, v: [u8]) {
+    h.dato(v.len())
+    h.valor = std.hash.wyhash(v, h.valor)
+}
+
+/// La mezcla, el revelado y la limpieza se ejecutan después de guardar. Solo los pasos dependen de movimiento.spv.
+@derive(Copy)
+priv struct Claves { escena: Clave, movimiento: u64 }
+
+priv fn claves_de(e: Escena, spv: Shaders, opciones: u32) -> Claves {
+    let h = Clave {}
+    // Los bits resueltos ya incluyen si la máquina usa tubos o barridas y si el filtrado es directo o de Vulkan.
+    // Las funciones que añade adapta dependen del historial de edición. Sus valores efectivos
+    // se leen con cada material y cada instante, también al abrir en un proceso nuevo.
+    h.dato((opciones & (0xFFFF_FFFF ^ ADAPTABLES)).to_u64())
+    h.bytes(spv.trazador.view_of())
+    h.bytes(spv.piel.view_of())
+    h.par(e.panorama.ancho, e.panorama.alto)
+    h.enteros(e.panorama.pixeles.view_of())
+    h.dato(e.imagenes.len())
+    for foto in e.imagenes {
+        h.par(foto.w, foto.h)
+        h.bytes(foto.pixels.view_of())
+    }
+    h.dato(e.mallas.len())
+    for m in e.mallas {
+        h.dato(if m.curvas { 1 } else { 0 })
+        h.reales(m.vertices.view_of())
+        h.enteros(m.indices.view_of())
+        h.reales(m.uv.view_of())
+        h.enteros(m.mats.view_of())
+        h.enteros(m.huesos.view_of())
+        h.enteros(m.pesos.view_of())
+        h.par(m.n_formas, std.f32.to_bits(m.escala_formas))
+        h.enteros(m.formas.view_of())
+    }
+    h.dato(e.objetos.len())
+    for o in e.objetos {
+        h.dato(o.malla)
+        h.dato(o.huesos.len())
+        h.dato(o.pesos_formas.len())
+    }
+    Claves { escena: h, movimiento: std.hash.wyhash(spv.movimiento.view_of(), 0) }
+}
+
+priv fn clave_para(c: Claves, a: Ajustes, n: u32, pasos: bool) -> Clave {
+    let h = c.escena
+    h.par(a.ancho, a.alto)
+    h.par(a.trozos, a.muestras)
+    h.par(a.rebotes, a.rebotes_humo)
+    h.par(a.cristal, std.f32.to_bits(a.tope))
+    h.par(std.f32.to_bits(a.fps), std.f32.to_bits(a.obturador))
+    h.par(n, if a.semilla_fija { 1 } else { 0 })
+    if pasos { h.dato(c.movimiento) }
+    h
+}
+
+// Bloque inicializado de palabras de 4 bytes, alineado a 8. Solo se llama sobre zonas de subida ya escritas.
+priv fn Clave.tramo(mut h: Clave, p: u64, tam: u64) needs { std.Unsafe } {
+    assert p % 8 == 0 && tam % 4 == 0
+    h.dato(tam)
+    for i in 0..tam / 8 { h.dato(motor.nativo.lee_u64(p + i * 8)) }
+    if tam % 8 != 0 { h.dato(motor.nativo.lee_u32(p + tam - 4).to_u64()) }
+}
+
+/// Mismo reparto que escribe_instante. Los campos de 64 bits de Toma son direcciones, también en el filtro directo.
+priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, pesos: u64, luces: u32) needs { std.Unsafe } {
+    h.tramo(p + 64, 192)
+    h.tramo(p + 264, 24)
+    h.tramo(p + 296, 12)
+    let faroles = motor.nativo.lee_u32(p + 296).to_u64()
+    assert TAM_TOMA + 32 * faroles <= r.vk
+    h.tramo(p + TAM_TOMA, 32 * faroles)
+    h.dato(e.camara.toma.to_u64())
+    for i in 0..e.objetos.len() {
+        h.tramo(p + r.vk + 64 * i, 56)   // transformación, máscara y marcas, sin la dirección de la aceleración
+        h.tramo(p + r.insts + 48 * i + 32, 8)
+        h.dato(e.objetos[i].malla)
+    }
+    let nm = e.materiales.len()
+    h.tramo(p + r.mats, nm * 112)
+    let q = p + r.mats + nm * 112
+    if (r.opciones & IMAGENES) != 0 {
+        for m in e.materiales {
+            // En lugar de las direcciones de las fotos usamos sus índices en la escena.
+            h.par(m.mapa_base.imagen, m.mapa_metal_rugosidad.imagen)
+            h.par(m.mapa_normal.imagen, m.mapa_emision.imagen)
+            h.tramo(q + 32, 8)
+            q += 40
+        }
+    }
+    if (r.opciones & ALFA) != 0 { h.tramo(q, 8 * nm) }
+    h.tramo(p + r.huesos, 48 * huesos)
+    h.tramo(p + r.formas, 4 * pesos)
+    h.tramo(p + r.humos, 96 * e.humos.len())
+    h.tramo(p + r.luces, 72 * luces.to_u64())
+}
+
+/// Dos cámaras, dos listas de transformaciones sin direcciones y los huesos y expresiones de ambos lados.
+priv fn clave_vecinas(p: u64, objetos: u64, huesos: u64, formas: u64, nh: u64, np: u64) -> u64 needs { std.Unsafe } {
+    let h = Clave {}
+    h.tramo(p, CAMARAS)
+    for i in 0..2 * objetos { h.tramo(p + CAMARAS + i * 64, 48) }
+    h.tramo(p + huesos, 2 * nh * 48)
+    h.tramo(p + formas, 2 * np * 4)
+    h.valor
+}

@@ -1,0 +1,83 @@
+// Limpieza de ruido con Open Image Denoise, directamente sobre la memoria de la gráfica.
+namespace motor.limpia
+
+@derive(Copy)
+pub struct Limpiador {
+    disp: u64
+    pre_albedo: u64
+    pre_normal: u64
+    filtro: u64
+    ejecuta: u64
+    error: u64
+}
+
+priv fn mira(l: Limpiador, donde: str) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let c = motor.nativo.Llama.a2(l.error, l.disp, 0)
+    if c != 0 { fail motor.gpu.Error { donde: "limpiador de ruido: $donde", codigo: c } }
+}
+
+/// Monta los filtros sobre un búfer exportable con cuatro planos seguidos de `ancho*alto`
+/// colores: imagen, albedo, normal y resultado.
+pub fn Limpiador.abre(mut g: motor.gpu.Gpu, b: motor.gpu.Bufer, ancho: u32, alto: u32) -> Limpiador
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let windows = std.os.target() is .Windows
+    let dll = motor.nativo.Win.carga_dll(if windows { c"OpenImageDenoise.dll" } else { c"libOpenImageDenoise.so.2" })
+    if dll == 0 { fail motor.gpu.Error { donde: "falta la biblioteca OpenImageDenoise en el PATH (en Linux, LD_LIBRARY_PATH)", codigo: 0 } }
+    let z = motor.nativo.Zona.nueva(4096)
+    let nuevo = motor.nativo.Win.busca(dll, c"oidnNewDevice")
+    let error = motor.nativo.Win.busca(dll, c"oidnGetDeviceError")
+    let pon = motor.nativo.Win.busca(dll, c"oidnSetFilterImage")
+    let filtro_f = motor.nativo.Win.busca(dll, c"oidnNewFilter")
+    let bool_f = motor.nativo.Win.busca(dll, c"oidnSetFilterBool")
+    let int_f = motor.nativo.Win.busca(dll, c"oidnSetFilterInt")
+    let listo = motor.nativo.Win.busca(dll, c"oidnCommitFilter")
+    let disp = motor.nativo.Llama.r1(nuevo, 3)
+    if disp == 0 { fail motor.gpu.Error { donde: "el limpiador no encuentra CUDA", codigo: 0 } }
+    let _ = motor.nativo.Llama.a1(motor.nativo.Win.busca(dll, c"oidnCommitDevice"), disp)
+    let l = Limpiador { disp, pre_albedo: 0, pre_normal: 0, filtro: 0, ejecuta: motor.nativo.Win.busca(dll, c"oidnExecuteFilter"), error }
+    mira(l, "abrir")?
+    let asa = g.asa(b)?
+    // Con memoria dedicada (`1 << 3`) o sin ella, OIDN admite el asa opaca de Windows (`1 << 2`).
+    // En Linux es un descriptor de archivo (`1 << 0`) y la función no lleva nombre: el último argumento sobra.
+    let mem = if windows { motor.nativo.Llama.r5(motor.nativo.Win.busca(dll, c"oidnNewSharedBufferFromWin32Handle"), disp, 4, asa, 0, b.tam) }
+        else { motor.nativo.Llama.r5(motor.nativo.Win.busca(dll, c"oidnNewSharedBufferFromFD"), disp, 1, asa, b.tam, 0) }
+    mira(l, "compartir memoria")?
+    let w = ancho.to_u64()
+    let h = alto.to_u64()
+    let plano = w * h * 12
+    let color = z.texto("color")
+    let albedo = z.texto("albedo")
+    let normal = z.texto("normal")
+    let output = z.texto("output")
+    let hdr = z.texto("hdr")
+    let limpio = z.texto("cleanAux")
+    let calidad = z.texto("quality")
+    let rt = z.texto("RT")
+    l.pre_albedo = motor.nativo.Llama.r2(filtro_f, disp, rt)
+    let _ = motor.nativo.Llama.a9(pon, l.pre_albedo, albedo, mem, 3, w, h, plano, 0, 0)
+    let _ = motor.nativo.Llama.a9(pon, l.pre_albedo, output, mem, 3, w, h, plano, 0, 0)
+    let _ = motor.nativo.Llama.a1(listo, l.pre_albedo)
+    l.pre_normal = motor.nativo.Llama.r2(filtro_f, disp, rt)
+    let _ = motor.nativo.Llama.a9(pon, l.pre_normal, normal, mem, 3, w, h, plano * 2, 0, 0)
+    let _ = motor.nativo.Llama.a9(pon, l.pre_normal, output, mem, 3, w, h, plano * 2, 0, 0)
+    let _ = motor.nativo.Llama.a1(listo, l.pre_normal)
+    l.filtro = motor.nativo.Llama.r2(filtro_f, disp, rt)
+    let _ = motor.nativo.Llama.a9(pon, l.filtro, color, mem, 3, w, h, 0, 0, 0)
+    let _ = motor.nativo.Llama.a9(pon, l.filtro, albedo, mem, 3, w, h, plano, 0, 0)
+    let _ = motor.nativo.Llama.a9(pon, l.filtro, normal, mem, 3, w, h, plano * 2, 0, 0)
+    let _ = motor.nativo.Llama.a9(pon, l.filtro, output, mem, 3, w, h, plano * 3, 0, 0)
+    let _ = motor.nativo.Llama.a3(bool_f, l.filtro, hdr, 1)
+    let _ = motor.nativo.Llama.a3(bool_f, l.filtro, limpio, 1)
+    let _ = motor.nativo.Llama.a3(int_f, l.filtro, calidad, 6)
+    let _ = motor.nativo.Llama.a1(listo, l.filtro)
+    mira(l, "preparar filtros")?
+    l
+}
+
+/// Limpia la imagen. Devuelve el control cuando el resultado ya está en la gráfica.
+pub fn Limpiador.pasa(l: Limpiador) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_albedo)
+    let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_normal)
+    let _ = motor.nativo.Llama.a1(l.ejecuta, l.filtro)
+    mira(l, "limpiar")?
+}

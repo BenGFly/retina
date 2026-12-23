@@ -1,0 +1,147 @@
+// Las fotos se descodifican una vez. Al subirlas se preparan solo los usos pedidos:
+// una misma foto puede llevar colores sRGB en un material y datos lineales en otro.
+namespace motor
+
+pub struct ErrorTextura { pub que: str }
+
+priv fn error_imagen(tipo: str, err: image.Error) -> ErrorTextura {
+    let causa = match err {
+        .Malformed => "imagen dañada o incompleta"
+        .Unsupported => "formato o variante que el paquete image no admite"
+        .PixelLimit { w, h } => "imagen de ${w}×${h} por encima del límite de píxeles de image"
+    }
+    ErrorTextura { que: "no se puede descodificar $tipo: $causa" }
+}
+
+pub fn descodifica(b: [u8], tipo: str) -> image.Image fails { ErrorTextura } {
+    if tipo == "image/png" {
+        return image.png_decode(b, image.Caps.default(), .Libpng) catch { err => fail error_imagen("PNG", err) }
+    }
+    if tipo == "image/jpeg" {
+        return image.jpeg_decode_with(b, image.Caps.default(), image.JpegOptions {}) catch { err => fail error_imagen("JPEG", err) }
+    }
+    fail ErrorTextura { que: "tipo de imagen no admitido: $tipo (se admite PNG o JPEG)" }
+}
+
+priv fn Borde.numero(b: Borde) -> u32 {
+    match b { .Repite => 0, .Sujeta => 1, .Espejo => 2 }
+}
+
+/// Vecino de un texel al dibujar, por ejemplo, las normales a partir de alturas.
+/// Como en la gráfica, en espejo el último texel se repite al cambiar de sentido.
+pub fn Borde.indice(b: Borde, i: i64, tam: u32) -> u64 {
+    let n = tam.to_i64()
+    assert n > 0
+    if b == .Sujeta { return std.num.clamp(i, 0, n - 1).to_u64() }
+    let periodo = if b == .Espejo { n * 2 } else { n }
+    let x = i % periodo
+    if x < 0 { x += periodo }
+    (if x < n { x } else { periodo - 1 - x }).to_u64()
+}
+
+/// Cuatro bits por mapa, dos por eje. Ver eje() en materiales/texturas.glsl.
+priv fn bordes(t: Textura) -> u32 { t.u.numero() | (t.v.numero() << 2) }
+
+priv fn lineal(c: u8) -> f32 {
+    let x = c.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+// Cada píxel de destino cubre w/nw por h/nh píxeles del anterior. Medimos el solape
+// en unidades de 1/nw y 1/nh para no perder la última fila ni la columna en tamaños impares.
+priv fn reduce(mut d: Vec<u32>, inicio: u64, w: u64, h: u64, nw: u64, nh: u64, color: bool) {
+    let area = w * h
+    let paso: u64 = if color { 2 } else { 1 }
+    for y in 0..nh {
+        let y0 = y * h
+        let y1 = y0 + h
+        for x in 0..nw {
+            let x0 = x * w
+            let x1 = x0 + w
+            let r: u64 = 0
+            let g: u64 = 0
+            let b: u64 = 0
+            let a: u64 = 0
+            for j in (y0 / nh)..((y1 + nh - 1) / nh) {
+                let dy = std.num.min(y1, (j + 1) * nh) - std.num.max(y0, j * nh)
+                for i in (x0 / nw)..((x1 + nw - 1) / nw) {
+                    let dx = std.num.min(x1, (i + 1) * nw) - std.num.max(x0, i * nw)
+                    let peso = dx * dy
+                    let k = inicio + (j * w + i) * paso
+                    let p = d[k]
+                    if color {
+                        r += (p & 65535).to_u64() * peso
+                        g += (p >> 16).to_u64() * peso
+                        let ba = d[k + 1]
+                        b += (ba & 65535).to_u64() * peso
+                        a += (ba >> 16).to_u64() * peso
+                    } else {
+                        r += (p & 255).to_u64() * peso
+                        g += ((p >> 8) & 255).to_u64() * peso
+                        b += (p >> 16).to_u64() * peso
+                    }
+                }
+            }
+            let rojo = ((r + area / 2) / area).to_u32()
+            let verde = ((g + area / 2) / area).to_u32()
+            let azul = ((b + area / 2) / area).to_u32()
+            if color {
+                d.push(rojo | (verde << 16))
+                d.push(azul | (((a + area / 2) / area).to_u32() << 16))
+            } else {
+                d.push(rojo | (verde << 8) | (azul << 16))
+            }
+        }
+    }
+}
+
+/// Cabecera: ancho, alto, índice del último nivel y posición de cada nivel en palabras de 32 bits.
+/// Color en RGBA de 16 bits lineales. El alfa ocupa los bits libres junto al azul y
+/// no pasa por la curva sRGB. Los mapas de datos se guardan en RGB de 8 bits.
+priv fn piramide(foto: image.Image, color: bool) -> Vec<u32> {
+    let w = foto.w.to_u64()
+    let h = foto.h.to_u64()
+    let niveles: u64 = 1
+    let n = w * h
+    while w > 1 || h > 1 {
+        w = std.num.max(w / 2, 1)
+        h = std.num.max(h / 2, 1)
+        niveles += 1
+        n += w * h
+    }
+    let paso: u64 = if color { 2 } else { 1 }
+    let d: Vec<u32> = Vec.with_capacity(3 + niveles + n * paso)
+    d.push(foto.w)
+    d.push(foto.h)
+    d.push((niveles - 1).to_u32())
+    for _ in 0..niveles { d.push(0) }
+    w = foto.w.to_u64()
+    h = foto.h.to_u64()
+    d[3] = d.len().to_u32()
+    let tabla: Vec<u32> = []
+    if color {
+        for i in 0..256 { tabla.push((lineal(i.to_u8()) * 65535.0 + 0.5).to_u32()) }
+    }
+    for i in 0..w * h {
+        let r = foto.pixels[i * 4]
+        let g = foto.pixels[i * 4 + 1]
+        let b = foto.pixels[i * 4 + 2]
+        if color {
+            d.push(tabla[r.to_u64()] | (tabla[g.to_u64()] << 16))
+            let alfa = foto.pixels[i * 4 + 3].to_u32() * 257
+            d.push(tabla[b.to_u64()] | (alfa << 16))
+        } else {
+            d.push(r.to_u32() | (g.to_u32() << 8) | (b.to_u32() << 16))
+        }
+    }
+    for i in 1..niveles {
+        let nw = std.num.max(w / 2, 1)
+        let nh = std.num.max(h / 2, 1)
+        let anterior = d[2 + i].to_u64()
+        d[3 + i] = d.len().to_u32()
+        reduce(mut d, anterior, w, h, nw, nh, color)
+        w = nw
+        h = nh
+    }
+    d
+}

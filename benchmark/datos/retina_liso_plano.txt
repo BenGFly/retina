@@ -1,0 +1,14 @@
+NVIDIA GeForce RTX 5070 | 2592x1080 | 64 muestras | 6690030 triángulos | 1025 MB en la gráfica
+leer 1167 ms, subir 1150 ms
+F140 trazado 341.2004 limpieza 153.57619 revelado 2.781184 motor 525.5514 png 131 todo 656 ms
+F141 trazado 315.51083 limpieza 152.9034 revelado 2.40384 motor 492.58118 png 108 todo 600 ms
+F142 trazado 311.10648 limpieza 153.1413 revelado 1.889888 motor 488.10028 png 114 todo 602 ms
+F143 trazado 307.3577 limpieza 152.5086 revelado 2.359488 motor 484.164 png 116 todo 600 ms
+F144 trazado 306.40622 limpieza 152.9733 revelado 1.89632 motor 485.0361 png 122 todo 607 ms
+F145 trazado 307.88644 limpieza 157.237 revelado 2.121504 motor 490.0162 png 112 todo 602 ms
+F146 trazado 314.36768 limpieza 155.1015 revelado 2.191744 motor 492.481 png 117 todo 610 ms
+F147 trazado 311.6337 limpieza 153.0061 revelado 2.903072 motor 490.0267 png 121 todo 611 ms
+F148 trazado 317.1437 limpieza 155.8471 revelado 2.886976 motor 505.4384 png 111 todo 616 ms
+F149 trazado 313.91885 limpieza 154.58578 revelado 2.541056 motor 496.1148 png 119 todo 615 ms
+F150 trazado 314.96393 limpieza 152.8976 revelado 2.597952 motor 492.855 png 115 todo 608 ms
+F151 trazado 319.21295 limpieza 153.0173 revelado 2.301088 motor 499.9563 png 127 todo 627 ms

@@ -1,0 +1,361 @@
+// Lo que cambia de un instante a otro: colocación, materiales, luces, posturas y cámara.
+// El orden de los campos tiene que coincidir con las estructuras de `shaders/comun.glsl`.
+namespace motor
+
+priv fn escribe_material(mut z: motor.nativo.Zona, entrada: Material) needs { std.Unsafe } {
+    let m = if entrada.pelo is .Some(p) { datos_de_pelo(p) } else { entrada }
+    z.vec3(m.base)
+    z.f32(m.rugosidad)
+    z.vec3(m.emision)
+    z.f32(m.metal)
+    z.vec3(m.alcance)
+    z.f32(m.translucido)
+    z.vec3(m.base2)
+    z.f32(m.cristal)
+    z.f32(m.ior)
+    z.f32(m.barniz)
+    z.f32(m.barniz_rugosidad)
+    z.f32(m.relieve)
+    z.u32(m.patron.numero())
+    z.f32(m.escala)
+    let marcas = (if m.fino { 1u32 } else { 0u32 }) | (if m.llama { 2u32 } else { 0u32 })
+    if m.sin_sombra { marcas = marcas | 4 }
+    if m.con_texturas() { marcas = marcas | 8 }
+    if m.usa_alfa() { marcas = marcas | 16 }
+    z.u32(marcas)
+    z.f32(m.a_la_vista)
+    z.vec3(m.tela)
+    z.f32(m.tela_rugosidad)
+}
+
+priv fn dir_mapa(imagenes: Vec<ImagenGpu>, t: Textura, color: bool) -> u64 fails { motor.gpu.Error } {
+    let k = t.imagen.to_u64()
+    if k == 0 { return 0 }
+    if k < imagenes.len() {
+        let dir = if color { imagenes[k].color } else { imagenes[k].datos }
+        if dir != 0 {
+            if imagenes[k].bordes != 16 && imagenes[k].bordes != bordes(t) {
+                fail motor.gpu.Error { donde: "cambiaron los bordes de la textura $k durante la toma. Usa filtro_imagenes: .Directo", codigo: 0 }
+            }
+            return dir
+        }
+    }
+    fail motor.gpu.Error { donde: "la imagen $k debe estar asignada a este uso antes de Render.nuevo", codigo: 0 }
+}
+
+// Con los mismos bordes y dimensiones, los tres mapas usan los mismos vecinos y pesos
+// en todos los niveles. Las dimensiones son las de la copia que está en la gráfica.
+priv fn filtro_comun(m: Material, imagenes: Vec<ImagenGpu>) -> bool {
+    let c = m.mapa_base
+    let n = m.mapa_normal
+    let d = m.mapa_metal_rugosidad
+    if c.imagen == 0 || n.imagen == 0 || d.imagen == 0 { return false }
+    if bordes(c) != bordes(n) || bordes(c) != bordes(d) { return false }
+    let color = imagenes[c.imagen.to_u64()]
+    let normal = imagenes[n.imagen.to_u64()]
+    let datos = imagenes[d.imagen.to_u64()]
+    color.ancho == normal.ancho && color.ancho == datos.ancho && color.alto == normal.alto && color.alto == datos.alto
+}
+
+priv fn escribe_mapas(mut z: motor.nativo.Zona, m: Material, imagenes: Vec<ImagenGpu>) needs { std.Unsafe } fails { motor.gpu.Error } {
+    z.u64(dir_mapa(imagenes, m.mapa_base, true)?)
+    z.u64(dir_mapa(imagenes, m.mapa_metal_rugosidad, false)?)
+    z.u64(dir_mapa(imagenes, m.mapa_normal, false)?)
+    z.u64(dir_mapa(imagenes, m.mapa_emision, true)?)
+    z.f32(m.escala_normal)
+    // dir_mapa ya ha validado los índices. Los dieciséis bits bajos siguen siendo los bordes.
+    let juntos = if filtro_comun(m, imagenes) { 0x10000u32 } else { 0 }
+    z.u32(bordes(m.mapa_base) | (bordes(m.mapa_metal_rugosidad) << 4) | (bordes(m.mapa_normal) << 8) | (bordes(m.mapa_emision) << 12) | juntos)
+}
+
+priv fn escribe_filas(mut z: motor.nativo.Zona, t: math.Transform) needs { std.Unsafe } {
+    z.f32(t.x_axis.x)
+    z.f32(t.y_axis.x)
+    z.f32(t.z_axis.x)
+    z.f32(t.translation.x)
+    z.f32(t.x_axis.y)
+    z.f32(t.y_axis.y)
+    z.f32(t.z_axis.y)
+    z.f32(t.translation.y)
+    z.f32(t.x_axis.z)
+    z.f32(t.y_axis.z)
+    z.f32(t.z_axis.z)
+    z.f32(t.translation.z)
+}
+
+/// Marca de los faroles en la lista de dónde empieza la luz de cada objeto, y cuánto se agrandan para los reflejos.
+/// Igual que en geometria.glsl.
+priv const FAROL: i32 = -3
+priv const FAROL_MAYOR: f32 = 4.0
+
+/// Escribe los faroles que la cámara va a buscar a través de la lente y los marca en `inicio`.
+/// Los que están casi enfocados se ven mejor con los rayos de siempre y se quedan como estaban. También los que no son
+/// una bola que solo brilla, y los que se añadan a mitad de toma si ya no caben en la tabla.
+priv fn escribe_faroles(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32>) -> u32 needs { std.Unsafe } {
+    let c = e.camara
+    if c.lente <= 0.0 { return 0 }
+    let frente = c.mira.sub(c.ojo).normalize_or_zero()
+    let foco = if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }
+    let n: u32 = 0
+    for i in 0..e.objetos.len() {
+        let o = e.objetos[i]
+        let m = e.materiales[o.material.to_u64()]
+        if !m.farol || !o.visible || (n.to_u64() + 1) * 32 > z.tam { continue }
+        if m.usa_alfa() || m.con_texturas() || m.fino || m.llama || m.patron != .Liso || m.translucido > 0.0 || m.cristal > 0.0 { continue }
+        let radio = o.t.x_axis.length()
+        let lejos = o.t.translation.sub(c.ojo).dot(frente) - foco
+        if lejos <= radio || radio * foco > 0.5 * c.lente * lejos { continue }
+        z.vec3(o.t.translation)
+        z.f32(radio)
+        z.vec3(m.emision.scale(m.a_la_vista))
+        z.f32(0.0)
+        inicio[i] = FAROL
+        n += 1
+    }
+    n
+}
+
+/// Escribe la lista de triángulos que dan luz. Devuelve cuántos son y dónde empieza cada objeto.
+priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32>) -> u32 needs { std.Unsafe } {
+    let suma: f64 = 0.0
+    let n: u64 = 0
+    // Primera vuelta: cuánta luz da cada triángulo
+    let fuerza: Vec<f32> = []
+    for o in e.objetos {
+        let m = e.materiales[o.material.to_u64()]
+        let l = luminancia(m.emision)
+        let malla = e.mallas[o.malla]
+        if !o.visible || l <= 0.0 || m.adorno || m.farol || malla.curvas || malla.mats.len() > 0 || malla.cambia() || n + malla.n_triangulos() > MAX_LUCES {
+            inicio.push(-1)
+            continue
+        }
+        inicio.push(n.to_i32())
+        for k in 0..malla.n_triangulos() {
+            let p = o.t.transform_point3(malla.punto(malla.indices[k * 3].to_u64()))
+            let q = o.t.transform_point3(malla.punto(malla.indices[k * 3 + 1].to_u64()))
+            let s = o.t.transform_point3(malla.punto(malla.indices[k * 3 + 2].to_u64()))
+            let f = q.sub(p).cross(s.sub(p)).length() * 0.5 * l
+            fuerza.push(f)
+            suma += f.to_f64()
+        }
+        n += malla.n_triangulos()
+    }
+    if n == 0 || suma <= 0.0 { return 0 }
+    let acum: f64 = 0.0
+    let i: u64 = 0
+    for k_o in 0..e.objetos.len() {
+        if inicio[k_o] < 0 { continue }
+        let o = e.objetos[k_o].t
+        let malla = e.mallas[e.objetos[k_o].malla]
+        let material = e.objetos[k_o].material
+        let con_mapas = e.materiales[material.to_u64()].con_texturas()
+        for k in 0..malla.n_triangulos() {
+            let a = malla.indices[k * 3].to_u64()
+            let b = malla.indices[k * 3 + 1].to_u64()
+            let c = malla.indices[k * 3 + 2].to_u64()
+            let p = o.transform_point3(malla.punto(a))
+            let prob = fuerza[i].to_f64() / suma
+            acum += prob
+            z.vec3(p)
+            z.vec3(o.transform_point3(malla.punto(b)).sub(p))
+            z.vec3(o.transform_point3(malla.punto(c)).sub(p))
+            for v in [a, b, c] {
+                if con_mapas {
+                    let uv = malla.coordenadas(v)
+                    z.f32(uv.x)
+                    z.f32(uv.y)
+                } else {
+                    z.f32(malla.vertices[v * 8 + 3])
+                    z.f32(malla.vertices[v * 8 + 7])
+                }
+            }
+            // Con alfa necesitamos también los tres vértices. Guardamos el índice del objeto
+            // para recuperarlos a partir del número de luz sin ampliar todas las fuentes.
+            z.u32(if e.materiales[material.to_u64()].usa_alfa() { k_o.to_u32() | 0x40000000 }
+                  else if con_mapas { material | 0x80000000 } else { material })
+            z.f32(prob.to_f32())
+            i += 1
+            z.f32(if i == n { 2.0 } else { acum.to_f32() })
+        }
+    }
+    n.to_u32()
+}
+
+/// Los 96 bytes de HumoG. El ruido y la colocación pueden cambiar a cada instante.
+priv fn escribe_humo(mut z: motor.nativo.Zona, h: Humo) needs { std.Unsafe } {
+    let inicio = z.uso
+    z.vec3(h.centro)
+    z.f32(h.densidad)
+    z.vec3(h.medio)
+    z.f32(h.adelante)
+    z.vec3(h.color)
+    z.u32(match h.forma { .Caja => 0u32, .Bola => 1, .Anillo => 2 })
+    z.vec3(h.deriva)
+    z.f32(h.escala)
+    z.f32(h.umbral.x)
+    z.f32(h.umbral.y)
+    z.f32(h.tiempo)
+    z.f32(h.radio)
+    z.f32(h.alto)
+    z.f32(h.ancho)
+    z.f32(h.estira.x)
+    z.f32(h.estira.y)
+    assert z.uso == inicio + 96
+}
+
+/// Hacia dónde quedan la derecha y lo alto de la imagen.
+priv fn ejes_de(c: Camara) -> (math.Vec3, math.Vec3) {
+    let frente = c.mira.sub(c.ojo).normalize_or_zero()
+    let lado = frente.cross(math.Vec3.Y).normalize_or_zero()
+    let alto = lado.cross(frente)
+    let cg = std.f32.cos(c.giro)
+    let sg = std.f32.sin(c.giro)
+    (lado.scale(cg).add(alto.scale(sg)), alto.scale(cg).sub(lado.scale(sg)))
+}
+
+/// Deja en el búfer de subida todo lo que cambia en un instante.
+priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, tiempo: f32) -> u32 needs { std.Unsafe } fails { motor.gpu.Error } {
+    let base = r.subida.mapa
+    let dir = r.escena.dir
+    if e.humos.len() * 96 > r.r.luces - r.r.humos {
+        fail motor.gpu.Error { donde: "reserva los humos antes de Render.nuevo", codigo: 0 }
+    }
+    if (r.r.opciones & HUMO) == 0 && e.bruma.densidad != 0.0 {
+        fail motor.gpu.Error { donde: "activa la bruma antes de Render.nuevo", codigo: 0 }
+    }
+    let inicio: Vec<i32> = []
+    let zl = motor.nativo.Zona { base: base + r.r.luces, uso: 0, tam: MAX_LUCES * 72 }
+    let n_luces = escribe_luces(mut zl, e, mut inicio)
+    let zq = motor.nativo.Zona { base: base + TAM_TOMA, uso: 0, tam: r.r.vk - TAM_TOMA }
+    let n_faroles = if (r.r.opciones & FAROLES) != 0 { escribe_faroles(mut zq, e, mut inicio) } else { 0u32 }
+
+    let zm = motor.nativo.Zona { base: base + r.r.mats, uso: 0, tam: r.r.huesos - r.r.mats }
+    for m in e.materiales {
+        if r.imagenes.len() == 0 && m.con_texturas() {
+            fail motor.gpu.Error { donde: "asigna las texturas antes de Render.nuevo", codigo: 0 }
+        }
+        if (r.r.opciones & ALFA) == 0 && m.usa_alfa() {
+            fail motor.gpu.Error { donde: "activa alfa .Mezcla o .Recorte antes de Render.nuevo", codigo: 0 }
+        }
+        if (r.r.opciones & SIN_SOMBRA) == 0 && m.sin_sombra {
+            fail motor.gpu.Error { donde: "activa sin_sombra antes de Render.nuevo", codigo: 0 }
+        }
+        if (r.r.opciones & SUELO) == 0 && m.patron.numero() >= 13 {
+            fail motor.gpu.Error { donde: "asigna los patrones Suelo, Iris y Mosca antes de Render.nuevo", codigo: 0 }
+        }
+        // El trazador se compila solo con lo que la escena usa: lo que falte no fallaría, se vería mal.
+        if (r.r.opciones | funciones_de(m)) != r.r.opciones {
+            fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, farol y mapa de emisión antes de Render.nuevo", codigo: 0 }
+        }
+        escribe_material(mut zm, m)
+    }
+    if r.imagenes.len() > 0 {
+        for m in e.materiales { escribe_mapas(mut zm, m, r.imagenes)? }
+    }
+    if (r.r.opciones & ALFA) != 0 {
+        for m in e.materiales {
+            zm.f32(std.num.clamp(m.opacidad, 0.0, 1.0))
+            zm.f32(if m.alfa == .Recorte { std.num.max(m.corte, 0.0) } else { -1.0 })
+        }
+    }
+
+    let zv = motor.nativo.Zona { base: base + r.r.vk, uso: 0, tam: r.r.insts - r.r.vk }
+    let zi = motor.nativo.Zona { base: base + r.r.insts, uso: 0, tam: r.r.mats - r.r.insts }
+    let zh = motor.nativo.Zona { base: base + r.r.huesos, uso: 0, tam: r.r.formas - r.r.huesos }
+    let zf = motor.nativo.Zona { base: base + r.r.formas, uso: 0, tam: r.r.humos - r.r.formas }
+    let zs = motor.nativo.Zona { base: base + r.r.humos, uso: 0, tam: r.r.luces - r.r.humos }
+    for h in e.humos { escribe_humo(mut zs, h) }
+    for i in 0..e.objetos.len() {
+        let g = r.objetos[i]
+        let malla = r.mallas[e.objetos[i].malla]
+        let farol = inicio[i] == FAROL
+        escribe_filas(mut zv, if farol { e.objetos[i].t.mul(math.Transform.from_scale(math.Vec3.splat(FAROL_MAYOR))) } else { e.objetos[i].t })
+        // 1 para los rayos normales, 2 para el paseo por la piel y 4 para la
+        // córnea que solo ven la cámara y los reflejos o refracciones. 8 para los
+        // faroles, que solo ven los reflejos y las refracciones.
+        let material = e.materiales[e.objetos[i].material.to_u64()]
+        let cornea = malla.mats == 0 && material.sin_sombra && material.cristal > 0.0
+        let vista = if farol { 8u32 } else if cornea { 4u32 } else { 1u32 }
+        let mascara: u32 = if !e.objetos[i].visible { 0 } else if farol { vista } else if g.translucido || material.translucido > 0.0 { vista | 2 } else { vista }
+        zv.u32(i.to_u32() | (mascara << 24))
+        let transparente = g.transparente || material.transparente()
+        // Los tubos de reserva se ven solo desde fuera. Un rayo que atraviesa
+        // la fibra sale por detrás sin chocar por segunda vez con ella.
+        let pelo = e.mallas[e.objetos[i].malla].curvas
+        comprueba_fibra(material, pelo)?
+        if pelo && (e.objetos[i].huesos.len() != g.n_huesos.to_u64() || e.objetos[i].pesos_formas.len() != malla.n_formas.to_u64()) {
+            fail motor.gpu.Error { donde: "la postura de la hebra ha cambiado de tamaño", codigo: 0 }
+        }
+        zv.u32((if pelo && !r.g.barridas { 0u32 } else if transparente { 9u32 } else { 1u32 }) << 24)
+        // Con máscara cero la pieza no se ve. Su malla en reposo siempre tiene
+        // una aceleración construida, incluso si aún no se ha doblado ni una vez.
+        zv.u64(if mascara == 0 { malla.acel.dir } else { g.acel.dir })
+        zi.u64(if g.dobla { g.doblada } else { malla.vertices.dir })
+        zi.u64(malla.vertices.dir)
+        zi.u64(malla.indices.dir)
+        zi.u64(malla.mats)
+        zi.u32(e.objetos[i].material)
+        zi.u32(if pelo { 0xFFFF_FFFEu32 } else { inicio[i].to_u32() })
+        zi.u64(malla.uv)
+        if g.dobla {
+            for h in e.objetos[i].huesos { escribe_filas(mut zh, h) }
+            for w in e.objetos[i].pesos_formas { zf.f32(w) }
+        }
+    }
+
+    let c = e.camara
+    let frente = c.mira.sub(c.ojo).normalize_or_zero()
+    let (lado, alto) = ejes_de(c)
+    let plano = r.a.ancho.to_u64() * r.a.alto.to_u64() * 12
+    let z = motor.nativo.Zona { base, uso: 0, tam: r.r.vk }
+    z.u64(r.escena_acel.dir)
+    z.u64(dir + r.r.insts)
+    z.u64(dir + r.r.mats)
+    z.u64(dir + r.r.luces)
+    z.u64(r.planos.dir)
+    z.u64(r.planos.dir + plano)
+    z.u64(r.planos.dir + plano * 2)
+    z.u64(r.panorama)
+    z.vec3(c.ojo)
+    z.f32(c.lente)
+    z.vec3(lado)
+    z.f32(if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) })
+    z.vec3(alto)
+    z.f32(std.f32.tan(c.fov * 0.5 * 0.017453292))
+    z.vec3(frente)
+    z.f32(0.0)
+    z.u32(r.a.ancho)
+    z.u32(r.a.alto)
+    z.u32(trozo * r.a.muestras)
+    z.u32(r.a.muestras)
+    z.u32(fotograma.wrapping_mul(2654435761).wrapping_add(77))
+    z.u32(r.a.rebotes)
+    z.u32(n_luces)
+    z.f32(r.a.tope)
+    z.u32(trozo)
+    z.u32(r.a.trozos)
+    z.f32(tiempo)
+    z.u32(e.materiales.len().to_u32())
+    z.vec3(e.cielo.sol.normalize_or_zero())
+    z.f32(std.f32.cos(e.cielo.radio_sol * 0.017453292))
+    z.vec3(e.cielo.luz_sol)
+    z.f32(e.cielo.estrellas)
+    z.vec3(e.cielo.cenit)
+    z.f32(e.cielo.curva)
+    z.vec3(e.cielo.horizonte)
+    z.u32(e.panorama.ancho)
+    z.vec3(e.cielo.suelo)
+    z.u32(e.panorama.alto)
+    assert z.uso == 256
+    z.u64(if e.humos.len() == 0 { 0u64 } else { dir + r.r.humos })
+    z.u32(e.humos.len().to_u32())
+    z.vec3(e.bruma.color)
+    z.f32(e.bruma.densidad)
+    z.u32(r.a.rebotes_humo)
+    z.u64(dir + TAM_TOMA)
+    z.u32(n_faroles)
+    z.f32(std.f32.cos(std.f32.min(e.cielo.radio_sol * e.cielo.sol_en_cristal, 90.0) * 0.017453292))
+    z.u32(r.a.cristal)
+    assert z.uso == 308
+    n_luces
+}

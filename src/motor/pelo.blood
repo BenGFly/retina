@@ -1,0 +1,202 @@
+// Una hebra une centros de esferas con radio variable. Los mismos puntos se doblan
+// con los mismos huesos que el resto de las mallas. En Vulkan sin LSS se usan tubos.
+namespace motor
+
+@derive(Copy, Eq)
+pub enum GeometriaPelo { Automatico, Barridas, Tubos }
+
+/// Fibra dieléctrica. Las dos rugosidades y la concentración de pigmento van de 0 a 1.
+@derive(Copy)
+pub struct Pelo {
+    /// Reflectancia aproximada en luz lineal cuando no se especifica melanina.
+    pub color: math.Vec3 = math.Vec3 { x: 0.17, y: 0.054, z: 0.023 }
+    /// Negativa para elegir el color a mano. Cero da una fibra sin pigmento.
+    pub melanina: f32 = -1.0
+    /// Proporción de feomelanina en el pigmento.
+    pub rojizo: f32 = 0.15
+    /// Ancho del brillo a lo largo de la hebra y alrededor de su eje.
+    pub rugosidad: f32 = 0.25
+    pub rugosidad_transversal: f32 = 0.32
+    /// Ángulo de las escamas de la cutícula, en grados.
+    pub inclinacion: f32 = 2.0
+    pub ior: f32 = 1.55
+    /// Variación de pigmento entre hebras, estable al moverlas.
+    pub variacion: f32 = 0.0
+}
+
+pub fn Escena.pelo(mut e: Escena, p: Pelo) -> u32 { e.material(Material { pelo: .Some(p) }) }
+
+priv fn absorbe(c: f32, d: f32) -> f32 {
+    let a = std.f32.ln(std.num.clamp(c, 1.0e-5, 1.0)) / d
+    a * a
+}
+
+/// Ajustes de Chiang et al. para convertir el color o la mezcla de los dos
+/// pigmentos en absorción por radio. Se calculan una vez por material e instante.
+priv fn datos_de_pelo(p: Pelo) -> Material {
+    let b = std.num.clamp(p.rugosidad_transversal, 0.01, 1.0)
+    let d = 5.969 + b * (-0.215 + b * (2.532 + b * (-10.73 + b * (5.574 + b * 0.245))))
+    let color = p.color
+    let a = math.Vec3.new(absorbe(color.x, d), absorbe(color.y, d), absorbe(color.z, d))
+    if p.melanina >= 0.0 {
+        let c = -std.f32.ln(std.num.max(0.0001, 1.0 - p.melanina))
+        let oscuro = math.Vec3.new(0.419, 0.697, 1.37)
+        let rojo = math.Vec3.new(0.187, 0.4, 1.05)
+        a = oscuro.lerp(rojo, std.num.clamp(p.rojizo, 0.0, 1.0)).scale(c)
+        color = math.Vec3.new(std.f32.exp(-d * std.f32.sqrt(a.x)), std.f32.exp(-d * std.f32.sqrt(a.y)), std.f32.exp(-d * std.f32.sqrt(a.z)))
+    }
+    let r = std.num.clamp(p.rugosidad, 0.01, 1.0)
+    let sigma = 0.726 * r + 0.812 * r * r + 3.7 * std.f32.pow(r, 20.0)
+    let s = 0.6266571 * (0.265 * b + 1.194 * b * b + 5.372 * std.f32.pow(b, 22.0))
+    let angulo = std.num.clamp(p.inclinacion, -15.0, 15.0) * 0.017453293
+    // Reutilizamos los campos de Mat. En una fibra no hay capa de pintura ni piel.
+    Material {
+        base: color
+        base2: a
+        rugosidad: sigma * sigma
+        alcance: math.Vec3.new(s, angulo, std.num.clamp(p.variacion, 0.0, 1.0))
+        ior: std.num.max(p.ior, 1.0001)
+    }
+}
+
+/// Añade una curva de la raíz a la punta, con radios en metros. Se pueden acumular
+/// miles de hebras en la misma malla. Devuelve el índice de la raíz para poner pesos.
+pub fn Malla.hebra(mut m: Malla, puntos: [math.Vec3], raiz: f32, punta: f32) -> u64 {
+    assert puntos.len() >= 2 && raiz >= 0.0 && punta >= 0.0
+    assert (m.vertices.len() == 0 || m.curvas) && m.mats.len() == 0
+    m.curvas = true
+    let inicio = m.n_vertices()
+    let largo: f32 = 0.0
+    for i in 1..puntos.len() { largo += puntos[i].distance(puntos[i - 1]) }
+    assert largo > 0.0
+    let acumulado: f32 = 0.0
+    for i in 0..puntos.len() {
+        let p = puntos[i]
+        let anterior = if i == 0 { p } else { puntos[i - 1] }
+        let siguiente = if i + 1 == puntos.len() { p } else { puntos[i + 1] }
+        acumulado += p.distance(anterior)
+        let t = if i + 1 == puntos.len() { 1.0f32 } else { acumulado / largo }
+        let radio = (1.0 - t) * raiz + t * punta
+        let eje = p.sub(anterior).normalize_or_zero().add(siguiente.sub(p).normalize_or_zero()).normalize_or_zero()
+        let orden = if i + 1 == puntos.len() { -i.to_f32() } else { i.to_f32() }
+        formas.vertice(mut m, p, eje, radio, orden)
+        if i + 1 < puntos.len() { m.indices.push((inicio + i).to_u32()) }
+    }
+    inicio
+}
+
+priv fn comprueba_hebras(m: Malla) fails { motor.gpu.Error } {
+    let n = m.n_vertices()
+    if m.indices.len() == 0 || m.vertices.len() != 8 * n || m.mats.len() != 0 || m.uv.len() != 0 {
+        fail motor.gpu.Error { donde: "una malla de hebras necesita tramos y un solo material, sin UV aparte", codigo: 0 }
+    }
+    if m.huesos.len() != m.pesos.len() || (m.con_huesos() && m.huesos.len() != n) || m.formas.len() != 3 * n * m.n_formas.to_u64() {
+        fail motor.gpu.Error { donde: "faltan pesos o formas en los puntos de la hebra", codigo: 0 }
+    }
+    // Los signos de V permiten consultar los tramos vecinos sin una tabla adicional.
+    // Comprobar la cadena completa aquí evita leer fuera de ella al suavizar el eje.
+    let inicio: u64 = 0
+    let k: u64 = 0
+    for i in 0..n {
+        let r = m.vertices[8 * i + 3]
+        if !std.f32.is_finite(r) || r < 0.0 { fail motor.gpu.Error { donde: "radio de hebra no válido", codigo: 0 } }
+        let orden = m.vertices[8 * i + 7]
+        if std.f32.abs(orden) != (i - inicio).to_f32() {
+            fail motor.gpu.Error { donde: "numeración de puntos de la hebra no válida", codigo: 0 }
+        }
+        if orden < 0.0 { inicio = i + 1; continue }
+        if k >= m.indices.len() || m.indices[k].to_u64() != i || i + 1 >= n {
+            fail motor.gpu.Error { donde: "cadena de tramos de hebra incompleta", codigo: 0 }
+        }
+        let largo = m.punto(i).distance(m.punto(i + 1))
+        if !std.f32.is_finite(largo) || largo <= 0.0 {
+            fail motor.gpu.Error { donde: "tramo de hebra con un extremo ausente o repetido", codigo: 0 }
+        }
+        k += 1
+    }
+    if k != m.indices.len() { fail motor.gpu.Error { donde: "sobran tramos de hebra", codigo: 0 } }
+}
+
+priv fn comprueba_fibra(m: Material, curvas: bool) fails { motor.gpu.Error } {
+    let fibra = m.pelo is .Some(_)
+    if curvas != fibra { fail motor.gpu.Error { donde: "usa el material Pelo solo en mallas de hebras", codigo: 0 } }
+    if curvas && (m.transparente() || m.translucido > 0.0 || m.con_texturas()) {
+        fail motor.gpu.Error { donde: "Pelo no admite transparencia, dispersión bajo la piel ni mapas de triángulos", codigo: 0 }
+    }
+}
+
+priv fn comprueba_postura(m: Malla, o: Objeto) fails { motor.gpu.Error } {
+    if !m.con_huesos() && o.huesos.len() != 0 {
+        fail motor.gpu.Error { donde: "hay huesos sin pesos en la hebra", codigo: 0 }
+    }
+    if o.pesos_formas.len() != m.n_formas.to_u64() {
+        fail motor.gpu.Error { donde: "falta un peso por forma en la hebra", codigo: 0 }
+    }
+    // El shader de piel lee los cuatro índices, también los de peso cero.
+    for i in 0..m.huesos.len() {
+        if m.pesos[i] == 0 { fail motor.gpu.Error { donde: "punto de hebra sin peso", codigo: 0 } }
+        for j in 0u32..4 {
+            if ((m.huesos[i] >> (8 * j)) & 255).to_u64() >= o.huesos.len() {
+                fail motor.gpu.Error { donde: "hueso de hebra fuera de la postura", codigo: 0 }
+            }
+        }
+    }
+}
+
+// El centro al principio de cada anillo conserva la posición de la curva al
+// doblarse. En el shader se recupera directamente, sin deducirlo de la normal.
+priv const LADOS_PELO: u32 = 6
+
+priv fn tubos(m: Malla) -> Malla {
+    let n = LADOS_PELO
+    let a = Malla.vacia()
+    let total = m.n_vertices() * (n + 1).to_u64()
+    a.vertices = Vec.with_capacity(total * 8)
+    a.indices = Vec.with_capacity(total * 6)
+    let x = math.Vec3.X
+    for i in 0..m.n_vertices() {
+        let p = m.punto(i)
+        let r = m.vertices[8 * i + 3]
+        let eje = math.Vec3.new(m.vertices[8 * i + 4], m.vertices[8 * i + 5], m.vertices[8 * i + 6])
+        let t = m.vertices[8 * i + 7]
+        if t == 0.0 { x = if std.f32.abs(eje.x) < 0.8 { math.Vec3.X } else { math.Vec3.Z } }
+        let referencia = if std.f32.abs(eje.y) < 0.8 { math.Vec3.Y } else { math.Vec3.Z }
+        x = x.sub(eje.scale(eje.dot(x))).try_normalize() ?? eje.cross(referencia).normalize_or_zero()
+        let y = eje.cross(x)
+        formas.vertice(mut a, p, eje, r, t)
+        for j in 0..n {
+            let ang = 6.2831853 * j.to_f32() / n.to_f32()
+            let normal = x.scale(std.f32.cos(ang)).add(y.scale(std.f32.sin(ang)))
+            formas.vertice(mut a, p.add(normal.scale(r)), normal, r, t)
+        }
+        if m.con_huesos() {
+            for _ in 0..=n {
+                a.huesos.push(m.huesos[i])
+                a.pesos.push(m.pesos[i])
+            }
+        }
+    }
+    for k in m.indices {
+        let ini = k * (n + 1)
+        let fin = ini + n + 1
+        let raiz = m.vertices[8 * k.to_u64() + 7] == 0.0
+        let punta = m.vertices[8 * (k.to_u64() + 1) + 7] < 0.0
+        for j in 0..n {
+            let u = 1 + j
+            let v = 1 + (j + 1) % n
+            for z in [ini + u, ini + v, fin + u, ini + v, fin + v, fin + u] { a.indices.push(z) }
+            if raiz { for z in [ini, ini + v, ini + u] { a.indices.push(z) } }
+            if punta { for z in [fin, fin + u, fin + v] { a.indices.push(z) } }
+        }
+    }
+    a.n_formas = m.n_formas
+    a.escala_formas = m.escala_formas
+    for k in 0..m.formas.len() / 3 {
+        for _ in 0..=n {
+            a.formas.push(m.formas[3 * k])
+            a.formas.push(m.formas[3 * k + 1])
+            a.formas.push(m.formas[3 * k + 2])
+        }
+    }
+    a
+}

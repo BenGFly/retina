@@ -1,0 +1,128 @@
+// Puente con el sistema y con las funciones que entregan los controladores en marcha.
+// Los nombres son los de Windows; en Linux los pone `linux.c`.
+// Todo lo que toca memoria a mano está aquí y en `gpu.blood`; el resto del motor no lo necesita.
+namespace motor.nativo
+
+pub extern service Win {
+    fn carga_dll(nombre: std.ffi.CStr) -> u64 = "LoadLibraryA";
+    fn busca(dll: u64, nombre: std.ffi.CStr) -> u64 = "GetProcAddress";
+    fn reserva(donde: u64, tam: u64, tipo: u32, permiso: u32) -> u64 = "VirtualAlloc";
+    fn copia_u8(a: u64, @ptr de: [u8], n: u64) -> u64 = "memcpy";
+    fn copia_f32(a: u64, @ptr de: [f32], n: u64) -> u64 = "memcpy";
+    fn copia_u32(a: u64, @ptr de: [u32], n: u64) -> u64 = "memcpy";
+    fn trae_u8(@ptr mut a: [u8], de: u64, n: u64) -> u64 = "memcpy";
+    fn trae_f32(@ptr mut a: [f32], de: u64, n: u64) -> u64 = "memcpy";
+    fn rellena(a: u64, valor: i32, n: u64) -> u64 = "memset";
+    fn abre_archivo(ruta: std.ffi.CStr, acceso: u32, comparte: u32, seguridad: u64, modo: u32, marcas: u32, plantilla: u64) -> u64 = "CreateFileA";
+    fn cierra(asa: u64) -> i32 = "CloseHandle";
+    fn duerme(ms: u32) = "Sleep";
+}
+
+/// Llamadas a través de un puntero a función. En Windows y Linux de 64 bits todos los
+/// enteros, punteros y asas viajan en huecos de 64 bits: basta una firma por número de argumentos.
+pub extern service Llama {
+    @indirect fn a0(f: u64) -> i32;
+    @indirect fn a1(f: u64, a: u64) -> i32;
+    @indirect fn a2(f: u64, a: u64, b: u64) -> i32;
+    @indirect fn a3(f: u64, a: u64, b: u64, c: u64) -> i32;
+    @indirect fn a4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32;
+    @indirect fn a5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32;
+    @indirect fn a6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32;
+    @indirect fn a8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> i32;
+    @indirect fn a9(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64) -> i32;
+    @indirect fn a10(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64, k: u64) -> i32;
+    @indirect fn r1(f: u64, a: u64) -> u64;
+    @indirect fn r2(f: u64, a: u64, b: u64) -> u64;
+    @indirect fn r5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> u64;
+}
+
+/// Zona de memoria con dirección fija donde se montan las estructuras de C.
+/// Cada campo se alinea solo a su tamaño, igual que hace un compilador de C.
+pub struct Zona {
+    base: u64
+    uso: u64
+    tam: u64
+}
+
+pub fn Zona.nueva(tam: u64) -> Zona needs { Win } {
+    let base = Win.reserva(0, tam, 0x3000, 4)
+    assert base != 0
+    Zona { base, uso: 0, tam }
+}
+
+pub fn Zona.vacia(mut z: Zona) {
+    z.uso = 0
+}
+
+/// Alinea a `n` y devuelve la dirección donde caerá lo siguiente.
+pub fn Zona.alinea(mut z: Zona, n: u64) -> u64 {
+    z.uso = (z.uso + n - 1) / n * n
+    z.base + z.uso
+}
+
+pub fn Zona.u32(mut z: Zona, v: u32) needs { std.Unsafe } {
+    let p = z.alinea(4)
+    assert z.uso + 4 <= z.tam
+    std.ffi.MutPtr.from_raw<u32>(p).write(v)
+    z.uso += 4
+}
+
+pub fn Zona.u64(mut z: Zona, v: u64) needs { std.Unsafe } {
+    let p = z.alinea(8)
+    assert z.uso + 8 <= z.tam
+    std.ffi.MutPtr.from_raw<u64>(p).write(v)
+    z.uso += 8
+}
+
+pub fn Zona.f32(mut z: Zona, v: f32) needs { std.Unsafe } {
+    z.u32(std.f32.to_bits(v))
+}
+
+pub fn Zona.vec3(mut z: Zona, v: math.Vec3) needs { std.Unsafe } {
+    z.f32(v.x)
+    z.f32(v.y)
+    z.f32(v.z)
+}
+
+/// Empieza una estructura de Vulkan: escribe `sType` y `pNext` y devuelve su dirección.
+pub fn Zona.st(mut z: Zona, tipo: u32, siguiente: u64) -> u64 needs { std.Unsafe } {
+    let p = z.alinea(8)
+    z.u32(tipo)
+    z.u64(siguiente)
+    p
+}
+
+/// Reserva `n` bytes a cero, alineados a 16.
+pub fn Zona.ceros(mut z: Zona, n: u64) -> u64 needs { Win } {
+    let p = z.alinea(16)
+    assert z.uso + n <= z.tam
+    let _ = Win.rellena(p, 0, n)
+    z.uso += n
+    p
+}
+
+/// Copia un texto terminado en cero y devuelve su dirección.
+pub fn Zona.texto(mut z: Zona, s: str) -> u64 needs { Win } {
+    let n = s.len()
+    let p = z.ceros(n + 1)
+    let b: [u8] = s
+    let _ = Win.copia_u8(p, b, n)
+    p
+}
+
+pub fn lee_u32(p: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(p).read() }
+pub fn lee_u64(p: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(p).read() }
+pub fn lee_f32(p: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(p).read() }
+
+/// Lee un texto de C (hasta `max` bytes).
+pub fn lee_texto(p: u64, max: u64) -> str needs { std.Unsafe } {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < max {
+        let c = std.ffi.Ptr.from_raw<u8>(p + i).read()
+        if c == 0 { break }
+        b.push_byte(c)
+        i += 1
+    }
+    b.to_str() ?? "?"
+}

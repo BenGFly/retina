@@ -1,0 +1,187 @@
+// Tres pinceles. La luz de frente muestra el reflejo de la cutícula, la de
+// atrás atraviesa las fibras y enciende sus puntas. Todo se genera en Blood.
+// Argumentos: fotograma, ancho, trozos, muestras por trozo, auto|tubos|barridas.
+namespace cortos.pelo
+
+priv const PI: f32 = 3.14159265
+priv const TRAMOS: u32 = 10
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+priv fn xy(r: f32, y: f32) -> math.Vec2 { math.Vec2.new(r, y) }
+priv fn mueve(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(v3(x, y, z)) }
+priv fn seno(a: f32) -> f32 { std.f32.sin(a) }
+priv fn coseno(a: f32) -> f32 { std.f32.cos(a) }
+priv fn azar(k: f32) -> f32 { let x = seno(0.117 + k * 1.7361) * 4375.315; x - std.f32.floor(x) }
+
+@derive(Copy, Eq)
+priv enum Corte { Abanico, Redondo, Lengua }
+
+/// De una elipse en la virola a la silueta del pincel. Los pelos de un
+/// mismo mechón se curvan juntos, con un poco de variación individual.
+priv fn cerdas(corte: Corte, cuantas: u32, radio: f32, fondo: f32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let puntos: Vec<math.Vec3> = Vec.with_capacity((TRAMOS + 1).to_u64())
+    for i in 0..cuantas {
+        let k = i.to_f32() + 0.5
+        let r = std.f32.sqrt(k / cuantas.to_f32())
+        let a = 2.39996323 * k
+        let u = r * coseno(a)
+        let v = r * seno(a)
+        let fase = 13.0 * u + 7.0 * v + seno(23.0 * v)
+        let ondula = azar(k + 4.9) * 2.0 * PI
+        let suelta = if azar(k + 7.5) < 0.025 { 0.095f32 } else { 0.025f32 }
+        let largo = 0.07 * (azar(k) - 0.5) + 0.019 * seno(fase)
+        puntos.clear()
+        for j in 0..=TRAMOS {
+            let t = j.to_f32() / TRAMOS.to_f32()
+            let t2 = t * t
+            let arco = seno(t * PI)
+            let x = u * radio
+            let z = v * fondo
+            let y = t * largo - 0.032
+            if corte == .Abanico {
+                // El abanico se abre fuera de la virola. Dentro, las raíces
+                // deben caber por la boca estrecha sin atravesar el cobre.
+                if j == 0 { x *= 0.94; z *= 0.86; y = -0.012 }
+                let b = u * 0.58
+                x += 0.94 * t * seno(b) + 0.03 * t2
+                y += 0.99 * t * coseno(b) - 0.04 * v * v * t
+                z += 0.13 * v * t + 0.07 * arco
+            } else if corte == .Redondo {
+                y += (1.29 - 0.41 * r * r) * t
+                let panza = 1.0 + 0.53 * arco - 0.92 * t2
+                x = panza * (u * coseno(t) - v * seno(t)) * radio - 0.045 * arco + 0.152 * t2 * t
+                z = panza * (v * coseno(t) + u * seno(t)) * fondo + 0.025 * arco
+            } else {
+                y += (1.014 - 0.20 * u * u - 0.08 * v * v) * t
+                x *= 1.0 + 0.45 * arco + 0.22 * t
+                x -= 0.09 * t2
+                z *= 1.0 + 0.93 * arco - 0.25 * t
+            }
+            x += t * (0.021 * seno(fase + 4.2 * t) + suelta * seno(ondula + 3.1 * t))
+            z += t * (0.016 * coseno(fase + 5.3 * t) + suelta * coseno(ondula + 2.8 * t))
+            puntos.push(v3(x, y, z))
+        }
+        let grosor = (0.0038 + 0.0023 * azar(k + 6.8)) * (if corte == .Abanico { 0.80 } else { 1.0 })
+        let _ = m.hebra(puntos, grosor, 0.29 * grosor)
+        // Cada punto sigue a la raíz y al hueso que recoge las puntas.
+        for j in 0..=TRAMOS {
+            let t = j.to_f32() / TRAMOS.to_f32()
+            let w = (t * t * 255.0 + 0.5).to_u32()
+            m.huesos.push(0x100)
+            m.pesos.push((255 - w) | (w << 8))
+        }
+    }
+    m
+}
+
+/// El mango es lacado y la virola lleva dos bordones y un borde vuelto.
+priv fn pincel(mut e: motor.Escena, corte: Corte, cuantas: u32, sitio: math.Transform, laca: math.Vec3, metal: u32, fibra: motor.Pelo) -> u64 {
+    let r = if corte == .Abanico { 0.252f32 } else if corte == .Redondo { 0.238f32 } else { 0.272f32 }
+    let z = if corte == .Abanico { 0.084f32 } else if corte == .Redondo { r } else { 0.14f32 }
+    let mat = e.material(motor.Material { base: laca, barniz: 0.85, rugosidad: 0.29, barniz_rugosidad: 0.14 })
+    let abajo = r * 0.80
+    let mango = e.malla(motor.formas.torno([
+        xy(abajo * 0.6, -2.95), xy(abajo * 0.95, -1.65), xy(abajo, -0.75),
+        xy(abajo, -0.695), xy(abajo * 0.98, -0.67), xy(abajo * 0.98, -0.48)
+    ], 96))
+    let _ = e.objeto(mango, mat, sitio)
+    let perfil: Vec<math.Vec2> = [
+        xy(0.78, -0.59), xy(0.827, -0.59), xy(0.85, -0.584), xy(0.86, -0.565),
+        xy(0.86, -0.55), xy(0.853, -0.54), xy(0.84, -0.535), xy(0.84, -0.498),
+        xy(0.855, -0.49), xy(0.87, -0.48), xy(0.87, -0.469), xy(0.86, -0.46),
+        xy(0.844, -0.45), xy(0.844, -0.419), xy(0.866, -0.41), xy(0.875, -0.397),
+        xy(0.87, -0.384), xy(0.855, -0.375), xy(0.855, -0.358), xy(1.0, -0.09),
+        xy(1.0, -0.038), xy(1.02, -0.026), xy(1.022, -0.016), xy(1.012, -0.004),
+        xy(0.998, 0.0), xy(0.961, 0.0), xy(0.955, -0.006), xy(0.955, -0.05), xy(0.0, -0.05)
+    ]
+    let virola = motor.formas.torno(perfil, 96)
+    for i in 0..virola.n_vertices() {
+        let v = std.num.clamp((virola.vertices[8 * i + 1] + 0.36) / 0.27, 0.0, 1.0)
+        let factor = 1.0 + v * (z / r - 1.0)
+        virola.vertices[8 * i + 2] *= factor
+        virola.vertices[8 * i + 6] /= factor
+    }
+    let aro = e.malla(virola)
+    let _ = e.objeto(aro, metal, sitio.mul(math.Transform.from_scale(v3(r, 1.0, r))))
+    let anillo = e.malla(motor.formas.torno([xy(1.0, -0.713), xy(1.006, -0.709), xy(1.006, -0.694), xy(1.0, -0.69)], 96))
+    let _ = e.objeto(anillo, metal, sitio.mul(math.Transform.from_scale(v3(abajo, 1.0, abajo))))
+    let mechon = e.malla(cerdas(corte, cuantas, r * 0.91, z * 0.91))
+    let pelo = e.pelo(fibra)
+    let id = e.objeto(mechon, pelo, sitio)
+    e.objetos[id].huesos = [math.Transform.IDENTITY, math.Transform.IDENTITY]
+    id
+}
+
+priv fn panel(mut e: motor.Escena, p: math.Vec3, w: f32, h: f32, luz: math.Vec3) {
+    let plano = e.malla(motor.formas.suelo(w, h))
+    let mat = e.material(motor.Material { base: math.Vec3.ZERO, emision: luz })
+    let normal = v3(0.0, 0.4, 0.0).sub(p).normalize_or_zero()
+    let _ = e.objeto(plano, mat, math.Transform.from_rotation_translation(math.Quat.from_rotation_arc(math.Vec3.Y, normal), p))
+}
+
+priv fn escena(mut e: motor.Escena) -> [u64; 3] {
+    let oro = e.material(motor.Material { base: v3(0.89, 0.52, 0.20), metal: 0.975, rugosidad: 0.24 })
+    let cobre = e.material(motor.Material { base: v3(0.93, 0.43, 0.235), metal: 0.96, rugosidad: 0.235 })
+    let plata = e.material(motor.Material { base: v3(0.81, 0.835, 0.885), metal: 0.985, rugosidad: 0.205 })
+    let izq = pincel(mut e, .Abanico, 2090, mueve(-1.014, 0.045, 0.01).mul(math.Transform.from_rotation_z(0.219)),
+        v3(0.011, 0.115, 0.106), cobre, motor.Pelo { melanina: 0.097, rojizo: 0.34, rugosidad: 0.27, variacion: 0.68 })
+    let cen = pincel(mut e, .Redondo, 2950, mueve(-0.01, 0.017, -0.043).mul(math.Transform.from_rotation_z(-0.04)),
+        v3(0.32, 0.021, 0.011), oro, motor.Pelo { melanina: 0.43, rojizo: 0.94, rugosidad: 0.20, rugosidad_transversal: 0.26, variacion: 0.78 })
+    let der = pincel(mut e, .Lengua, 2048, mueve(1.14, -0.031, 0.065).mul(math.Transform.from_rotation_z(-0.31)),
+        v3(0.014, 0.047, 0.122), plata, motor.Pelo { color: v3(0.006, 0.205, 0.315), rugosidad: 0.17, rugosidad_transversal: 0.38, variacion: 0.43 })
+    let fondo = e.malla(motor.formas.suelo(18.0, 12.0))
+    let noche = e.material(motor.Material { base: v3(0.018, 0.036, 0.062), rugosidad: 0.88, ior: 1.06 })
+    let _ = e.objeto(fondo, noche, mueve(0.0, 0.5, -2.48).mul(math.Transform.from_rotation_x(PI * 0.5)))
+    panel(mut e, v3(-3.35, 1.62, 2.0), 1.76, 3.9, v3(10.4, 8.4, 6.9))
+    panel(mut e, v3(4.1, 1.55, -1.9), 1.17, 3.8, v3(12.8, 18.1, 26.4))
+    panel(mut e, v3(2.84, -0.41, 2.55), 0.94, 2.7, v3(6.6, 6.0, 5.2))
+    e.cielo = motor.Cielo { cenit: v3(0.18, 0.23, 0.33), horizonte: v3(0.16, 0.17, 0.25), suelo: v3(0.025, 0.025, 0.033) }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.62, 5.4), mira: v3(0.0, 0.23, 0.0), fov: 25.7, lente: 0.016 }
+    e.revelado = motor.Revelado { contraste: 1.18, saturacion: 1.14, resplandor: 0.032, vineta: 0.36, grano: 0.003 }
+    [izq, cen, der]
+}
+
+priv fn aire(mut e: motor.Escena, ids: [u64; 3], s: f32) {
+    for k in 0..3 {
+        let a = 0.155 * seno(2.6 * s + k.to_f32() * 0.7 - 0.55)
+        e.objetos[ids[k]].huesos[1] = math.Transform.from_rotation_z(-a).mul(math.Transform.from_rotation_x(a * 0.34))
+    }
+}
+
+priv fn entero(args: [str], i: u64, defecto: u32) -> u32 {
+    if args.len() > i { std.num.parse_u32(args[i]) ?? defecto } else { defecto }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    let args = std.os.args()
+    let n = entero(args, 0, 0)
+    let ancho = std.num.clamp(entero(args, 1, 1280), 64, 4096)
+    let trozos = std.num.clamp(entero(args, 2, 64), 1, 512)
+    let muestras = std.num.clamp(entero(args, 3, 4), 1, 64)
+    let modo = if args.len() > 4 { args[4].clone() } else { "auto" }
+    let hebras: motor.GeometriaPelo = if modo == "tubos" { .Tubos } else if modo == "barridas" { .Barridas } else { .Automatico }
+    let e = motor.Escena.nueva()
+    let ids = escena(mut e)
+    let tramos: u64 = 0
+    for m in e.mallas { tramos += m.n_tramos() }
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let a = motor.Ajustes { ancho, alto: ancho * 9 / 16, trozos, muestras, hebras, validar: true }
+                let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                let t = r.fotograma(mut e, n, { s, mut x => aire(mut x, ids, s) })?
+                std.sys.Fs.write("salida/pelo.png", r.png()?)?
+                let tipo = if r.g.barridas { "esferas barridas" } else { "tubos" }
+                std.sys.Stdio.write_out("${r.g.nombre}, $tipo, $tramos tramos, ${r.g.reservado_local / 1048576} MiB en la gráfica, ${trozos * muestras} muestras, trazado ${t.trazado} ms, total ${t.total} ms\n")?
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}

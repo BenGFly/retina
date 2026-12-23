@@ -1,0 +1,714 @@
+// «Lumbre»: una vela a la que se le apaga la llama. Corto de estreno de Retina.
+// Medidas en decímetros: la vela mide 1,6.
+// Segunda versión, con lo que el motor ha aprendido desde la primera: humo, telas y pelo. La historia y las cámaras son las mismas.
+namespace cortos.vela
+
+const ALTO: f32 = 1.6
+const RADIO: f32 = 0.42
+const PI: f32 = 3.14159265
+pub const DURA: f32 = 15.5
+
+fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn mueve(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(v3(x, y, z)) }
+fn escala(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_scale(v3(x, y, z)) }
+
+/// Los objetos que se mueven, por su número en la escena.
+@derive(Copy)
+struct Reparto {
+    cuerpo: u64
+    mecha: u64
+    ascua: u64
+    llama: u64
+    ojo_i: u64
+    ojo_d: u64
+    parpado_i: u64
+    parpado_d: u64
+    bajo_i: u64
+    bajo_d: u64
+    boca: u64
+    plato: u64
+    bicho: u64
+    bicho_luz: u64
+    ala_i: u64
+    ala_d: u64
+    m_llama: u64
+    m_ascua: u64
+    m_bicho: u64
+    m_relleno: u64
+    pelusa: u64
+    hilachas: u64
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modelos
+
+/// Cuerpo de cera: un torno con el borde fundido y chorretones que resbalan por fuera.
+fn cuerpo() -> motor.Malla {
+    let perfil: Vec<math.Vec2> = [
+        math.Vec2.new(0.0, 0.0), math.Vec2.new(0.40, 0.0), math.Vec2.new(0.445, 0.02), math.Vec2.new(0.44, 0.12)
+        math.Vec2.new(0.42, 0.45), math.Vec2.new(0.415, 0.9), math.Vec2.new(0.42, 1.3), math.Vec2.new(0.425, 1.47)
+        math.Vec2.new(0.40, 1.555), math.Vec2.new(0.345, 1.575), math.Vec2.new(0.28, 1.53), math.Vec2.new(0.15, 1.485), math.Vec2.new(0.0, 1.475)
+    ]
+    let nu: u32 = 288
+    let m = motor.formas.torno(motor.formas.curva(perfil, 26), nu)
+    // ángulo, largo, ancho y grueso de cada chorretón (el frente es +Z, ángulo 0)
+    let gotas: [[f32; 4]; 7] = [[0.95, 0.62, 0.13, 0.075], [-0.8, 0.36, 0.11, 0.06], [1.75, 0.95, 0.15, 0.085], [-1.7, 0.72, 0.14, 0.08], [2.7, 0.5, 0.12, 0.07], [-2.5, 1.02, 0.14, 0.08], [0.35, 0.17, 0.10, 0.045]]
+    for i in 0..m.n_vertices() {
+        let p = m.punto(i)
+        let r = std.f32.sqrt(p.x * p.x + p.z * p.z)
+        if r < 0.2 { continue }
+        let a = std.f32.atan2(p.x, p.z)
+        let mas: f32 = 0.0
+        for g in gotas {
+            let d = a - g[0]
+            if d > PI { d -= 2.0 * PI }
+            if d < -PI { d += 2.0 * PI }
+            let fin_ = 1.56 - g[1]
+            // más gorda abajo, donde se acumula la cera
+            let baja = std.f32.clamp((1.56 - p.y) / g[1], 0.0, 1.0)
+            let w = g[2] * (0.75 + 0.45 * baja * baja)
+            let punta = p.y - fin_
+            let corte = if punta >= 0.0 { 1.0 } else {
+                let q = punta / (g[2] * 0.42)
+                if q < -1.0 { 0.0 } else { std.f32.sqrt(1.0 - q * q) }
+            }
+            let x = d / (w * std.f32.max(corte, 0.05))
+            if x * x < 1.0 && corte > 0.0 {
+                let c = 1.0 - x * x
+                mas = std.f32.max(mas, g[3] * std.f32.sqrt(c) * c * corte * (0.7 + 0.5 * baja * baja))
+            }
+        }
+        // borde fundido irregular
+        let borde = std.f32.smoothstep(1.35, 1.56, p.y) * 0.05
+        let ola = std.f32.sin(a * 3.0 + 0.7) * 0.5 + std.f32.sin(a * 5.0 + 2.1) * 0.35 + std.f32.sin(a * 2.0) * 0.4
+        let k = (r + mas) / r
+        m.vertices[i * 8] = p.x * k
+        m.vertices[i * 8 + 1] = p.y + borde * ola * std.f32.smoothstep(0.15, 0.36, r)
+        m.vertices[i * 8 + 2] = p.z * k
+    }
+    cose(mut m, nu)
+    anim.ata(mut m, ALTO)
+    m
+}
+
+/// Suaviza un torno deformado sin que se vea la costura: misma normal a los dos lados.
+fn cose(mut m: motor.Malla, nu: u32) {
+    motor.formas.suaviza(mut m)
+    let fila = nu.to_u64() + 1
+    for j in 0..m.n_vertices() / fila {
+        let a = j * fila * 8 + 4
+        let b = (j * fila + fila - 1) * 8 + 4
+        let s = v3(m.vertices[a] + m.vertices[b], m.vertices[a + 1] + m.vertices[b + 1], m.vertices[a + 2] + m.vertices[b + 2]).normalize_or_zero()
+        for q in [a, b] {
+            m.vertices[q] = s.x
+            m.vertices[q + 1] = s.y
+            m.vertices[q + 2] = s.z
+        }
+    }
+}
+
+fn azar(k: f32) -> f32 { let x = std.f32.sin(0.117 + k * 1.7361) * 4375.315; x - std.f32.floor(x) }
+
+const TAPETE: f32 = 1.56
+
+/// Cuánto se levanta el tapete en cada sitio: liso bajo el plato y ondulado hacia el borde.
+fn arruga(r: f32, a: f32) -> f32 {
+    let q = std.f32.smoothstep(1.02, TAPETE, r)
+    q * q * (0.030 + 0.030 * std.f32.sin(a * 7.0 + 0.6 + 1.6 * std.f32.sin(a * 2.0 + 0.4)) * (0.65 + 0.35 * std.f32.sin(a * 3.0 + 1.1)))
+}
+fn borde(a: f32) -> f32 { 1.0 + 0.012 * std.f32.sin(a * 5.0 + 0.3) + 0.008 * std.f32.sin(a * 9.0 + 2.0) }
+
+fn tapete() -> motor.Malla {
+    let perfil: Vec<math.Vec2> = [
+        math.Vec2.new(0.0, 0.001), math.Vec2.new(0.9, 0.001), math.Vec2.new(1.3, 0.001), math.Vec2.new(TAPETE - 0.01, 0.001), math.Vec2.new(TAPETE, 0.009)
+        math.Vec2.new(TAPETE - 0.012, 0.017), math.Vec2.new(1.3, 0.017), math.Vec2.new(0.9, 0.015), math.Vec2.new(0.0, 0.015)
+    ]
+    let nu: u32 = 480
+    let m = motor.formas.torno(motor.formas.curva(perfil, 12), nu)
+    for i in 0..m.n_vertices() {
+        let p = m.punto(i)
+        let r = std.f32.sqrt(p.x * p.x + p.z * p.z)
+        if r < 0.5 { continue }
+        let a = std.f32.atan2(p.x, p.z)
+        let b = 1.0 + (borde(a) - 1.0) * std.f32.smoothstep(1.0, TAPETE, r)
+        m.vertices[i * 8] = p.x * b
+        m.vertices[i * 8 + 1] = p.y + arruga(r, a)
+        m.vertices[i * 8 + 2] = p.z * b
+    }
+    cose(mut m, nu)
+    m
+}
+
+/// Un cordón trenzado que sigue el borde del tapete y los flecos que cuelgan de él.
+fn flecos() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let ps: Vec<math.Vec3> = []
+    for h in 0..4 {
+        ps.clear()
+        for i in 0..=1400 {
+            let a = 2.0 * PI * i.to_f32() / 1400.0
+            let g = 160.0 * a + PI * 0.5 * h.to_f32()
+            let r = (TAPETE - 0.035) * borde(a) + 0.0085 * std.f32.cos(g)
+            ps.push(v3(r * std.f32.sin(a), 0.026 + arruga(TAPETE - 0.035, a) + 0.0085 * std.f32.sin(g), r * std.f32.cos(a)))
+        }
+        let _ = m.hebra(ps, 0.0075, 0.0075)
+    }
+    let borlas: u32 = 230
+    for b in 0..borlas {
+        let k = b.to_f32()
+        let a = 2.0 * PI * (k + 0.25 * azar(k)) / borlas.to_f32()
+        let cae = arruga(TAPETE, a) + 0.010
+        let tuerce = 0.5 * (azar(k + 3.1) - 0.5)
+        let largo = 0.15 + 0.035 * azar(k + 9.7)
+        for h in 0..26 {
+            let q = k * 31.0 + h.to_f32()
+            let abre = (azar(q) - 0.5) * 2.0
+            let sube = azar(q + 0.37)
+            let l = largo * (0.86 + 0.2 * azar(q + 0.71))
+            ps.clear()
+            for i in 0..=8 {
+                let u = i.to_f32() / 8.0
+                // salen juntas del cordón, se abren al caer y acaban tumbadas en la mesa
+                let r = TAPETE * borde(a) - 0.012 + l * u
+                let lado = 0.013 * abre + (0.018 * abre + 0.055 * tuerce) * u * u + 0.007 * std.f32.sin(u * 5.0 + q) * u
+                let y = std.f32.lerp(cae + 0.004 * sube, 0.004 + 0.012 * sube, std.f32.smoothstep(0.0, 0.55, u))
+                ps.push(v3(r * std.f32.sin(a) + lado * std.f32.cos(a), y, r * std.f32.cos(a) - lado * std.f32.sin(a)))
+            }
+            let _ = m.hebra(ps, 0.0024, 0.0016)
+        }
+    }
+    m
+}
+
+/// Pelusilla y antenas de la luciérnaga, alrededor del centro de su cuerpo.
+fn pelusa() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let ps: Vec<math.Vec3> = []
+    for i in 0..620 {
+        let q = i.to_f32() + 0.5
+        let z = 1.0 - 2.0 * q / 620.0
+        let r = std.f32.sqrt(1.0 - z * z)
+        let n = v3(r * std.f32.cos(2.39996323 * q), r * std.f32.sin(2.39996323 * q), z)
+        let raiz = v3(n.x * 0.023, n.y * 0.023, n.z * 0.048)
+        let fuera = n.add(v3(0.35 * (azar(q) - 0.5), 0.35 * (azar(q + 0.3) - 0.5), -0.55)).normalize_or_zero()
+        let l = 0.013 + 0.009 * azar(q + 0.6)
+        ps.clear()
+        for j in 0..=4 {
+            let u = j.to_f32() / 4.0
+            ps.push(raiz.add(fuera.scale(l * u)).add(v3(0.0, -0.002 * u * u, -0.004 * u * u)))
+        }
+        let _ = m.hebra(ps, 0.0008, 0.0002)
+    }
+    for lado in [-1.0f32, 1.0] {
+        ps.clear()
+        for j in 0..=10 {
+            let u = j.to_f32() / 10.0
+            ps.push(v3(lado * (0.008 + 0.034 * u), 0.016 + 0.052 * u - 0.026 * u * u, 0.040 + 0.040 * u + 0.012 * u * u))
+        }
+        let _ = m.hebra(ps, 0.0016, 0.0010)
+    }
+    m
+}
+
+/// Hilos de algodón sueltos en la punta de la mecha.
+fn hilachas() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let ps: Vec<math.Vec3> = []
+    for i in 0..46 {
+        let q = i.to_f32() + 0.5
+        let a = 2.39996323 * q
+        let y = 0.12 + 0.125 * std.f32.sqrt(azar(q))
+        let r = 0.017
+        let l = 0.012 + 0.022 * azar(q + 0.4)
+        ps.clear()
+        for j in 0..=5 {
+            let u = j.to_f32() / 5.0
+            let x = 0.028 * (y / 0.24) * (y / 0.24)
+            ps.push(v3(x + (r + l * u * 0.7) * std.f32.cos(a + 0.8 * u), y + l * u * (0.9 - 0.5 * u), (r + l * u * 0.7) * std.f32.sin(a + 0.8 * u)))
+        }
+        let _ = m.hebra(ps, 0.0016, 0.0006)
+    }
+    m
+}
+
+/// Párpado: casquete con grosor que gira alrededor del ojo. Cerrado por dentro para que la luz lo cruce.
+fn parpado() -> motor.Malla {
+    let perfil: Vec<math.Vec2> = []
+    for i in 0..=28 {
+        let a = PI * 0.5 * i.to_f32() / 28.0
+        perfil.push(math.Vec2.new(1.0 * std.f32.sin(a), 1.0 * std.f32.cos(a)))
+    }
+    for i in 1..8 {
+        let a = PI * i.to_f32() / 8.0
+        perfil.push(math.Vec2.new(1.06 - 0.06 * std.f32.cos(a), -0.06 * std.f32.sin(a)))
+    }
+    for i in 0..=28 {
+        let a = PI * 0.5 * (1.0 - i.to_f32() / 28.0)
+        perfil.push(math.Vec2.new(1.12 * std.f32.sin(a), 1.12 * std.f32.cos(a)))
+    }
+    motor.formas.torno(perfil, 64)
+}
+
+fn plato() -> motor.Malla {
+    let perfil: Vec<math.Vec2> = [
+        math.Vec2.new(0.0, 0.0), math.Vec2.new(0.55, 0.0), math.Vec2.new(0.62, 0.01), math.Vec2.new(0.85, 0.08), math.Vec2.new(1.0, 0.19)
+        math.Vec2.new(1.045, 0.215), math.Vec2.new(1.05, 0.235), math.Vec2.new(1.02, 0.245), math.Vec2.new(0.98, 0.225), math.Vec2.new(0.83, 0.125)
+        math.Vec2.new(0.62, 0.06), math.Vec2.new(0.52, 0.06), math.Vec2.new(0.49, 0.10), math.Vec2.new(0.485, 0.2), math.Vec2.new(0.49, 0.235)
+        math.Vec2.new(0.475, 0.245), math.Vec2.new(0.458, 0.23), math.Vec2.new(0.455, 0.06), math.Vec2.new(0.0, 0.055)
+    ]
+    let m = motor.formas.torno(motor.formas.curva(perfil, 8), 160)
+    motor.formas.suaviza(mut m)
+    // asa
+    let aro: Vec<math.Vec3> = []
+    for i in 0..=48 {
+        let a = 2.0 * PI * i.to_f32() / 48.0
+        aro.push(v3(1.2 + 0.2 * std.f32.cos(a), 0.2 + 0.2 * std.f32.sin(a), 0.0))
+    }
+    let asa = motor.formas.tubo(aro, 20, { _ => 0.035 })
+    motor.formas.transforma(mut asa, math.Transform.from_rotation_y(-0.5))
+    motor.formas.une(mut m, asa)
+    m
+}
+
+/// Boca: un tubo tumbado a lo largo de X con tres huesos (izquierda, centro, derecha).
+fn boca() -> motor.Malla {
+    let ps: Vec<math.Vec3> = [v3(-1.0 + i.to_f32() / 20.0, 0.0, 0.0) for i in 0..41]
+    let m = motor.formas.tubo(ps, 14, { u => 0.012 + 0.10 * std.f32.sqrt(std.f32.max(1.0 - (2.0 * u - 1.0) * (2.0 * u - 1.0), 0.0)) })
+    for i in 0..m.n_vertices() {
+        // diecisiete huesos repartidos por la curva; cada vértice va con los dos más cercanos
+        let u = (m.vertices[i * 8] + 1.0) * 0.5 * 16.0
+        let a = std.num.min(u.to_u32(), 15)
+        let w = ((u - a.to_f32()) * 255.0 + 0.5).to_u32()
+        m.huesos.push(a | ((a + 1) << 8))
+        m.pesos.push((255 - w) | (w << 8))
+    }
+    m
+}
+
+fn llama_malla() -> motor.Malla {
+    let perfil: Vec<math.Vec2> = [
+        math.Vec2.new(0.0, 0.0), math.Vec2.new(0.055, 0.03), math.Vec2.new(0.105, 0.12), math.Vec2.new(0.125, 0.23)
+        math.Vec2.new(0.105, 0.37), math.Vec2.new(0.06, 0.53), math.Vec2.new(0.022, 0.67), math.Vec2.new(0.0, 0.78)
+    ]
+    motor.formas.torno(motor.formas.curva(perfil, 5), 24)
+}
+
+fn monta(mut e: motor.Escena) -> Reparto {
+    let cera = e.material(motor.Material { base: v3(0.93, 0.83, 0.64), base2: v3(0.90, 0.76, 0.52), patron: .Cera, escala: 2.0, rugosidad: 0.36, translucido: 1.0, alcance: v3(0.206, 0.091, 0.047), relieve: 0.004 })
+    let madera = e.material(motor.Material { base: v3(0.33, 0.155, 0.065), base2: v3(0.115, 0.045, 0.018), rugosidad: 0.42, patron: .Madera, escala: 0.55, relieve: 0.02, barniz: 0.25, barniz_rugosidad: 0.3 })
+    let laton = e.material(motor.Material { base: v3(0.83, 0.56, 0.24), base2: v3(0.42, 0.25, 0.10), metal: 1.0, rugosidad: 0.2, patron: .MetalUsado, escala: 2.2, relieve: 0.003 })
+    let negro = e.material(motor.Material { base: v3(0.012, 0.009, 0.008), rugosidad: 0.8 })
+    let ojo = e.material(motor.Material { base: v3(0.86, 0.84, 0.80), base2: v3(0.10, 0.30, 0.34), patron: .Ojo, rugosidad: 0.3, barniz: 1.0, barniz_rugosidad: 0.02 })
+    let boca_m = e.material(motor.Material { base: v3(0.10, 0.025, 0.012), rugosidad: 0.35 })
+    let fuego = e.material(motor.Material { emision: v3(60.0, 60.0, 60.0), base: v3(0.0, 0.0, 0.0), patron: .Llama, llama: true, a_la_vista: 0.075 })
+    let ascua = e.material(motor.Material { emision: v3(0.0, 0.0, 0.0), base: v3(0.02, 0.012, 0.01), rugosidad: 0.9 })
+    let luz_b = e.material(motor.Material { emision: v3(70.0, 95.0, 14.0), base: v3(0.0, 0.0, 0.0), a_la_vista: 0.10 })
+    let relleno = e.material(motor.Material { base: v3(0.0, 0.0, 0.0) })
+    let ala = e.material(motor.Material { base: v3(0.93, 0.97, 1.0), fino: true, ior: 1.4 })
+    let tapa_a = e.material(motor.Material { base: v3(0.20, 0.028, 0.026), base2: v3(0.12, 0.018, 0.02), patron: .Manchas, escala: 5.0, rugosidad: 0.75, relieve: 0.006, tela: v3(0.30, 0.12, 0.11), tela_rugosidad: 0.4 })
+    let tapa_b = e.material(motor.Material { base: v3(0.03, 0.075, 0.095), base2: v3(0.02, 0.05, 0.07), patron: .Manchas, escala: 5.0, rugosidad: 0.75, relieve: 0.006, tela: v3(0.10, 0.20, 0.24), tela_rugosidad: 0.4 })
+    let terciopelo = e.material(motor.Material { base: v3(0.105, 0.010, 0.020), rugosidad: 0.95, tela: v3(0.85, 0.20, 0.24), tela_rugosidad: 0.32 })
+    let hilo_oro = e.pelo(motor.Pelo { color: v3(0.70, 0.40, 0.12), rugosidad: 0.55, rugosidad_transversal: 0.6, variacion: 0.25 })
+    let pelo_bicho = e.pelo(motor.Pelo { color: v3(0.46, 0.27, 0.10), variacion: 0.3 })
+    let algodon = e.pelo(motor.Pelo { melanina: 0.93, rugosidad: 0.5 })
+    let papel = e.material(motor.Material { base: v3(0.62, 0.52, 0.36), rugosidad: 0.8 })
+    // Con una pizca de aspereza los reflejos de dentro no saltan de sitio al moverse la cámara
+    let vidrio = e.material(motor.Material { base: v3(0.80, 0.95, 0.90), cristal: 1.0, rugosidad: 0.1, ior: 1.5 })
+    let farol_a = e.material(motor.Material { emision: v3(9.0, 5.2, 2.0), base: v3(0.0, 0.0, 0.0), farol: true })
+    let farol_b = e.material(motor.Material { emision: v3(5.0, 5.6, 7.0), base: v3(0.0, 0.0, 0.0), farol: true })
+    // montes con algo de bruma: cuanto más lejos, más claros
+    let monte_c = e.material(motor.Material { base: v3(0.0, 0.0, 0.0), emision: v3(0.0022, 0.0036, 0.0075), adorno: true, rugosidad: 1.0 })
+    let monte_l = e.material(motor.Material { base: v3(0.0, 0.0, 0.0), emision: v3(0.0055, 0.0090, 0.0185), adorno: true, rugosidad: 1.0 })
+
+    for x in [("cera", cera), ("madera", madera), ("laton", laton), ("negro", negro), ("ojo", ojo), ("boca", boca_m), ("fuego", fuego), ("ascua", ascua), ("luz_bicho", luz_b), ("relleno", relleno), ("ala", ala), ("tapa_roja", tapa_a), ("tapa_azul", tapa_b), ("terciopelo", terciopelo), ("hilo_oro", hilo_oro), ("pelo_bicho", pelo_bicho), ("algodon", algodon), ("papel", papel), ("vidrio", vidrio), ("farol_calido", farol_a), ("farol_frio", farol_b), ("monte_cerca", monte_c), ("monte_lejos", monte_l)] { let (nombre, m) = x; let _ = e.nombra_material(nombre, m) }
+
+    let bola = e.malla(motor.formas.esfera(64, 32))
+    let bolita = e.malla(motor.formas.esfera(12, 6))
+    let id = math.Transform.IDENTITY
+
+    // Fondo: mesa, libros, una botellita y las luces de un pueblo a lo lejos
+    let mesa = e.malla(motor.formas.caja(v3(16.0, 0.4, 7.0), 0.05, 4))
+    let _ = e.nombra("mesa", e.objeto(mesa, madera, mueve(0.0, -0.2, -0.6)))
+    let tela_m = e.malla(tapete())
+    let _ = e.nombra("tapete", e.objeto(tela_m, terciopelo, id))
+    let flecos_m = e.malla(flecos())
+    let _ = e.nombra("flecos", e.objeto(flecos_m, hilo_oro, id))
+    let libro = e.malla(motor.formas.caja(v3(2.6, 0.06, 1.8), 0.02, 3))
+    let hojas = e.malla(motor.formas.caja(v3(2.45, 0.32, 1.66), 0.015, 3))
+    let lomo = e.malla(motor.formas.caja(v3(0.07, 0.44, 1.8), 0.03, 3))
+    let y: f32 = 0.0
+    let giros: Vec<f32> = [0.35, 0.18, 0.5]
+    let tapas: Vec<u32> = [tapa_a, tapa_b, tapa_a]
+    for i in 0..3 {
+        let b = mueve(-3.1, y, -1.7).mul(math.Transform.from_rotation_y(giros[i]))
+        let k = b.mul(escala(1.0 - 0.09 * i.to_f32(), 1.0, 1.0 - 0.08 * i.to_f32()))
+        let _ = e.nombra("libros", e.objeto(libro, tapas[i], k.mul(mueve(0.0, 0.03, 0.0))))
+        let _ = e.nombra("libros", e.objeto(hojas, papel, k.mul(mueve(0.02, 0.22, 0.0))))
+        let _ = e.nombra("libros", e.objeto(libro, tapas[i], k.mul(mueve(0.0, 0.41, 0.0))))
+        let _ = e.nombra("libros", e.objeto(lomo, tapas[i], k.mul(mueve(1.3, 0.22, 0.0))))
+        y += 0.44
+    }
+    let frasco: Vec<math.Vec2> = [
+        math.Vec2.new(0.0, 0.0), math.Vec2.new(0.36, 0.0), math.Vec2.new(0.42, 0.05), math.Vec2.new(0.42, 0.55), math.Vec2.new(0.34, 0.74), math.Vec2.new(0.15, 0.86)
+        math.Vec2.new(0.14, 1.08), math.Vec2.new(0.19, 1.13), math.Vec2.new(0.18, 1.18), math.Vec2.new(0.11, 1.18), math.Vec2.new(0.10, 0.86), math.Vec2.new(0.28, 0.70)
+        math.Vec2.new(0.36, 0.52), math.Vec2.new(0.35, 0.12), math.Vec2.new(0.0, 0.08)
+    ]
+    // Las normales del torno son exactas: recalcularlas con `suaviza` deja una raya donde se cierra la vuelta
+    let fr = motor.formas.torno(motor.formas.curva(frasco, 24), 384)
+    let fr_m = e.malla(fr)
+    let _ = e.nombra("frasco", e.objeto(fr_m, vidrio, mueve(2.35, 0.0, -1.3)))
+    for i in 0..18 {
+        let f = i.to_f32()
+        let lejos = i % 2 == 0
+        let z: f32 = if lejos { -190.0 } else { -140.0 }
+        let alto = (if lejos { 31.0 } else { 19.0 }) + 5.0 * anim.vaiven(f, 8)
+        let _ = e.objeto(bola, if lejos { monte_l } else { monte_c }, mueve(-150.0 + 17.0 * f + 6.0 * anim.vaiven(f, 4), -21.0, z).mul(escala(44.0 + 10.0 * anim.vaiven(f, 9), alto, 12.0)))
+    }
+    for i in 0..46 {
+        let f = i.to_f32()
+        let x = 62.0 * anim.vaiven(f + 0.0, 11)
+        let h = -7.0 + 5.5 * anim.vaiven(f, 12)
+        let r = 0.16 + 0.10 * std.f32.abs(anim.vaiven(f, 13))
+        let _ = e.objeto(bola, if i % 4 == 0 { farol_b } else { farol_a }, mueve(x, h, -92.0).mul(escala(r, r, r)))
+    }
+
+    // Estrellas: también son luces lejanas, para que sus círculos no tiemblen
+    for i in 0..48 {
+        let f = i.to_f32()
+        let brillo = std.f32.pow(0.45 + 0.55 * std.f32.abs(anim.vaiven(f, 21)), 3.0) * 3.2
+        let tono = std.f32.abs(anim.vaiven(f, 22))
+        let luz = e.material(motor.Material { emision: v3(1.0 - 0.3 * tono, 0.8 + 0.05 * tono, 0.6 + 0.4 * tono).scale(brillo), base: v3(0.0, 0.0, 0.0), farol: true })
+        let _ = e.objeto(bola, luz, mueve(820.0 * anim.vaiven(f, 23), 260.0 + 230.0 * anim.vaiven(f, 24), -900.0).mul(escala(0.6, 0.6, 0.6)))
+    }
+
+    // Panel de relleno, fuera de cuadro: levanta las sombras de la cara y da un brillo a los ojos
+    let panel = e.malla(motor.formas.suelo(1.5, 1.5))
+    let hacia = v3(0.0, 1.0, 0.3).sub(v3(-2.9, 2.9, 5.6)).normalize_or_zero()
+    let _ = e.objeto(panel, relleno, math.Transform.from_rotation_translation(math.Quat.from_rotation_arc(math.Vec3.Y, hacia), v3(-2.9, 2.9, 5.6)))
+
+    // La vela
+    let m_cuerpo = e.malla(cuerpo())
+    let m_plato = e.malla(plato())
+    let m_parpado = e.malla(parpado())
+    let m_boca = e.malla(boca())
+    let m_llama = e.malla(llama_malla())
+    let mecha_p: Vec<math.Vec3> = [v3(0.028 * u * u, 0.24 * u, 0.0) for u in [0.0f32, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0]]
+    let m_mecha = e.malla(motor.formas.tubo(mecha_p, 14, { u => 0.021 - 0.005 * u }))
+    let ala_m = e.malla(motor.formas.esfera(24, 12))
+    let pelusa_m = e.malla(pelusa())
+    let hilachas_m = e.malla(hilachas())
+    let r = Reparto {
+        plato: e.objeto(m_plato, laton, id)
+        cuerpo: e.objeto(m_cuerpo, cera, id)
+        mecha: e.objeto(m_mecha, negro, id)
+        ascua: e.objeto(bolita, ascua, id)
+        llama: e.objeto(m_llama, fuego, id)
+        ojo_i: e.objeto(bola, ojo, id)
+        ojo_d: e.objeto(bola, ojo, id)
+        parpado_i: e.objeto(m_parpado, cera, id)
+        parpado_d: e.objeto(m_parpado, cera, id)
+        bajo_i: e.objeto(m_parpado, cera, id)
+        bajo_d: e.objeto(m_parpado, cera, id)
+        boca: e.objeto(m_boca, boca_m, id)
+        bicho: e.objeto(bola, negro, id)
+        bicho_luz: e.objeto(bolita, luz_b, id)
+        ala_i: e.objeto(ala_m, ala, id)
+        ala_d: e.objeto(ala_m, ala, id)
+        m_llama: fuego.to_u64()
+        m_ascua: ascua.to_u64()
+        m_bicho: luz_b.to_u64()
+        m_relleno: relleno.to_u64()
+        pelusa: e.objeto(pelusa_m, pelo_bicho, id)
+        hilachas: e.objeto(hilachas_m, algodon, id)
+    }
+    for x in [("plato", r.plato), ("cuerpo", r.cuerpo), ("mecha", r.mecha), ("ascua", r.ascua), ("llama", r.llama), ("ojo_i", r.ojo_i), ("ojo_d", r.ojo_d), ("parpado_i", r.parpado_i), ("parpado_d", r.parpado_d), ("bajo_i", r.bajo_i), ("bajo_d", r.bajo_d), ("boca", r.boca), ("bicho", r.bicho), ("bicho_luz", r.bicho_luz), ("ala_i", r.ala_i), ("ala_d", r.ala_d), ("pelusa", r.pelusa), ("hilachas", r.hilachas)] { let (nombre, o) = x; let _ = e.nombra(nombre, o) }
+    for o in [r.cuerpo, r.mecha, r.ojo_i, r.ojo_d, r.parpado_i, r.parpado_d, r.bajo_i, r.bajo_d, r.boca] { let _ = e.nombra("vela", o) }
+    e.objetos[r.cuerpo].huesos = anim.Columna { alto: ALTO }.huesos()
+    e.objetos[r.boca].huesos = [id for _i in 0..17]
+    r
+}
+
+// ---------------------------------------------------------------------------------------------
+// Actuación
+
+const SOPLO: f32 = 4.05
+const APAGA: f32 = 5.0
+const ENCIENDE: f32 = 11.35
+const SALTO: f32 = 12.15
+
+fn k(t: f32, v: f32) -> anim.Clave { anim.Clave { t, v } }
+fn kp(t: f32, v: f32, paso: anim.Paso) -> anim.Clave { anim.Clave { t, v, paso } }
+fn pt(t: f32, x: f32, y: f32, z: f32) -> anim.Punto { anim.Punto { t, p: v3(x, y, z) } }
+
+/// Fuerza del viento, de 0 a 1.
+fn viento(t: f32) -> f32 {
+    anim.pista([k(SOPLO - 0.15, 0.0), kp(SOPLO + 0.25, 0.75, .Sale), k(SOPLO + 0.5, 0.6), kp(APAGA - 0.08, 1.0, .Suave), k(APAGA + 0.35, 0.55), k(APAGA + 1.3, 0.0)], t)
+}
+
+/// Temblor de la llama. En calma es lento: a 24 imágenes por segundo, uno rápido se ve como un parpadeo de toda la escena.
+/// Con viento se agita de verdad.
+fn temblor_en(t: f32) -> f32 {
+    let lento = anim.vaiven(t * 2.2, 5) * 0.65 + anim.vaiven(t * 4.6, 6) * 0.35
+    let vivo = anim.vaiven(t * 7.0, 5) * 0.65 + anim.vaiven(t * 11.0, 6) * 0.35
+    lento + (vivo - lento) * viento(t)
+}
+
+/// Por dónde vuela la luciérnaga.
+fn vuelo(t: f32) -> math.Vec3 {
+    let p = anim.recorrido([
+        pt(6.7, 4.6, 2.9, 0.6), pt(7.5, 2.7, 2.15, 1.0), pt(8.2, 1.35, 1.55, 1.45), pt(8.9, 0.15, 1.75, 1.55), pt(9.5, -0.95, 2.35, 0.9)
+        pt(10.05, -0.55, 2.6, -0.35), pt(10.5, 0.42, 2.35, 0.05), pt(10.95, 0.10, 2.02, 0.04), pt(11.15, 0.035, 1.80, 0.02), pt(11.5, 0.035, 1.80, 0.02)
+        pt(11.95, 0.75, 2.45, 0.5), pt(12.8, 1.35, 2.35, 0.35), pt(13.6, 1.15, 2.05, 0.75), pt(14.6, 1.25, 2.3, 0.45), pt(16.0, 1.1, 2.1, 0.7)
+    ], t)
+    let suelto = anim.pista([k(10.6, 1.0), k(11.1, 0.0), k(11.5, 0.0), k(12.0, 1.0)], t)
+    p.add(v3(anim.vaiven(t * 2.3, 21), anim.vaiven(t * 2.9, 22), anim.vaiven(t * 2.1, 23)).scale(0.13 * suelto))
+}
+
+/// Cuánto se despega de la mesa al saltar.
+fn salto_en(t: f32) -> f32 {
+    anim.pista([k(SALTO, 0.0), kp(SALTO + 0.2, 0.62, .Sale), kp(SALTO + 0.4, 0.0, .Entra), k(SALTO + 0.62, 0.0), kp(SALTO + 0.77, 0.3, .Sale), kp(SALTO + 0.92, 0.0, .Entra)], t)
+}
+/// El plato se apoya en el tapete, que tiene algo de grueso.
+fn raiz_en(t: f32) -> math.Transform { mueve(0.0, 0.016 + salto_en(t), 0.0) }
+
+/// Cuerpo: respira, se dobla con el viento, se encoge de pena y salta de alegría.
+fn postura(t: f32) -> anim.Columna {
+    let w = viento(t)
+    let temblor = temblor_en(t)
+    let aplasta = anim.pista([
+        k(0.0, 1.0), k(SOPLO - 0.2, 1.0), k(SOPLO + 0.2, 0.95), k(APAGA - 0.1, 0.93), k(APAGA + 0.12, 1.05), k(APAGA + 0.6, 0.97), k(6.4, 0.90), k(7.3, 0.89), k(8.1, 0.99), k(10.4, 1.03), k(11.1, 0.97), k(ENCIENDE, 0.96), kp(ENCIENDE + 0.16, 1.09, .Sale), k(ENCIENDE + 0.45, 1.0)
+        k(SALTO - 0.22, 0.80), kp(SALTO, 1.12, .Sale), k(SALTO + 0.2, 1.03), k(SALTO + 0.38, 1.10), kp(SALTO + 0.47, 0.80, .Sale), k(SALTO + 0.6, 1.08), k(SALTO + 0.9, 1.05), kp(SALTO + 0.98, 0.86, .Sale), k(SALTO + 1.2, 1.03), k(SALTO + 1.4, 1.0)
+    ], t)
+    anim.Columna {
+        alto: ALTO
+        hacia_x: -0.75 * w + 0.05 * anim.vaiven(t * 0.6, 1) + 0.30 * anim.muelle(t - APAGA - 0.15, 1.1, 1.9) + anim.pista([k(6.9, 0.0), k(7.6, 0.16), k(8.5, 0.03), k(9.3, -0.14), k(10.1, -0.05), k(10.5, 0.04), k(11.0, 0.0), k(12.9, 0.0), k(13.5, 0.12)], t)
+        hacia_z: anim.pista([k(5.6, 0.0), k(6.4, 0.34), k(7.0, 0.32), k(7.7, 0.02), k(9.2, -0.02), k(9.9, -0.16), k(10.9, -0.10), k(ENCIENDE + 0.1, -0.04), k(12.0, 0.03)], t) + 0.03 * w * temblor
+        torsion: anim.pista([k(0.4, 0.0), k(1.2, 0.30), k(2.2, 0.28), k(3.0, -0.22), k(SOPLO - 0.15, -0.15), k(SOPLO + 0.15, 0.32), k(APAGA + 0.2, 0.15), k(6.2, 0.0), k(6.95, 0.0), k(7.45, 0.55), k(8.3, 0.30), k(9.0, 0.0), k(9.6, -0.30), k(10.3, 0.0), k(12.6, 0.05), k(13.3, 0.32)], t)
+        estira: aplasta + 0.008 * std.f32.sin(t * 2.6)
+    }
+}
+
+fn mecha_en(t: f32) -> math.Transform {
+    raiz_en(t).mul(mueve(0.0, 0.055, 0.0)).mul(postura(t).pega(1.48)).mul(math.Transform.from_rotation_z(0.25 * viento(t)))
+}
+
+const BOCANADAS: u64 = 40
+
+/// El humo de la mecha recién apagada: bocanadas alargadas que suben, se las lleva lo que queda de viento y se deshacen.
+fn humea(t: f32) -> Vec<motor.Humo> {
+    let sal: Vec<motor.Humo> = []
+    for i in 0..BOCANADAS {
+        // más seguidas al principio, que es cuando el viento las separa; cada una lleva el humo de su rato
+        let n = i.to_f32()
+        let nace = APAGA + 0.01 + 0.020 * n + 0.00108 * n * n
+        let rato = (0.021 + 0.00216 * n) / 0.062
+        let a = std.f32.max(t - nace, 0.0)
+        let p = mecha_en(nace).transform_point3(v3(0.026, 0.25, 0.0))
+        // lo que la ha empujado el viento desde que salió, a trozos
+        let empuje: f32 = 0.0
+        for q in 0..8 { empuje += viento(nace + a * (q.to_f32() + 0.5) / 8.0) * a / 8.0 }
+        let r = 0.034 + 0.115 * std.f32.pow(a, 0.85)
+        let h = nace * 0.9 - a * 0.35
+        let sitio = p.add(v3(-1.0 * empuje + 0.16 * a * anim.vaiven(h, 41), 0.56 * a + 0.05 * a * a, 0.13 * a * anim.vaiven(h, 42)))
+        let queda = 1.0 - 0.7 * i.to_f32() / BOCANADAS.to_f32()
+        let hay = if t > nace { std.f32.smoothstep(0.0, 0.10, a) * std.f32.exp(-0.75 * a) * queda * std.f32.smoothstep(3.2, 2.2, a) } else { 0.0 }
+        sal.push(motor.Humo { centro: sitio, medio: v3(r + 0.075 * viento(nace), 0.055 + 1.25 * r, r), densidad: 0.62 * rato / r * hay, color: v3(0.93, 0.93, 0.95), adelante: 0.35, forma: .Bola, escala: 4.5, umbral: math.Vec2.new(0.24, 0.66), deriva: sitio.add(v3(0.0, -0.45 * t, 0.0)), tiempo: t * 0.5 })
+    }
+    sal
+}
+
+fn pose(t: f32, r: Reparto, mut e: motor.Escena) {
+    let w = viento(t)
+    let temblor = temblor_en(t)
+    let viva = t < APAGA || t >= ENCIENDE
+    let bicho = vuelo(t)
+    e.humos = humea(t)
+    let salto = salto_en(t)
+    let salto_t = t - SALTO
+    let col = postura(t)
+    let raiz = raiz_en(t)
+    let sobre = raiz.mul(mueve(0.0, 0.055, 0.0))
+    e.objetos[r.plato].t = raiz.mul(math.Transform.from_rotation_x(if salto > 0.0 { 0.10 * std.f32.sin(salto_t * 16.0) } else { 0.0 }))
+    e.objetos[r.cuerpo].t = sobre
+    e.objetos[r.cuerpo].huesos = col.huesos()
+    let punta = sobre.mul(col.pega(1.48))
+    e.objetos[r.mecha].t = punta.mul(math.Transform.from_rotation_z(0.25 * w))
+    e.objetos[r.hilachas].t = e.objetos[r.mecha].t
+
+    // Llama
+    let fuerza = anim.pista([k(0.0, 1.0), k(SOPLO, 1.0), k(SOPLO + 0.3, 0.62), k(SOPLO + 0.55, 0.8), k(APAGA - 0.2, 0.55), kp(APAGA, 0.0, .Entra), k(ENCIENDE, 0.0), kp(ENCIENDE + 0.14, 1.5, .Sale), k(ENCIENDE + 0.4, 0.95), k(SALTO, 0.85), k(SALTO + 0.4, 1.3), k(SALTO + 1.0, 1.0)], t)
+    let titila = 1.0 + 0.07 * temblor + 0.05 * anim.vaiven(t * 2.5, 7)
+    let tumba = -1.15 * w + 0.12 * anim.vaiven(t * 3.1, 8) + 0.05 * temblor - 0.7 * col.hacia_x
+    let tumba_z = 0.10 * anim.vaiven(t * 2.7, 9) - 0.7 * col.hacia_z
+    e.objetos[r.llama].visible = viva && fuerza > 0.02
+    // la llama se inclina deslizando su parte alta: sigue apuntando hacia arriba
+    let desliza = math.Transform.from_cols(v3(1.0, 0.0, 0.0), v3(tumba, 1.0, tumba_z), v3(0.0, 0.0, 1.0), math.Vec3.ZERO)
+    let f = std.f32.max(fuerza, 0.01)
+    let base_llama = punta.transform_point3(v3(0.015, 0.13, 0.0))
+    e.objetos[r.llama].t = math.Transform.from_translation(base_llama).mul(desliza).mul(escala(std.f32.sqrt(f) * (1.0 + 0.25 * w), f * titila, std.f32.sqrt(f)))
+    let brilla = 62.0 * (0.4 + 0.6 * f) * titila
+    e.materiales[r.m_llama].emision = v3(brilla, brilla, brilla)
+    let calor = if viva { std.f32.min(f, 1.3) * titila } else { 0.0 }
+    e.materiales[r.m_relleno].emision = v3(9.0, 5.6, 3.1).scale(calor).add(v3(0.16, 0.24, 0.42))
+    // ascua que se va apagando en la mecha
+    let as_ = anim.pista([k(APAGA - 0.1, 0.0), kp(APAGA, 1.0, .Sale), k(APAGA + 0.6, 0.45), k(APAGA + 2.4, 0.0)], t) * (1.0 + 0.3 * temblor)
+    e.materiales[r.m_ascua].emision = v3(26.0, 5.0, 0.8).scale(as_)
+    e.objetos[r.ascua].t = punta.mul(mueve(0.026, 0.235, 0.0)).mul(escala(0.02, 0.024, 0.02))
+
+    // Cara
+    let cara = sobre.mul(col.pega(1.02))
+    let mira_x = anim.pista([k(0.3, 0.0), k(0.55, 0.5), k(2.1, 0.45), k(2.35, -0.45), k(3.5, -0.4), k(3.65, 0.0), k(SOPLO, 0.1), k(SOPLO + 0.12, 0.75), k(APAGA, 0.6), k(APAGA + 0.3, 0.0)], t)
+    let mira_y = anim.pista([k(1.0, 0.0), k(1.3, 0.18), k(2.1, 0.1), k(2.35, 0.05), k(SOPLO + 0.12, 0.1), k(APAGA + 0.05, 0.1), k(APAGA + 0.35, 0.75), k(5.95, 0.7), k(6.25, -0.55), k(6.85, -0.5), k(7.05, 0.0)], t)
+    // a partir de que la ve, los ojos siguen a la luciérnaga
+    let sigue = anim.pista([k(6.95, 0.0), k(7.12, 1.0), k(12.05, 1.0), k(12.2, 0.0), k(12.95, 0.0), k(13.1, 1.0)], t)
+    let guino = anim.parpadeo([1.15, 2.22, 3.55, 5.55, 6.2, 7.02, 8.55, 9.75, 12.95, 14.3], t)
+    let susto = anim.pista([k(SOPLO - 0.05, 0.0), kp(SOPLO + 0.1, 1.0, .Sale), k(APAGA, 0.7), k(APAGA + 0.1, 1.0), k(APAGA + 0.8, 0.3), k(6.3, 0.0), k(7.0, 0.0), kp(7.15, 0.55, .Sale), k(9.5, 0.4), k(10.9, 0.75), k(ENCIENDE, 0.6), kp(ENCIENDE + 0.1, 1.0, .Sale), k(12.0, 0.2)], t)
+    let pena = anim.pista([k(5.5, 0.0), k(6.4, 1.0), k(6.9, 0.9), k(7.2, 0.0)], t)
+    let alegria = anim.pista([k(0.0, 0.35), k(SOPLO - 0.1, 0.3), k(SOPLO + 0.1, 0.0), k(ENCIENDE + 0.25, 0.0), k(ENCIENDE + 0.6, 1.0), k(DURA, 0.85)], t)
+    let ojos: [u64; 2] = [r.ojo_i, r.ojo_d]
+    let altos: [u64; 2] = [r.parpado_i, r.parpado_d]
+    let bajos: [u64; 2] = [r.bajo_i, r.bajo_d]
+    for i in 0..2 {
+        let lado: f32 = if i == 0 { -1.0 } else { 1.0 }
+        let sitio = cara.mul(mueve(0.158 * lado, 0.0, 0.325)).mul(math.Transform.from_rotation_y(0.16 * lado))
+        let ojo_r: f32 = 0.148
+        let hacia = sitio.inverse().transform_point3(bicho).normalize_or_zero()
+        let ax = std.f32.clamp(std.f32.atan2(hacia.x, std.f32.max(hacia.z, 0.05)), -0.52, 0.52)
+        let ay = std.f32.clamp(std.f32.atan2(hacia.y, std.f32.max(hacia.z, 0.05)), -0.5, 0.48)
+        let gx = mira_x * 0.75 * (1.0 - sigue) + ax * sigue - 0.10 * lado
+        let gy = mira_y * 0.75 * (1.0 - sigue) + ay * sigue
+        e.objetos[ojos[i]].t = sitio.mul(math.Transform.from_rotation_y(gx)).mul(math.Transform.from_rotation_x(-gy)).mul(escala(ojo_r, ojo_r, ojo_r))
+        // 0 mira al frente cerrado; negativo sube el párpado
+        let abre = 0.60 + 0.42 * susto - 0.42 * pena + 0.30 * gy
+        let cierra = std.f32.max(guino, 0.0)
+        let arriba = -abre * (1.0 - cierra) + 0.10 * cierra
+        let abajo = 0.80 + 0.10 * susto - 0.42 * alegria - 0.10 * pena
+        let abajo_c = abajo * (1.0 - 0.75 * cierra)
+        let ladeo = lado * (-0.26 * pena + 0.10 * alegria)
+        e.objetos[altos[i]].t = sitio.mul(math.Transform.from_rotation_z(ladeo)).mul(math.Transform.from_rotation_x(arriba)).mul(escala(ojo_r, ojo_r, ojo_r))
+        e.objetos[bajos[i]].t = sitio.mul(math.Transform.from_rotation_x(abajo_c)).mul(escala(ojo_r * 0.985, -ojo_r * 0.985, ojo_r * 0.985))
+    }
+
+    // Boca: una curva sobre el cuerpo, de la pena (-1) a la sonrisa (1)
+    let curva = anim.pista([k(0.0, 0.75), k(SOPLO - 0.05, 0.6), k(SOPLO + 0.1, -0.25), k(APAGA, -0.5), k(5.8, -0.6), k(6.4, -1.0), k(7.0, -0.8), k(7.4, 0.0), k(9.0, 0.35), k(10.8, 0.1), k(ENCIENDE, 0.0), k(ENCIENDE + 0.35, 1.2), k(DURA, 1.0)], t)
+    let ancho = anim.pista([k(0.0, 0.115), k(SOPLO - 0.05, 0.11), k(SOPLO + 0.1, 0.055), k(APAGA + 0.3, 0.06), k(6.4, 0.09), k(7.1, 0.075), k(7.4, 0.045), k(9.0, 0.07), k(10.8, 0.05), k(ENCIENDE, 0.045), k(ENCIENDE + 0.35, 0.15), k(DURA, 0.14)], t)
+    let gorda = anim.pista([k(SOPLO - 0.05, 0.10), k(SOPLO + 0.1, 0.34), k(APAGA + 0.4, 0.22), k(6.2, 0.10), k(7.1, 0.10), k(7.35, 0.38), k(8.6, 0.16), k(10.8, 0.30), k(ENCIENDE + 0.1, 0.42), k(ENCIENDE + 0.4, 0.26), k(13.4, 0.14)], t)
+    let bs: Vec<math.Transform> = []
+    for i in 0..17 {
+        let u = i.to_f32() / 8.0 - 1.0
+        let x = u * ancho
+        let z = std.f32.sqrt(RADIO * RADIO - x * x) - 0.006
+        let y = -0.255 + 0.055 * curva * (u * u - 0.35)
+        let grueso = gorda * 0.35
+        // cada hueso coloca su rebanada del tubo: ancho propio y grosor común
+        bs.push(math.Transform.from_cols(v3(ancho, 0.11 * curva * u * ancho / 0.115, 0.0), v3(0.0, grueso, 0.0), v3(0.0, 0.0, 0.16), v3(x, y, z)).mul(mueve(-u, 0.0, 0.0)))
+    }
+    e.objetos[r.boca].t = cara
+    e.objetos[r.boca].huesos = bs
+
+    // Luciérnaga
+    let adelante = vuelo(t + 0.05).sub(vuelo(t - 0.05))
+    let rumbo = std.f32.atan2(adelante.x, adelante.z)
+    let cuerpo_b = math.Transform.from_translation(bicho).mul(math.Transform.from_rotation_y(rumbo)).mul(math.Transform.from_rotation_x(-0.45))
+    let fuera = t > 6.6
+    let pulso = 0.75 + 0.25 * std.f32.sin(t * 7.0)
+    let luz_b = anim.pista([k(10.9, 1.0), k(11.2, 0.45), kp(ENCIENDE, 2.4, .Entra), k(ENCIENDE + 0.3, 0.8)], t) * pulso
+    e.materiales[r.m_bicho].emision = v3(80.0, 105.0, 16.0).scale(luz_b)
+    e.objetos[r.bicho].t = cuerpo_b.mul(mueve(0.0, 0.03, 0.055)).mul(escala(0.024, 0.024, 0.05))
+    e.objetos[r.pelusa].t = cuerpo_b.mul(mueve(0.0, 0.03, 0.055))
+    e.objetos[r.pelusa].visible = fuera
+    e.objetos[r.bicho_luz].t = cuerpo_b.mul(escala(0.032, 0.032, 0.046))
+    let bate = std.f32.sin(t * 2.0 * PI * 21.0)
+    let als: [u64; 2] = [r.ala_i, r.ala_d]
+    for i in 0..2 {
+        let lado: f32 = if i == 0 { -1.0 } else { 1.0 }
+        e.objetos[als[i]].t = cuerpo_b.mul(mueve(0.0, 0.05, 0.05)).mul(math.Transform.from_rotation_z(lado * (0.35 + 0.75 * bate))).mul(mueve(0.085 * lado, 0.0, -0.03)).mul(math.Transform.from_rotation_y(-0.5 * lado)).mul(escala(0.085, 0.0025, 0.034))
+        e.objetos[als[i]].visible = fuera
+    }
+    e.objetos[r.bicho].visible = fuera
+    e.objetos[r.bicho_luz].visible = fuera
+
+    camara(t, bicho, mut e)
+}
+
+fn camara(t: f32, bicho: math.Vec3, mut e: motor.Escena) {
+    let mano = v3(anim.vaiven(t * 0.55, 31), anim.vaiven(t * 0.6, 32), 0.0).scale(0.018)
+    // los cortes caen entre fotogramas: a mitad de uno, esa imagen mezclaría los dos planos
+    let c = if t < 3.62 {
+        // 1. Noche tranquila: la vela en su mesa
+        let u = anim.mezcla(.Suave, std.f32.clamp(t / 3.6, 0.0, 1.0))
+        motor.Camara { ojo: v3(1.9, 1.75, 7.6).lerp(v3(1.25, 1.6, 6.2), u), mira: v3(-0.15, 1.05, 0.0).lerp(v3(0.0, 1.12, 0.0), u), fov: 25.0, lente: 0.10, foco: v3(1.9, 1.75, 7.6).lerp(v3(1.25, 1.6, 6.2), u).distance(v3(0.0, 1.05, 0.35)), toma: 1 }
+    } else if t < 5.75 {
+        // 2. El soplo, de cerca
+        motor.Camara { ojo: v3(-0.75, 1.42, 4.1), mira: v3(0.02, 1.42, 0.0), fov: 28.0, lente: 0.085, foco: 3.85, toma: 2 }
+    } else if t < 9.25 {
+        // 3. A oscuras; aparece una luz por la derecha
+        let u = anim.mezcla(.Suave, std.f32.clamp((t - 5.75) / 3.5, 0.0, 1.0))
+        motor.Camara { ojo: v3(-0.55, 1.25, 5.3).lerp(v3(-0.25, 1.3, 4.9), u), mira: v3(0.55, 1.2, 0.0).lerp(v3(0.3, 1.25, 0.0), u), fov: 28.0, lente: 0.085, foco: 4.95 - 0.3 * u, toma: 3 }
+    } else if t < 11.75 {
+        // 4. Se posa en la mecha
+        let u = anim.mezcla(.Suave, std.f32.clamp((t - 9.25) / 2.3, 0.0, 1.0))
+        motor.Camara { ojo: v3(0.95, 1.8, 5.0).lerp(v3(0.7, 1.8, 4.4), u), mira: v3(0.0, 1.62, 0.0).lerp(v3(0.0, 1.72, 0.0), u), fov: 28.0, lente: 0.065, foco: 4.75 - 0.6 * u, toma: 4 }
+    } else {
+        // 5. Otra vez con luz, y acompañada
+        let u = anim.mezcla(.Suave, std.f32.clamp((t - 11.75) / 3.75, 0.0, 1.0))
+        let ojo = v3(-0.9, 1.45, 5.4).lerp(v3(-1.7, 1.95, 7.8), u)
+        motor.Camara { ojo, mira: v3(0.25, 1.25, 0.0).lerp(v3(0.1, 1.15, 0.0), u), fov: 26.0, lente: 0.09, foco: ojo.distance(v3(0.0, 1.05, 0.35)), toma: 5 }
+    }
+    e.camara = motor.Camara { ojo: c.ojo.add(mano), mira: c.mira.add(mano.scale(0.4)), ..c }
+    // el ojo se acostumbra a la oscuridad
+    let ev = anim.pista([k(APAGA, 0.0), k(APAGA + 1.2, 1.35), k(ENCIENDE, 1.1), k(ENCIENDE + 0.35, 0.0)], t)
+    e.revelado = motor.Revelado { exposicion: ev + 0.40, contraste: 1.12, saturacion: 1.18, resplandor: 0.055, vineta: 0.45, grano: 0.0, fundido: anim.pista([k(0.0, 0.0), k(0.8, 1.0), k(DURA - 1.1, 1.0), k(DURA - 0.1, 0.0)], t) }
+    let _ = bicho
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    // vela abierta [ancho]: se queda con la escena cargada y atiende órdenes (motor/abierto.blood)
+    // vela [primero] [último] [cada] [ancho] [instantes] [muestras] [carpeta] [vecinos] [cristal] [validar]
+    // El salto (286 a 318) pide 32 instantes de 1 muestra: con 16 se ve escalonado.
+    let args = std.os.args()
+    let abierta = args.len() > 0 && args[0] == "abierta"
+    let n: Vec<u64> = [0, 9999, 1, 1920, 16, 2]
+    if abierta && args.len() > 1 { n[3] = std.num.parse_u64(args[1]) ?? n[3] }
+    for i in 0..(if abierta { 0u64 } else { std.num.min(args.len(), 6) }) { n[i] = std.num.parse_u64(args[i]) ?? n[i] }
+    let carpeta = if args.len() > 6 { args[6].clone() } else { "salida/vela" }
+    let vecinos = if args.len() > 7 { std.num.parse_u64(args[7]) ?? 3 } else { 3 }
+    let cristal = if args.len() > 8 { std.num.parse_u64(args[8]) ?? 8 } else { 8 }
+    let ancho = n[3].to_u32()
+    let a = motor.Ajustes { archivar: abierta, ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos: n[4].to_u32(), muestras: n[5].to_u32(), validar: args.len() > 9 && args[9] == "validar", estabiliza: vecinos.to_u32(), cristal: cristal.to_u32() }
+    let ultimo = std.num.min(n[1], (DURA * a.fps).to_u64() - 1)
+    let e = motor.Escena.nueva()
+    let r = monta(mut e)
+    e.cielo = motor.Cielo { cenit: v3(0.0045, 0.0075, 0.02), horizonte: v3(0.014, 0.022, 0.042), suelo: v3(0.004, 0.005, 0.008), curva: 0.45, sol: v3(-0.62, 0.55, -0.42), luz_sol: v3(0.17, 0.24, 0.40), radio_sol: 1.6, sol_en_cristal: 9.0 }
+    pose(0.0, r, mut e)
+    if !abierta { std.sys.Fs.make_dir_all(carpeta)? }
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let tri: u64 = 0
+                for o in e.objetos { tri += e.mallas[o.malla].n_triangulos() }
+                let m = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                if !abierta { std.sys.Stdio.write_out("${m.g.nombre} | ${a.ancho}x${a.alto} | ${a.trozos * a.muestras} muestras | $tri triángulos | ${m.g.reservado / 1048576} MB\n")? }
+                if abierta {
+                    motor.atiende(mut m, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => pose(s, r, mut x) })?
+                    return 0
+                }
+                let f = n[0]
+                while f <= ultimo {
+                    let t0 = std.perf.now_ns()
+                    let t = m.fotograma(mut e, f.to_u32(), { s, mut x => pose(s, r, mut x) })?
+                    std.sys.Fs.write("$carpeta/${10000 + f}.png", m.png()?)?
+                    std.sys.Stdio.write_out("F$f trazado ${t.trazado} limpieza ${t.limpieza} revelado ${t.revelado} motor ${t.total} con PNG ${(std.perf.now_ns() - t0) / 1000000} ms\n")?
+                    f += n[2]
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}

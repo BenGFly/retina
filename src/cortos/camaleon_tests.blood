@@ -1,0 +1,31 @@
+// El número de plano y la apertura del obturador no dependen de la lista
+// de fotogramas pedida ni de la última postura que se haya consultado.
+namespace cortos.camaleon
+
+test "el instante identifica el fotograma incluso al mirar un vecino y al cerrar el obturador" {
+    for k in 0..800 {
+        let n = k.to_u32()
+        assert fotograma(n.to_f32() / 24.0) == n
+        for i in 0..16 {
+            let t = (n.to_f32() + (i.to_f32() + 0.5) / 32.0) / 24.0
+            assert fotograma(t) == n && fotograma(t + 1.0 / 24.0) == n + 1
+            if n > 0 { assert fotograma(t - 1.0 / 24.0) == n - 1 }
+        }
+    }
+}
+
+test "el montaje aísla los huecos, los cortes y las vueltas a una misma cámara" {
+    let mo = montaje("0 A 2 4\n1 A 2 3\n2 B 4 8\n3 A 4 8\n5 A 2 3\n6 A 0 1\n")?
+    let planos: Vec<u32> = []
+    for n in [0u32, 1, 2, 3, 5, 6] {
+        if mo.tomas.lookup(n) is .Some(t) { planos.push(t.plano) }
+    }
+    assert planos.len() == 6 && planos[0] != 0 && planos[0] == planos[1]
+    assert planos[2] != planos[0] && planos[3] != planos[0] && planos[3] != planos[4]
+    assert abre(mo, 0, planos[0]) == 0.0 && abre(mo, 1, planos[1]) == 0.5 / 24.0
+    assert abre(mo, 2, planos[2]) == 0.5 / 24.0 && abre(mo, 3, planos[3]) == 0.5 / 24.0
+    assert abre(mo, 5, planos[4]) == 0.0 && abre(mo, 6, planos[5]) == 0.5 / 24.0
+    assert del_montaje(mo, 4) == 3 && del_montaje(mo, 6 + motor.MAX_ESTABLE + 1) == 6
+    let recortado = montaje("139 X 1.8 2\n140 X 1.8 3\n")?
+    assert del_montaje(recortado, 134) == 139 && del_montaje(recortado, 145) == 140
+}

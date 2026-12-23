@@ -1,0 +1,474 @@
+// «Feria»: la animación con la que se mide el motor. Seis planos, cada uno con una cosa difícil, y uno final con todo a la vez.
+// La vela de «Lumbre» hace de anfitriona. Se mide con `benchmark/feria.py`, que parte los resultados por planos.
+// No la retoques para que un render salga mejor: si cambia la escena, las medidas anteriores dejan de valer. Sube VERSION si lo haces.
+// Medidas en decímetros, como «Lumbre».
+namespace cortos.feria
+
+pub const VERSION: u32 = 1
+pub const FOTOGRAMAS: u32 = 288
+const PI: f32 = 3.14159265
+const FPS: f32 = 24.0
+
+fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+fn xy(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
+fn mueve(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(v3(x, y, z)) }
+fn escala(x: f32) -> math.Transform { math.Transform.from_scale(math.Vec3.splat(x)) }
+fn azar(k: f32) -> f32 { let x = std.f32.sin(0.117 + k * 1.7361) * 4375.315; x - std.f32.floor(x) }
+fn k(t: f32, v: f32) -> anim.Clave { anim.Clave { t, v } }
+fn kp(t: f32, v: f32, paso: anim.Paso) -> anim.Clave { anim.Clave { t, v, paso } }
+
+/// En qué plano cae el segundo `t`, cuánto lleva ese plano y por qué segundo de «Lumbre» va la vela.
+/// Los cortes caen entre fotogramas: a mitad de uno, esa imagen mezclaría los dos planos.
+fn plano_en(t: f32) -> (u64, f32, f32) {
+    // ojos, cristal, pelo, piel, texturas, humo, todo
+    let desde: [f32; 7] = [0.0, 42.0, 78.0, 114.0, 150.0, 186.0, 222.0]
+    let vela: [f32; 7] = [0.92, 2.45, 2.35, 2.55, 2.40, 4.62, 11.20]
+    let i: u64 = 0
+    for j in 1..7 { if t * FPS >= desde[j] - 0.5 { i = j } }
+    let u = t - desde[i] / FPS
+    (i, u, vela[i] + u)
+}
+
+@derive(Copy)
+struct Feria {
+    vela: cortos.vela.Reparto
+    pelaje: u64
+    panza: u64
+    ojo_a: u64
+    ojo_b: u64
+    nariz: u64
+    oruga: u64
+    ojo_c: u64
+    ojo_d: u64
+    canica: u64
+    remolino: u64
+    pompa: u64
+    peonza: u64
+    farol: u64
+    cinta: u64
+    petalos: u64
+    m_bombillas: u64
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modelos
+
+const HEBRAS: u32 = 15000
+
+/// Hacia dónde miran los ojos y la nariz del pompón: ahí no lleva pelo.
+fn mira_a() -> math.Vec3 { v3(-0.36, 0.20, 0.91).normalize_or_zero() }
+fn mira_b() -> math.Vec3 { v3(0.36, 0.20, 0.91).normalize_or_zero() }
+
+/// Bola de pelo de radio 0,62. Cada hebra va de la piel (hueso 0) a la punta (hueso 1), que llega tarde a todo.
+fn pelaje() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let ps: Vec<math.Vec3> = []
+    for i in 0..HEBRAS {
+        let q = i.to_f32() + 0.5
+        let y = 1.0 - 2.0 * q / HEBRAS.to_f32()
+        let r = std.f32.sqrt(1.0 - y * y)
+        let n = v3(r * std.f32.cos(2.39996323 * q), y, r * std.f32.sin(2.39996323 * q))
+        if n.dot(mira_a()) > 0.965 || n.dot(mira_b()) > 0.965 || n.dot(v3(0.0, -0.02, 1.0)) > 0.992 { continue }
+        // mechones: los vecinos se tumban hacia el mismo lado
+        let mecha = v3(std.f32.sin(9.0 * n.x + 5.0 * n.y), std.f32.sin(8.0 * n.y + 6.0 * n.z + 1.0), std.f32.sin(9.0 * n.z + 5.0 * n.x + 2.0))
+        let suelta = v3(azar(q) - 0.5, azar(q + 0.31) - 0.5, azar(q + 0.67) - 0.5)
+        let dir = n.add(mecha.scale(0.26)).add(suelta.scale(0.40)).add(v3(0.0, -0.22, 0.0)).normalize_or_zero()
+        // por debajo es corto: ahí se apoya
+        let largo = (0.17 + 0.08 * azar(q + 0.9)) * (0.30 + 0.70 * std.f32.smoothstep(-0.85, -0.30, n.y))
+        ps.clear()
+        for j in 0..=6 {
+            let u = j.to_f32() / 6.0
+            ps.push(n.scale(0.40).add(dir.scale(largo * u)).add(v3(0.0, -0.30 * largo * u * u, 0.0)))
+        }
+        let _ = m.hebra(ps, 0.0042, 0.0008)
+        for j in 0..=6 {
+            let u = j.to_f32() / 6.0
+            let w = (u * u * 255.0 + 0.5).to_u32()
+            m.huesos.push(0x100)
+            m.pesos.push((255 - w) | (w << 8))
+        }
+    }
+    m
+}
+
+const ALTO_O: f32 = 0.125
+
+/// Oruga erguida, a la décima parte de su tamaño: las escamas de la piel están pensadas para medidas de un animal de verdad.
+fn oruga() -> motor.Malla {
+    let ps: Vec<math.Vec3> = [v3(0.0, ALTO_O * i.to_f32() / 220.0, 0.0) for i in 0..=220]
+    let nu: u32 = 160
+    let m = motor.formas.tubo(ps, nu, { v => radio_oruga(v) })
+    cortos.vela.cose(mut m, nu)
+    // en esta piel, u y v son máscaras (labio, ceja…): aquí no hay
+    for i in 0..m.n_vertices() {
+        m.vertices[i * 8 + 3] = 0.0
+        m.vertices[i * 8 + 7] = 0.0
+    }
+    anim.ata(mut m, ALTO_O)
+    m
+}
+
+fn radio_oruga(v: f32) -> f32 {
+    let anillos = 0.0185 * (1.0 + 0.11 * std.f32.sin(v * 2.0 * PI * 6.5 - 1.2)) * std.f32.smoothstep(1.10, 0.0, v * 0.35)
+    let cabeza = if v > 0.64 { let x = (v - 0.82) / 0.18; 0.0240 * std.f32.sqrt(std.f32.max(1.0 - x * x, 0.0)) } else { 0.0 }
+    if v < 0.72 { std.f32.max(anillos, cabeza) } else { std.f32.max(cabeza, 0.00002) }
+}
+
+/// Lo de dentro de la canica: una cinta retorcida.
+fn remolino() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    for h in 0..3 {
+        let ps: Vec<math.Vec3> = []
+        for i in 0..=60 {
+            let u = i.to_f32() / 30.0 - 1.0
+            let a = 3.4 * u + 2.0 * PI * h.to_f32() / 3.0
+            let r = 0.42 * std.f32.sqrt(std.f32.max(1.0 - u * u, 0.0))
+            ps.push(v3(r * std.f32.cos(a), 0.68 * u, r * std.f32.sin(a)))
+        }
+        motor.formas.une(mut m, motor.formas.tubo(ps, 16, { v => 0.02 + 0.11 * std.f32.sin(PI * v) }))
+    }
+    m
+}
+
+fn peonza() -> motor.Malla {
+    let perfil: Vec<math.Vec2> = [
+        xy(0.0, 0.0), xy(0.018, 0.02), xy(0.03, 0.10), xy(0.12, 0.19), xy(0.31, 0.33), xy(0.37, 0.43), xy(0.33, 0.51), xy(0.14, 0.56), xy(0.05, 0.60), xy(0.042, 0.74), xy(0.055, 0.79), xy(0.0, 0.81)
+    ]
+    motor.formas.torno(motor.formas.curva(perfil, 8), 96)
+}
+
+/// Pétalo abarquillado: una rejilla con la silueta recortada por el alfa de su imagen.
+fn petalo() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    for j in 0..=6 {
+        for i in 0..=6 {
+            let x = i.to_f32() / 3.0 - 1.0
+            let z = j.to_f32() / 3.0 - 1.0
+            motor.formas.vertice(mut m, v3(x, 0.34 * x * x - 0.22 * z * z, z), v3(-0.68 * x, 1.0, 0.44 * z).normalize_or_zero(), i.to_f32() / 6.0, j.to_f32() / 6.0)
+            if i < 6 && j < 6 {
+                let a = (j * 7 + i).to_u32()
+                for q in [a, a + 7, a + 1, a + 1, a + 7, a + 8] { m.indices.push(q) }
+            }
+        }
+    }
+    m
+}
+
+fn foto_petalo() -> image.Image {
+    let n: u64 = 128
+    let ps: Vec<u8> = Vec.with_capacity(n * n * 4)
+    for j in 0..n {
+        for i in 0..n {
+            let x = (i.to_f32() + 0.5) / 64.0 - 1.0
+            let z = (j.to_f32() + 0.5) / 64.0 - 1.0
+            let ancho = 0.80 * std.f32.sqrt(std.f32.max(1.0 - z * z, 0.0)) * (0.72 + 0.28 * z)
+            let dentro = std.f32.abs(x) < ancho && !(z > 0.80 && std.f32.abs(x) < (z - 0.80) * 0.8)
+            let vena = 0.90 + 0.10 * std.f32.cos(26.0 * x / (0.35 + ancho))
+            let u = std.f32.clamp(0.5 + 0.5 * z, 0.0, 1.0)
+            ps.push((255.0 * vena).to_u8())
+            ps.push((std.f32.lerp(105.0, 196.0, u) * vena).to_u8())
+            ps.push((std.f32.lerp(140.0, 208.0, u) * vena).to_u8())
+            ps.push(if dentro { 255 } else { 0 })
+        }
+    }
+    image.Image { w: 128, h: 128, pixels: ps }
+}
+
+fn panel(mut e: motor.Escena, p: math.Vec3, lado: f32, luz: math.Vec3) {
+    let m = e.malla(motor.formas.suelo(lado, lado))
+    let mat = e.material(motor.Material { base: math.Vec3.ZERO, emision: luz })
+    let hacia = v3(0.0, 0.8, 0.6).sub(p).normalize_or_zero()
+    let _ = e.objeto(m, mat, math.Transform.from_rotation_translation(math.Quat.from_rotation_arc(math.Vec3.Y, hacia), p))
+}
+
+const FAROLILLO: math.Vec3 = math.Vec3 { x: -2.75, y: 0.0, z: 0.30 }
+const CINTA: math.Vec3 = math.Vec3 { x: -3.70, y: 0.0, z: 0.55 }
+const ESMALTE: math.Vec3 = math.Vec3 { x: -2.05, y: 0.0, z: 1.20 }
+const POMPON: math.Vec3 = math.Vec3 { x: -1.05, y: 0.0, z: 1.95 }
+const ORUGA: math.Vec3 = math.Vec3 { x: 1.60, y: 0.0, z: 1.45 }
+const PETALOS: u64 = 70
+const BOMBILLAS: u64 = 27
+
+fn cable(u: f32) -> math.Vec3 { v3(5.6 * u, 2.62 + 0.80 * u * u, -2.3) }
+
+fn monta(mut e: motor.Escena) -> Feria needs { std.sys.Fs } fails { image.Error, std.sys.IoError, motor.ErrorTextura } {
+    let vela = cortos.vela.monta(mut e)
+    let id = math.Transform.IDENTITY
+    let ojo = e.material(motor.Material { base: v3(0.86, 0.84, 0.80), base2: v3(0.34, 0.17, 0.05), patron: .Ojo, rugosidad: 0.3, barniz: 1.0, barniz_rugosidad: 0.02 })
+    let laton = e.material(motor.Material { base: v3(0.88, 0.53, 0.20), metal: 0.94, rugosidad: 0.26 })
+    let bola = e.malla(motor.formas.esfera(96, 48))
+    let bolita = e.malla(motor.formas.esfera(16, 8))
+
+    // Pelo
+    let pelo = e.nombra_material("pelo_pompon", e.pelo(motor.Pelo { color: v3(0.66, 0.52, 0.84), rugosidad: 0.30, rugosidad_transversal: 0.36, variacion: 0.35 }))
+    let debajo = e.material(motor.Material { base: v3(0.20, 0.13, 0.26), rugosidad: 0.9 })
+    let morro = e.material(motor.Material { base: v3(0.02, 0.012, 0.012), rugosidad: 0.3 })
+    let pelaje_m = e.malla(pelaje())
+    let pelaje_o = e.nombra("pompon", e.objeto(pelaje_m, pelo, id))
+    e.objetos[pelaje_o].huesos = [id, id]
+
+    // Piel: luz por dentro y escamas
+    let piel = e.nombra_material("piel_oruga", e.material(motor.Material { patron: .Escamas, rugosidad: 0.6, translucido: 0.45, alcance: v3(0.070, 0.045, 0.018), ior: 1.4 }))
+    let oruga_m = e.malla(oruga())
+    let oruga_o = e.nombra("oruga", e.objeto(oruga_m, piel, id))
+    e.objetos[oruga_o].huesos = Vec.filled(anim.HUESOS, id)
+
+    // Cristal macizo con algo dentro, y una pompa de pared fina
+    let vidrio = e.nombra_material("vidrio_canica", e.material(motor.Material { base: v3(0.95, 0.98, 0.97), cristal: 1.0, rugosidad: 0.03, ior: 1.5 }))
+    let tinte = e.material(motor.Material { base: v3(0.85, 0.10, 0.05), base2: v3(0.95, 0.62, 0.08), patron: .Degradado, rugosidad: 0.4 })
+    let jabon = e.nombra_material("pompa", e.material(motor.Material { base: v3(0.94, 0.97, 1.0), fino: true, ior: 1.36 }))
+    let remolino_m = e.malla(remolino())
+
+    // Metal, esmalte y tela con imágenes de color, relieve y luz
+    let esmalte = cortos.texturas.pinta(mut e, 1024, 512, "", math.Vec3.ZERO, cortos.texturas.olas)?
+    esmalte.barniz = 0.24
+    esmalte.barniz_rugosidad = 0.21
+    esmalte.escala_normal = 0.85
+    let farol = cortos.texturas.pinta(mut e, 256, 256, "", v3(11.0, 4.0, 0.77), cortos.texturas.celosia)?
+    let tela = cortos.texturas.pinta(mut e, 384, 1152, "", math.Vec3.ZERO, cortos.texturas.seda)?
+    tela.patron = .Vertices
+    tela.escala_normal = 1.25
+    let m_esmalte = e.nombra_material("esmalte", e.material(esmalte))
+    let m_farol = e.nombra_material("farolillo", e.material(farol))
+    let m_tela = e.nombra_material("seda", e.material(tela))
+    let sitio_e = math.Transform.from_translation(ESMALTE)
+    cortos.texturas.soporte(mut e, laton, sitio_e, 0.26, 0.09)
+    let _ = e.nombra("esmalte", e.objeto(bola, m_esmalte, sitio_e.mul(mueve(0.0, 0.47, 0.0)).mul(math.Transform.from_rotation_y(PI)).mul(escala(0.40))))
+    let sitio_f = math.Transform.from_translation(FAROLILLO).mul(escala(0.80))
+    cortos.texturas.soporte(mut e, laton, sitio_f, 0.54, 0.19)
+    cortos.texturas.soporte(mut e, laton, sitio_f.mul(mueve(0.0, 1.70, 0.0)), 0.53, 0.14)
+    let tubo_f = motor.formas.torno([xy(0.48, 0.19), xy(0.48, 1.70)], 128)
+    for i in 0..tubo_f.n_vertices() {
+        tubo_f.vertices[8 * i + 3] *= 8.0
+        tubo_f.vertices[8 * i + 7] *= 4.0
+    }
+    let farol_m = e.malla(tubo_f)
+    let tapa_f = e.malla(motor.formas.torno([xy(0.44, 1.84), xy(0.39, 1.875), xy(0.27, 1.915), xy(0.14, 1.94), xy(0.13, 1.99), xy(0.0, 1.99)], 128))
+    let _ = e.objeto(tapa_f, laton, sitio_f)
+    let sitio_c = math.Transform.from_translation(CINTA)
+    cortos.texturas.soporte(mut e, laton, sitio_c, 0.40, 0.09)
+    let cinta_m = e.malla(cortos.texturas.cinta())
+    let cinta_o = e.nombra("cinta", e.objeto(cinta_m, m_tela, sitio_c.mul(mueve(0.0, 0.09, 0.0)).mul(escala(0.80))))
+    e.objetos[cinta_o].huesos = Vec.filled(anim.HUESOS, id)
+
+    // Peonza: gira a nueve vueltas por segundo
+    let laca = e.nombra_material("peonza", e.material(motor.Material { base: v3(0.62, 0.045, 0.03), base2: v3(0.90, 0.72, 0.36), patron: .Cuadros, escala: 7.0, rugosidad: 0.35, barniz: 1.0, barniz_rugosidad: 0.06 }))
+    let peonza_m = e.malla(peonza())
+
+    // Guirnalda: bombillas pequeñas que alumbran de verdad
+    let colores: [math.Vec3; 4] = [v3(15.0, 8.0, 2.8), v3(14.0, 2.8, 2.0), v3(2.2, 9.0, 7.5), v3(14.0, 10.0, 4.0)]
+    let m_bombillas = e.materiales.len()
+    for c in colores { let _ = e.nombra_material("bombillas", e.material(motor.Material { base: math.Vec3.ZERO, emision: c, a_la_vista: 0.35 })) }
+    let goma = e.material(motor.Material { base: v3(0.01, 0.014, 0.012), rugosidad: 0.6 })
+    let hilo: Vec<math.Vec3> = [cable(i.to_f32() / 60.0 - 1.0) for i in 0..=120]
+    let hilo_m = e.malla(motor.formas.tubo(hilo, 8, { _ => 0.012 }))
+    let _ = e.objeto(hilo_m, goma, id)
+    for i in 0..BOMBILLAS {
+        let p = cable(2.0 * (i.to_f32() + 0.5) / BOMBILLAS.to_f32() - 1.0)
+        let _ = e.objeto(bolita, goma, mueve(p.x, p.y - 0.035, p.z).mul(math.Transform.from_scale(v3(0.03, 0.045, 0.03))))
+        let _ = e.nombra("bombillas", e.objeto(bolita, (m_bombillas + i % 4).to_u32(), mueve(p.x, p.y - 0.115, p.z).mul(math.Transform.from_scale(v3(0.055, 0.07, 0.055)))))
+    }
+
+    // Pétalos recortados con el alfa de su imagen
+    let foto = e.imagen(foto_petalo())
+    let m_petalo = e.nombra_material("petalos", e.material(motor.Material { base: math.Vec3.ONE, mapa_base: foto, alfa: .Recorte, rugosidad: 0.55 }))
+    let petalo_m = e.malla(petalo())
+
+    // Luz fría por la derecha, fuera de cuadro
+    panel(mut e, v3(4.4, 3.4, 5.2), 1.8, v3(2.4, 3.4, 5.0))
+
+    let r = Feria {
+        vela
+        pelaje: pelaje_o
+        panza: e.objeto(bola, debajo, id)
+        ojo_a: e.objeto(bola, ojo, id)
+        ojo_b: e.objeto(bola, ojo, id)
+        nariz: e.objeto(bola, morro, id)
+        oruga: oruga_o
+        ojo_c: e.objeto(bola, ojo, id)
+        ojo_d: e.objeto(bola, ojo, id)
+        canica: e.nombra("canica", e.objeto(bola, vidrio, id))
+        remolino: e.nombra("canica", e.objeto(remolino_m, tinte, id))
+        pompa: e.nombra("pompa", e.objeto(bola, jabon, id))
+        peonza: e.nombra("peonza", e.objeto(peonza_m, laca, id))
+        farol: e.nombra("farolillo", e.objeto(farol_m, m_farol, sitio_f))
+        cinta: cinta_o
+        petalos: e.objetos.len()
+        m_bombillas
+    }
+    for _i in 0..PETALOS { let _ = e.nombra("petalos", e.objeto(petalo_m, m_petalo, id)) }
+    for o in [r.panza, r.ojo_a, r.ojo_b, r.nariz] { let _ = e.nombra("pompon", o) }
+    for o in [r.ojo_c, r.ojo_d] { let _ = e.nombra("oruga", o) }
+    r
+}
+
+// ---------------------------------------------------------------------------------------------
+// Actuación
+
+/// El pompón salta dos veces en su plano, se sacude como un perro mojado y vuelve a saltar en el final.
+fn pompon_en(t: f32) -> math.Transform {
+    let y = anim.pista([
+        k(3.50, 0.0), kp(3.66, 0.34, .Sale), kp(3.82, 0.0, .Entra), k(9.70, 0.0), kp(9.88, 0.45, .Sale), kp(10.06, 0.0, .Entra), k(10.30, 0.0), kp(10.48, 0.55, .Sale), kp(10.67, 0.0, .Entra)
+        k(11.0, 0.0), kp(11.16, 0.38, .Sale), kp(11.32, 0.0, .Entra)
+    ], t)
+    let gordo = anim.pista([k(3.30, 1.0), k(3.46, 0.84), k(3.56, 1.12), k(3.76, 1.04), k(3.86, 0.82), k(4.0, 1.04), k(4.12, 1.0), k(9.58, 1.0), k(9.68, 0.84), k(9.78, 1.1), k(10.08, 0.80), k(10.26, 0.86), k(10.38, 1.12), k(10.69, 0.80), k(10.90, 0.88), k(11.04, 1.08), k(11.34, 0.82), k(11.55, 1.0)], t)
+    let sacude = anim.pista([k(4.12, 0.0), k(4.24, 1.0), k(4.52, 1.0), k(4.72, 0.0)], t)
+    let g = 1.0 / std.f32.sqrt(gordo)
+    math.Transform.from_translation(POMPON).mul(mueve(0.0, y + 0.50 * gordo, 0.0))
+        .mul(math.Transform.from_rotation_y(-0.15 + 0.45 * sacude * std.f32.sin(2.0 * PI * 6.5 * t))).mul(math.Transform.from_rotation_z(0.20 * sacude * std.f32.sin(2.0 * PI * 6.5 * t + 0.9)))
+        .mul(math.Transform.from_scale(v3(g, gordo, g)))
+}
+
+fn pose(t: f32, r: Feria, mut e: motor.Escena) {
+    let (cual, u, vt) = plano_en(t)
+    cortos.vela.pose(vt, r.vela, mut e)
+
+    // Pompón: la punta de cada pelo va por donde estaba el cuerpo hace un momento
+    let p = pompon_en(t)
+    e.objetos[r.pelaje].t = p
+    e.objetos[r.pelaje].huesos[1] = p.inverse().mul(pompon_en(t - 0.055))
+    e.objetos[r.panza].t = p.mul(escala(0.40))
+    e.objetos[r.ojo_a].t = p.mul(math.Transform.from_translation(mira_a().scale(0.45))).mul(math.Transform.from_rotation_y(-0.12)).mul(escala(0.105))
+    e.objetos[r.ojo_b].t = p.mul(math.Transform.from_translation(mira_b().scale(0.45))).mul(math.Transform.from_rotation_y(0.12)).mul(escala(0.105))
+    e.objetos[r.nariz].t = p.mul(mueve(0.0, -0.01, 0.50)).mul(math.Transform.from_scale(v3(0.045, 0.035, 0.035)))
+
+    // Oruga
+    let col = anim.Columna {
+        alto: ALTO_O
+        hacia_x: 0.55 * std.f32.sin(2.9 * t) + 0.12 * anim.vaiven(1.7 * t, 61)
+        hacia_z: 0.30 + 0.22 * std.f32.sin(2.1 * t + 1.0)
+        torsion: 0.45 * std.f32.sin(1.6 * t + 0.5)
+        estira: 1.0 + 0.07 * std.f32.sin(5.8 * t)
+    }
+    let o = math.Transform.from_translation(ORUGA).mul(math.Transform.from_rotation_y(0.18)).mul(escala(10.0))
+    e.objetos[r.oruga].t = o
+    e.objetos[r.oruga].huesos = col.huesos()
+    let cara = o.mul(col.pega(0.110))
+    e.objetos[r.ojo_c].t = cara.mul(mueve(-0.0115, 0.003, 0.0195)).mul(math.Transform.from_rotation_y(-0.15)).mul(escala(0.0090))
+    e.objetos[r.ojo_d].t = cara.mul(mueve(0.0115, 0.003, 0.0195)).mul(math.Transform.from_rotation_y(0.15)).mul(escala(0.0090))
+
+    // Canica que rueda, pompa que sube, peonza que baila
+    let x = anim.pista([k(1.4, 1.45), kp(3.5, 0.30, .Sale), k(9.0, 0.30), kp(12.0, 0.62, .Suave)], t)
+    let rueda = mueve(x, 0.30, 2.30).mul(math.Transform.from_rotation_z(-x / 0.30)).mul(math.Transform.from_rotation_x(0.9)).mul(escala(0.30))
+    e.objetos[r.canica].t = rueda
+    e.objetos[r.remolino].t = rueda
+    e.objetos[r.pompa].t = mueve(-0.35 + 0.10 * anim.vaiven(1.1 * t, 62) + (if cual == 6 { 1.0f32 } else { 0.0 }), 0.85 + 0.42 * u, 1.75).mul(escala(0.26))
+    e.objetos[r.pompa].visible = cual == 1 || cual == 6
+    let baila = 5.2 * t
+    e.objetos[r.peonza].t = mueve(2.55 + 0.16 * std.f32.cos(baila), 0.0, 1.75 + 0.16 * std.f32.sin(baila)).mul(math.Transform.from_rotation_z(0.13 * std.f32.cos(baila))).mul(math.Transform.from_rotation_x(0.13 * std.f32.sin(baila))).mul(math.Transform.from_rotation_y(2.0 * PI * 9.0 * t))
+
+    e.objetos[r.farol].t = math.Transform.from_translation(FAROLILLO).mul(escala(0.80)).mul(math.Transform.from_rotation_y(0.9 * t))
+    cortos.texturas.dobla(mut e.objetos[r.cinta], 1.6 * t)
+
+    // Guirnalda: cada color respira a su aire
+    let colores: [math.Vec3; 4] = [v3(15.0, 8.0, 2.8), v3(14.0, 2.8, 2.0), v3(2.2, 9.0, 7.5), v3(14.0, 10.0, 4.0)]
+    for i in 0..4 { e.materiales[r.m_bombillas + i].emision = colores[i].scale(1.0 + 0.18 * anim.vaiven(1.3 * t, 70 + i.to_u32())) }
+
+    // Pétalos: caen dando vueltas y se quedan donde tocan la mesa
+    for i in 0..PETALOS {
+        let q = i.to_f32()
+        let ob = r.petalos + i
+        e.objetos[ob].visible = cual == 6
+        if cual != 6 { continue }
+        let cae = 1.0 + 0.55 * azar(q + 0.2)
+        let alto = 0.4 + 4.4 * azar(q + 0.5)
+        let s = std.f32.min(u, (alto - 0.03) / cae)
+        let y = alto - cae * s
+        let vuela = std.f32.smoothstep(0.03, 0.35, y)
+        let gira = (2.0 + 2.5 * azar(q + 0.8)) * s + 6.0 * azar(q + 0.1)
+        let sitio = v3(-4.2 + 8.4 * azar(q + 0.3) + 0.35 * std.f32.sin(gira), y, -1.2 + 4.0 * azar(q + 0.7) + 0.25 * std.f32.cos(0.8 * gira))
+        e.objetos[ob].t = math.Transform.from_translation(sitio).mul(math.Transform.from_rotation_y(gira)).mul(math.Transform.from_rotation_x(1.1 * vuela * std.f32.sin(1.7 * gira))).mul(math.Transform.from_rotation_z(0.8 * vuela * std.f32.cos(1.3 * gira))).mul(escala(0.075 + 0.03 * azar(q + 0.9)))
+    }
+
+    camara(cual, u, vt, x, mut e)
+}
+
+fn camara(cual: u64, u: f32, vt: f32, canica: f32, mut e: motor.Escena) {
+    let mano = v3(anim.vaiven(vt * 0.55, 31), anim.vaiven(vt * 0.6, 32), 0.0).scale(0.012)
+    // de dónde a dónde va la cámara, a qué mira, qué enfoca, ángulo y lente
+    let w = anim.mezcla(.Suave, std.f32.clamp(u / (if cual == 6 { 2.75f32 } else if cual == 0 { 1.75 } else { 1.5 }), 0.0, 1.0))
+    let (a, b, mira, foco, fov, lente) = match cual {
+        0 => (v3(0.50, 1.28, 3.7), v3(0.28, 1.24, 3.3), v3(0.02, 1.22, 0.0), v3(0.05, 1.1, 0.40), 23.0f32, 0.050f32)
+        1 => (v3(1.35, 0.72, 5.2), v3(0.75, 0.62, 5.0), v3(0.5 * canica + 0.15, 0.58, 1.2), v3(canica, 0.30, 2.55), 24.0f32, 0.045f32)
+        2 => (v3(-1.65, 0.95, 5.3), v3(-1.30, 0.90, 5.0), v3(-1.02, 0.66, 1.95), v3(-1.05, 0.55, 2.45), 25.0f32, 0.045f32)
+        3 => (v3(2.30, 1.20, 4.5), v3(1.95, 1.15, 4.3), v3(1.62, 0.80, 1.45), v3(1.65, 1.0, 1.70), 27.0f32, 0.040f32)
+        4 => (v3(-1.95, 1.45, 5.3), v3(-2.45, 1.40, 5.1), v3(-2.75, 0.82, 0.50), v3(-2.60, 0.8, 0.75), 26.0f32, 0.045f32)
+        5 => (v3(0.75, 1.62, 4.9), v3(0.45, 1.78, 4.6), v3(0.0, 1.88, 0.0), v3(0.0, 1.8, 0.20), 29.0f32, 0.055f32)
+        _ => (v3(0.55, 1.75, 8.3), v3(-0.10, 2.10, 9.5), v3(-0.15, 1.05, 0.0), v3(-0.10, 1.0, 1.20), 27.0f32, 0.060f32)
+    }
+    let ojo = a.lerp(b, w).add(mano)
+    e.camara = motor.Camara { ojo, mira: mira.add(mano.scale(0.4)), fov, lente, foco: ojo.distance(foco), toma: 10 + cual.to_u32() }
+    // al apagarse la vela, el ojo se acostumbra a la oscuridad
+    let ev = if cual == 5 { anim.pista([k(5.0, 0.0), k(5.7, 1.0)], vt) } else if cual == 6 { anim.pista([k(11.35, 0.9), k(11.7, 0.0)], vt) } else { 0.0 }
+    let total = (FOTOGRAMAS - 1).to_f32() / FPS
+    let ahora = if cual == 6 { 222.0 / FPS + u } else { u }
+    let fundido = if cual == 0 { std.f32.smoothstep(-0.05, 0.35, u) } else if cual == 6 { std.f32.smoothstep(total + 0.02, total - 0.40, ahora) } else { 1.0 }
+    e.revelado = motor.Revelado { exposicion: 0.40 + ev, contraste: 1.12, saturacion: 1.15, resplandor: 0.05, vineta: 0.35, grano: 0.0, fundido }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    // feria abierta [ancho]: se queda con la escena cargada y atiende órdenes (motor/abierto.blood)
+    // feria [tramos: 0-287 o 19-23,58-62] [ancho] [instantes] [muestras] [carpeta] [vecinos] [cristal]
+    // Cada línea de la salida es JSON: primero la escena y luego un fotograma por línea.
+    let t0 = std.perf.now_ns()
+    let args = std.os.args()
+    let abierta = args.len() > 0 && args[0] == "abierta"
+    let n: Vec<u64> = [1920, 16, 2]
+    if abierta && args.len() > 1 { n[0] = std.num.parse_u64(args[1]) ?? n[0] }
+    for i in 0..(if abierta { 0u64 } else { std.num.min(args.len(), 4) }) { if i > 0 { n[i - 1] = std.num.parse_u64(args[i]) ?? n[i - 1] } }
+    let tramos_f = if abierta || args.len() == 0 { "0-287" } else { args[0].clone() }
+    let carpeta = if args.len() > 4 { args[4].clone() } else { "salida/feria" }
+    let vecinos = if args.len() > 5 { std.num.parse_u64(args[5]) ?? 3 } else { 3 }
+    let cristal = if args.len() > 6 { std.num.parse_u64(args[6]) ?? 8 } else { 8 }
+    let ancho = n[0].to_u32()
+    let a = motor.Ajustes { archivar: abierta, ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos: n[1].to_u32(), muestras: n[2].to_u32(), estabiliza: vecinos.to_u32(), cristal: cristal.to_u32() }
+    let e = motor.Escena.nueva()
+    let r = monta(mut e) catch {
+        motor.ErrorTextura { que } => {
+            std.sys.Stdio.eprintln(que)
+            return 1
+        }
+        _ => ?
+    }
+    e.cielo = motor.Cielo { cenit: v3(0.0045, 0.0075, 0.02), horizonte: v3(0.014, 0.022, 0.042), suelo: v3(0.004, 0.005, 0.008), curva: 0.45, sol: v3(-0.62, 0.55, -0.42), luz_sol: v3(0.17, 0.24, 0.40), radio_sol: 1.6, sol_en_cristal: 9.0 }
+    pose(0.0, r, mut e)
+    if !abierta { std.sys.Fs.make_dir_all(carpeta)? }
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let tri: u64 = 0
+                let tramos: u64 = 0
+                for o in e.objetos {
+                    tri += e.mallas[o.malla].n_triangulos()
+                    tramos += e.mallas[o.malla].n_tramos()
+                }
+                let m = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                if abierta {
+                    motor.atiende(mut m, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => pose(s, r, mut x) })?
+                    return 0
+                }
+                std.sys.Stdio.write_out("{\"version\":$VERSION,\"grafica\":\"${m.g.nombre}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":${a.trozos},\"muestras\":${a.muestras},\"cristal\":${a.cristal},\"vecinos\":${a.estabiliza},\"triangulos\":$tri,\"hebras\":$tramos,\"objetos\":${e.objetos.len()},\"carga_ms\":${(std.perf.now_ns() - t0) / 1000000}}\n")?
+                for tramo in tramos_f.split(",") {
+                    let lados: Vec<str> = [x.clone() for x in tramo.split("-")]
+                    let f = std.num.parse_u64(lados[0]) ?? 0
+                    let ultimo = std.num.min(if lados.len() > 1 { std.num.parse_u64(lados[1]) ?? f } else { f }, FOTOGRAMAS.to_u64() - 1)
+                    while f <= ultimo {
+                        let t1 = std.perf.now_ns()
+                        let t = m.fotograma(mut e, f.to_u32(), { s, mut x => pose(s, r, mut x) })?
+                        let hecho = std.perf.now_ns()
+                        std.sys.Fs.write("$carpeta/${10000 + f}.png", m.png()?)?
+                        std.sys.Stdio.write_out("{\"n\":$f,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"revelado\":${t.revelado},\"todo\":${(hecho - t1).to_f32() / 1000000.0},\"png\":${(std.perf.now_ns() - hecho).to_f32() / 1000000.0},\"mb\":${m.g.pico_local / 1048576}}\n")?
+                        f += 1
+                    }
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}

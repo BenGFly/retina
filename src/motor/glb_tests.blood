@@ -1,0 +1,330 @@
+/// El importador, contra un archivo mínimo montado a mano: un triángulo que se mueve, gira y se deforma.
+namespace motor.glb_tests
+
+priv fn mete_u32(mut b: Vec<u8>, v: u32) {
+    for k in 0..4u32 { b.push(((v >> (k * 8)) & 255).to_u8()) }
+}
+
+priv fn mete(mut b: Vec<u8>, v: Vec<f32>) {
+    for x in v { mete_u32(mut b, std.f32.to_bits(x)) }
+}
+
+priv fn archivo(json: str) -> Vec<u8> {
+    let bin: Vec<u8> = []
+    // 0: posiciones, 36: normales, 72: forma, 108: tiempos, 116: sitios, 140: giros, 172: pesos de la forma
+    mete(mut bin, [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    mete(mut bin, [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+    mete(mut bin, [0.0f32, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, -0.25])
+    mete(mut bin, [0.0f32, 1.0])
+    mete(mut bin, [0.0f32, 0.0, 0.0, 0.0, 0.0, 4.0])
+    mete(mut bin, [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.70710678, 0.70710678])
+    mete(mut bin, [0.0f32, 1.0])
+    glb(json, bin)
+}
+
+priv fn glb(json: str, bin: Vec<u8>) -> Vec<u8> {
+    let texto: [u8] = json
+    let relleno = (4 - json.len() % 4) % 4
+    let b: Vec<u8> = []
+    mete_u32(mut b, 0x4654_6C67)
+    mete_u32(mut b, 2)
+    mete_u32(mut b, (28 + json.len() + relleno + bin.len()).to_u32())
+    mete_u32(mut b, (json.len() + relleno).to_u32())
+    mete_u32(mut b, 0x4E4F_534A)
+    b.push_bytes(texto)
+    for _ in 0..relleno { b.push(32) }
+    mete_u32(mut b, bin.len().to_u32())
+    mete_u32(mut b, 0x004E_4942)
+    for x in bin { b.push(x) }
+    b
+}
+
+const JSON: str = "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"padre\",\"children\":[1],\"translation\":[10,0,0]},{\"name\":\"hijo\",\"mesh\":0}],\"meshes\":[{\"weights\":[0],\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"material\":0,\"targets\":[{\"POSITION\":2}]}]}],\"materials\":[{\"name\":\"rojo\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,0,0,1],\"metallicFactor\":0,\"roughnessFactor\":0.25}}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":36,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":72,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":108,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},{\"bufferView\":0,\"byteOffset\":116,\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":140,\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"},{\"bufferView\":0,\"byteOffset\":172,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":180}],\"animations\":[{\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"rotation\"}},{\"sampler\":2,\"target\":{\"node\":1,\"path\":\"weights\"}}],\"samplers\":[{\"input\":3,\"output\":4},{\"input\":3,\"output\":5},{\"input\":3,\"output\":6}]}]}"
+
+priv fn cerca(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0e-4 }
+
+test "lee la malla, el material y la forma" {
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
+    assert e.mallas.len() == 1 && e.mallas[0].n_vertices() == 3 && e.mallas[0].n_triangulos() == 1
+    assert e.mallas[0].n_formas == 1 && cerca(e.mallas[0].escala_formas, 0.5)
+    // tercer número del primer vértice: +0,5 es el máximo; el del tercero, la mitad en negativo
+    assert (e.mallas[0].formas[1] & 0xFFFF) == 32767
+    assert (e.mallas[0].formas[7] & 0xFFFF) == 65536 - 16384
+    let k = g.material("rojo") ?? 99
+    assert k == 0 && cerca(e.materiales[k].rugosidad, 0.25) && cerca(e.materiales[k].metal, 0.0) && cerca(e.materiales[k].base.y, 0.0)
+}
+
+test "a mitad de la animación todo está a medio camino" {
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
+    g.pose(mut e, 0.5)
+    // el padre está en x=10 girado 45 grados sobre Z y el hijo ha avanzado 2 en su Z
+    let p = e.objetos[0].t.transform_point3(math.Vec3.new(1.0, 0.0, 0.0))
+    assert cerca(p.x, 10.7071068) && cerca(p.y, 0.7071068) && cerca(p.z, 2.0)
+    assert cerca(e.objetos[0].pesos_formas[0], 0.5)
+    g.pose(mut e, 9.0)
+    let q = e.objetos[0].t.transform_point3(math.Vec3.new(1.0, 0.0, 0.0))
+    assert cerca(q.x, 10.0) && cerca(q.y, 1.0) && cerca(q.z, 4.0)
+}
+
+test "ve cambia todas las primitivas por nombre o por el del padre y pose lo conserva" {
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
+    assert !g.ve(mut e, "nadie", false) && e.objetos[0].visible
+    assert g.ve(mut e, "padre", false)
+    g.pose(mut e, 0.5)
+    assert !e.objetos[0].visible && cerca(e.objetos[0].pesos_formas[0], 0.5)
+    assert g.ve(mut e, "hijo", true) && e.objetos[0].visible
+}
+
+test "un archivo que no es GLB o está cortado se rechaza" {
+    let e = motor.Escena.nueva()
+    let basura: Vec<u8> = Vec.filled(64, 7)
+    let malo = try { let _ = motor.glb.Glb.lee(basura, mut e, false)?; false } catch { motor.glb.Error { .. } => true }
+    let entero = archivo(JSON)
+    let corto: Vec<u8> = []
+    for i in 0..entero.len() - 40 { corto.push(entero[i]) }
+    let cortado = try { let _ = motor.glb.Glb.lee(corto, mut e, false)?; false } catch { motor.glb.Error { .. } => true }
+    assert malo && cortado
+}
+
+priv fn con_fotos(cambio: str, por: str) -> Vec<u8> fails { image.Error } {
+    let bin: Vec<u8> = []
+    mete(mut bin, [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    mete(mut bin, [0.0f32, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0])
+    // COLOR_0 y TEXCOORD_0 intercalados, enteros normalizados.
+    for b in [255u8, 0, 0, 77, 0, 255, 0, 0, 0, 255, 0, 128, 255, 128, 0, 0, 0, 0, 255, 255, 0, 0, 0, 0] { bin.push(b) }
+    let png = image.png.encode(image.Image { w: 2, h: 1, pixels: [128, 255, 0, 255, 0, 55, 33, 255] })?
+    let jpg = image.jpeg_encode(image.Image { w: 1, h: 1, pixels: [128, 128, 255, 255] }, 100)?
+    bin.push_bytes(png)
+    while bin.len() % 4 != 0 { bin.push(0) }
+    let j = bin.len()
+    bin.push_bytes(jpg)
+    while bin.len() % 4 != 0 { bin.push(0) }
+    let datos = "'buffers':[{'byteLength':${bin.len()}}],'bufferViews':[{'buffer':0,'byteLength':72},{'buffer':0,'byteOffset':72,'byteLength':24,'byteStride':8},{'buffer':0,'byteOffset':96,'byteLength':${png.len()}},{'buffer':0,'byteOffset':$j,'byteLength':${jpg.len()}}]"
+    let p = "{'bufferView':0,'componentType':5126,'count':3,'type':'VEC3'}"
+    let n = "{'bufferView':0,'byteOffset':36,'componentType':5126,'count':3,'type':'VEC3'}"
+    let c = "{'bufferView':1,'componentType':5121,'normalized':true,'count':3,'type':'VEC4'}"
+    let u = "{'bufferView':1,'byteOffset':4,'componentType':5121,'normalized':true,'count':3,'type':'VEC2'}"
+    let fotos = "'images':[{'mimeType':'image/png','bufferView':2},{'mimeType':'image/jpeg','bufferView':3}]"
+    let mapas = "'textures':[{'source':0,'sampler':0},{'source':1},{'source':0}],'samplers':[{'wrapS':33648,'wrapT':33071}]"
+    let pbr = "'pbrMetallicRoughness':{'baseColorFactor':[0.5,0.2,0.3,1],'baseColorTexture':{'index':0},'metallicRoughnessTexture':{'index':2},'metallicFactor':0.7,'roughnessFactor':0.6}"
+    let mat = "'materials':[{'name':'tejido',$pbr,'normalTexture':{'index':1,'scale':0.25},'emissiveTexture':{'index':0},'emissiveFactor':[1,0.1,0]}]"
+    let malla = "'nodes':[{'name':'lazo','mesh':0}],'meshes':[{'name':'cinta','primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'COLOR_0':2,'TEXCOORD_0':3},'material':0}]}]"
+    let json = "{'asset':{'version':'2.0'},$datos,'accessors':[$p,$n,$c,$u],$fotos,$mapas,$mat,$malla}"
+    glb(std.text.replace(std.text.replace(json, cambio, por), "'", "\""), bin)
+}
+
+test "GLB con PNG y JPEG incrustados: cuatro mapas, muestreos, factores, color y UV" {
+    let e = motor.Escena.nueva()
+    let _ = e.imagen(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })
+    let _ = e.material(motor.Material {})
+    let g = motor.glb.Glb.lee(con_fotos("tejido", "tejido"), mut e, true)?
+    assert e.imagenes.len() == 3 && e.imagenes[1].w == 2 && e.imagenes[1].pixels[0] == 128
+    assert e.imagenes[2].w == 1 && e.imagenes[2].pixels[2] >= 253
+    assert (g.material("tejido") ?? 9) == 1 && e.objetos[0].material == 1
+    let m = e.materiales[1]
+    assert m.patron == .Vertices && m.mapa_base.imagen == 2 && m.mapa_normal.imagen == 3
+    assert m.mapa_metal_rugosidad.imagen == 2 && m.mapa_emision.imagen == 2
+    assert m.mapa_base.u == .Espejo && m.mapa_emision.v == .Sujeta
+    assert m.mapa_metal_rugosidad.u == .Repite && m.mapa_metal_rugosidad.v == .Repite
+    assert cerca(m.base.x, 0.5) && cerca(m.metal, 0.7) && cerca(m.rugosidad, 0.6)
+    assert cerca(m.escala_normal, 0.25) && cerca(m.emision.y, 0.1)
+    assert e.mallas[0].uv.len() == 6 && e.mallas[0].vertices[3] == 255.0
+    assert cerca(e.mallas[0].vertices[7], 77.0 / 255.0) && e.mallas[0].vertices[11] == 65280.0
+    let uv = e.mallas[0].coordenadas(1)
+    assert cerca(uv.x, 1.0) && cerca(uv.y, 128.0 / 255.0)
+}
+
+test "el alfa del factor y del vértice solo es opacidad en MASK y BLEND" {
+    let inicio = "'name':'tejido','pbrMetallicRoughness':{'baseColorFactor':[0.5,0.2,0.3,1]"
+    for modo in ["OPAQUE", "MASK", "BLEND"] {
+        for rug in [false, true] {
+            let e = motor.Escena.nueva()
+            let nuevo = "'name':'tejido','alphaMode':'$modo','alphaCutoff':0.3125,'pbrMetallicRoughness':{'baseColorFactor':[0.5,0.2,0.3,0.6]"
+            let _ = motor.glb.Glb.lee(con_fotos(inicio, nuevo)?, mut e, rug)?
+            let m = e.materiales[0]
+            assert cerca(m.rugosidad, 0.6)
+            let a = e.mallas[0].vertices[7]
+            if modo == "OPAQUE" {
+                assert m.alfa == .Opaco && !m.usa_alfa() && m.opacidad == 1.0
+                assert cerca(a, if rug { 77.0 / 255.0 } else { -1.0 })
+            } else {
+                assert m.usa_alfa() && m.transparente() && cerca(m.opacidad, 0.6)
+                assert cerca(a, 77.0 / 255.0) && e.mallas[0].uv.len() == 6
+                if modo == "MASK" { assert m.alfa == .Recorte && m.corte == 0.3125 }
+                else { assert m.alfa == .Mezcla }
+            }
+        }
+    }
+}
+
+test "GLB aplica el corte por defecto y rechaza modos y cortes desconocidos" {
+    let e = motor.Escena.nueva()
+    let nombre = "'name':'tejido'"
+    let _ = motor.glb.Glb.lee(con_fotos(nombre, "$nombre,'alphaMode':'MASK'"), mut e, false)?
+    assert e.materiales[0].alfa == .Recorte && e.materiales[0].corte == 0.5
+    for caso in ["'alphaMode':'raro'", "'alphaMode':'MASK','alphaCutoff':-0.1"] {
+        let b = con_fotos(nombre, "$nombre,$caso")?
+        let fallo = try { let _ = motor.glb.Glb.lee(b, mut e, false)?; false } catch {
+            motor.glb.Error { que } => std.text.contains(que, "tejido") && (std.text.contains(que, "alphaMode raro") || std.text.contains(que, "alphaCutoff"))
+        }
+        assert fallo
+    }
+}
+
+test "GLB sin color usa la pareja que ya cabe en el vértice" {
+    let e = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(con_fotos("'COLOR_0':2,", ""), mut e, false)?
+    assert e.mallas[0].uv.len() == 0 && e.materiales[0].patron == .Liso
+    assert e.mallas[0].vertices[11] == 1.0 && cerca(e.mallas[0].vertices[15], 128.0 / 255.0)
+}
+
+test "GLB rechaza fotos rotas y referencias de textura inválidas con una explicación" {
+    let casos: Vec<(str, str, str)> = [
+        ("'bufferView':2", "'bufferView':0", "PNG"),
+        ("'bufferView':3", "'bufferView':0", "JPEG"),
+        ("'bufferView':2", "'bufferView':77", "bufferView"),
+        ("'source':1", "'source':5", "imagen"),
+        ("'sampler':0", "'sampler':47", "sampler"),
+        ("'wrapT':33071", "'wrapT':1", "repetición"),
+        ("'index':2", "'index':92", "textura"),
+        (",'TEXCOORD_0':3", "", "TEXCOORD_0 (malla cinta, material tejido)"),
+        ("'index':1", "'index':1,'texCoord':1", "TEXCOORD_0"),
+        ("'byteLength':24", "'byteLength':12", "bufferView"),
+        ("'type':'VEC2'", "'type':'VEC3'", "TEXCOORD_0"),
+    ]
+    for caso in casos {
+        let (a, b, motivo) = caso
+        let e = motor.Escena.nueva()
+        let archivo_malo = con_fotos(a, b)?
+        let bien = try { let _ = motor.glb.Glb.lee(archivo_malo, mut e, false)?; false } catch {
+            motor.glb.Error { que } => std.text.contains(que, motivo)
+        }
+        assert bien
+    }
+}
+
+test "GLB comparte material entre primitivas con y sin COLOR_0" {
+    let e = motor.Escena.nueva()
+    let dos = con_fotos("'primitives':[", "'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'TEXCOORD_0':3},'material':0},")?
+    let g = motor.glb.Glb.lee(dos, mut e, true)?
+    assert e.mallas.len() == 2 && e.objetos[0].material == e.objetos[1].material
+    assert g.ve(mut e, "lazo", false) && !e.objetos[0].visible && !e.objetos[1].visible
+    assert e.mallas[0].vertices[3] == 16777215.0 && e.mallas[0].vertices[7] == -1.0
+    assert e.mallas[1].vertices[3] == 255.0
+    assert e.mallas[0].uv[2] == 1.0 && e.mallas[1].uv[2] == 1.0
+}
+
+test "GLB sin mapas: la pieza que no trae color va en blanco" {
+    let e = motor.Escena.nueva()
+    let entera = "'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'COLOR_0':2,'TEXCOORD_0':3},'material':0}]"
+    let dos = con_fotos(entera, "'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'COLOR_0':2}},{'attributes':{'POSITION':0,'NORMAL':1}}]")?
+    let _ = motor.glb.Glb.lee(dos, mut e, false)?
+    assert e.objetos[0].material == e.objetos[1].material && e.mallas[0].vertices[3] == 255.0
+    assert e.mallas[1].vertices[3] == 16777215.0 && e.mallas[1].vertices[7] == -1.0
+}
+
+test "GLB lee la pelusa de las telas" {
+    let e = motor.Escena.nueva()
+    let tela = "'materials':[{'extensions':{'KHR_materials_sheen':{'sheenColorFactor':[0.3,0.2,0.1],'sheenRoughnessFactor':0.4}},"
+    let _ = motor.glb.Glb.lee(con_fotos("'materials':[{", tela)?, mut e, false)?
+    let m = e.materiales[e.objetos[0].material.to_u64()]
+    assert cerca(m.tela.x, 0.3) && cerca(m.tela.z, 0.1) && cerca(m.tela_rugosidad, 0.4)
+}
+
+test "GLB con color y sin mapas no añade un búfer de UV" {
+    let e = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(con_fotos(",'material':0", ""), mut e, false)?
+    assert e.mallas[0].uv.len() == 0 && e.mallas[0].vertices[3] == 255.0
+    assert e.mallas[0].vertices[7] == -1.0 && !e.materiales[e.objetos[0].material.to_u64()].con_texturas()
+}
+
+test "GLB acepta también un PNG incrustado como URI de datos" {
+    let e = motor.Escena.nueva()
+    let png = image.png.encode(image.Image { w: 1, h: 1, pixels: [42, 17, 91, 255] })?
+    let codificado = std.enc.base64_str(png, .Standard)
+    let archivo_png = con_fotos("'mimeType':'image/png','bufferView':2", "'uri':'data:image/png;base64,$codificado'")?
+    let _ = motor.glb.Glb.lee(archivo_png, mut e, false)?
+    assert e.imagenes[0].w == 1 && e.imagenes[0].pixels[0] == 42 && e.imagenes[0].pixels[2] == 91
+}
+
+test "TEXCOORD_0 admite enteros de 16 bits normalizados y decimales" {
+    let antes = "'bufferView':1,'byteOffset':4,'componentType':5121,'normalized':true"
+    let e = motor.Escena.nueva()
+    let dos = con_fotos(antes, "'bufferView':1,'byteOffset':4,'componentType':5123,'normalized':true")?
+    let _ = motor.glb.Glb.lee(dos, mut e, false)?
+    assert cerca(e.mallas[0].uv[0], 65280.0 / 65535.0) && cerca(e.mallas[0].uv[2], 33023.0 / 65535.0)
+    // Las seis primeras coordenadas de la vista de posiciones sirven de tres pares f32.
+    let cuatro = con_fotos(antes, "'bufferView':0,'componentType':5126")?
+    let _ = motor.glb.Glb.lee(cuatro, mut e, false)?
+    assert e.mallas[1].uv.len() == 6 && cerca(e.mallas[1].uv[2], 0.0) && cerca(e.mallas[1].uv[3], 1.0)
+    assert e.materiales[2].mapa_base.imagen == 3 && e.materiales[2].mapa_normal.imagen == 4
+}
+
+// Base con relleno, una corrección sobre la base y dos accesos sin base.
+// La forma desplaza únicamente el segundo vértice, un cuarto en Y.
+priv fn disperso(antes: str, despues: str) -> Vec<u8> {
+    let b: Vec<u8> = [
+        128, 0, 0, 42, 3, 0, 0, 42, 0, 1, 0, 42,
+        0, 128, 0, 0, 0, 0, 0, 0, 0, 0, 255, 127, 0, 0, 0, 0, 0, 0, 0, 0, 255, 127, 0, 0,
+        99, 99, 1, 0, 7, 0, 0, 0, 1, 2, 0, 0, 1, 2, 0, 0
+    ]
+    mete(mut b, [9.0f32, 0.0, 0.25, 0.0])
+    let base = "'asset':{'version':'2.0'},'extensionsUsed':['KHR_mesh_quantization'],'extensionsRequired':['KHR_mesh_quantization'],'buffers':[{'byteLength':68}]"
+    let vistas = "[{'buffer':0,'byteLength':12,'byteStride':4},{'buffer':0,'byteOffset':12,'byteLength':24,'byteStride':8},{'buffer':0,'byteOffset':36,'byteLength':4},{'buffer':0,'byteOffset':40,'byteLength':3},{'buffer':0,'byteOffset':44,'byteLength':2},{'buffer':0,'byteOffset':48,'byteLength':2},{'buffer':0,'byteOffset':52,'byteLength':16}]"
+    let fila = "{'bufferView':2,'byteOffset':2,'componentType':5123}"
+    let p = "{'bufferView':0,'componentType':5120,'count':3,'type':'VEC3','sparse':{'count':1,'indices':$fila,'values':{'bufferView':3}}}"
+    let n = "{'bufferView':1,'componentType':5122,'normalized':true,'count':3,'type':'VEC3'}"
+    let forma = "{'componentType':5126,'count':3,'type':'VEC3','sparse':{'count':1,'indices':$fila,'values':{'bufferView':6,'byteOffset':4}}}"
+    let indices = "{'componentType':5121,'count':3,'type':'SCALAR','sparse':{'count':2,'indices':{'bufferView':4,'componentType':5121},'values':{'bufferView':5}}}"
+    let uv = "{'bufferView':0,'componentType':5120,'count':3,'type':'VEC2'}"
+    let m = "'nodes':[{'mesh':0}],'meshes':[{'weights':[0],'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'TEXCOORD_0':4},'indices':3,'targets':[{'POSITION':2}]}]}]"
+    let j = "{$base,'bufferViews':$vistas,'accessors':[$p,$n,$forma,$indices,$uv],$m}"
+    glb(std.text.replace(std.text.replace(j, antes, despues), "'", "\""), b)
+}
+
+test "GLB sparse sustituye filas con y sin base y KHR_mesh_quantization conserva signos y relleno" {
+    let e = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(disperso("nada", ""), mut e, false)?
+    let m = e.mallas[0]
+    assert m.vertices[0] == -128.0 && m.vertices[8] == 7.0 && m.vertices[17] == 1.0
+    assert m.vertices[3] == -128.0 && m.vertices[11] == 3.0 && m.vertices[23] == 1.0
+    assert m.vertices[4] == -1.0 && m.vertices[13] == 1.0 && m.vertices[22] == 1.0
+    assert m.indices[0] == 0 && m.indices[1] == 1 && m.indices[2] == 2
+    assert m.escala_formas == 0.25 && m.formas[0] == 0 && m.formas[3] == 0x7FFF_0000 && m.formas[6] == 0
+}
+
+test "GLB conserva el extremo negativo de BYTE normalizado y las bases de ceros sin cambios" {
+    let e = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(disperso("'componentType':5120", "'componentType':5120,'normalized':true"), mut e, false)?
+    assert e.mallas[0].vertices[0] == -1.0 && cerca(e.mallas[0].vertices[8], 7.0 / 127.0)
+    let _ = motor.glb.Glb.lee(disperso("'bufferView':1,'componentType':5122", "'componentType':5122"), mut e, false)?
+    assert e.mallas[1].vertices[4] == 0.0 && e.mallas[1].vertices[13] == 0.0
+}
+
+test "GLB rechaza índices sparse repetidos, fuera de orden o de rango, y vistas mal formadas" {
+    let casos = [
+        ("'byteOffset':44", "'byteOffset':40"),
+        ("'byteOffset':44", "'byteOffset':46"),
+        ("'byteOffset':44", "'byteOffset':45"),
+        ("'byteOffset':44", "'byteStride':4,'byteOffset':44"),
+        ("'byteOffset':48", "'target':34962,'byteOffset':48"),
+        ("'byteOffset':52,'byteLength':16", "'byteOffset':52,'byteLength':15"),
+        ("'byteOffset':2,'componentType':5123", "'byteOffset':1,'componentType':5123"),
+        ("'bufferView':4,'componentType':5121", "'bufferView':4,'componentType':5120"),
+        ("'count':2,'indices'", "'count':4,'indices'"),
+        ("'count':2,'indices'", "'count':0,'indices'"),
+        ("'bufferView':6", "'bufferView':70"),
+        ("'bufferView':6,'byteOffset':4", "'bufferView':6,'byteOffset':9")
+    ]
+    for caso in casos {
+        let (antes, despues) = caso
+        let e = motor.Escena.nueva()
+        let fallo = try { let _ = motor.glb.Glb.lee(disperso(antes, despues), mut e, false)?; false } catch {
+            motor.glb.Error { .. } => true
+        }
+        assert fallo
+    }
+}

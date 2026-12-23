@@ -1,0 +1,241 @@
+// Modelado por código: formas que se construyen al arrancar.
+namespace motor.formas
+
+priv const PI: f32 = 3.14159265
+
+pub fn vertice(mut m: motor.Malla, p: math.Vec3, n: math.Vec3, u: f32, v: f32) {
+    for x in [p.x, p.y, p.z, u, n.x, n.y, n.z, v] { m.vertices.push(x) }
+}
+
+/// Une una rejilla de `nu` por `nv` casillas cuyos vértices empiezan en `ini`.
+priv fn rejilla(mut m: motor.Malla, ini: u32, nu: u32, nv: u32) {
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = ini + j * (nu + 1) + i
+            let b = a + nu + 1
+            for x in [a, b, a + 1, a + 1, b, b + 1] { m.indices.push(x) }
+        }
+    }
+}
+
+/// Recalcula las normales promediando las caras que comparten cada posición.
+pub fn suaviza(mut m: motor.Malla) {
+    let n = m.n_vertices()
+    let suma: Vec<math.Vec3> = Vec.filled(n, math.Vec3.ZERO)
+    for k in 0..m.n_triangulos() {
+        let a = m.indices[k * 3].to_u64()
+        let b = m.indices[k * 3 + 1].to_u64()
+        let c = m.indices[k * 3 + 2].to_u64()
+        let pa = m.punto(a)
+        let f = m.punto(b).sub(pa).cross(m.punto(c).sub(pa))
+        for v in [a, b, c] { suma[v] = suma[v].add(f) }
+    }
+    for i in 0..n {
+        let s = suma[i].normalize_or_zero()
+        m.vertices[i * 8 + 4] = s.x
+        m.vertices[i * 8 + 5] = s.y
+        m.vertices[i * 8 + 6] = s.z
+    }
+}
+
+/// Esfera de radio 1 (los polos en Y).
+pub fn esfera(nu: u32, nv: u32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    for j in 0..=nv {
+        let b = PI * j.to_f32() / nv.to_f32()
+        for i in 0..=nu {
+            let a = 2.0 * PI * i.to_f32() / nu.to_f32()
+            let p = math.Vec3.new(std.f32.sin(b) * std.f32.sin(a), std.f32.cos(b), std.f32.sin(b) * std.f32.cos(a))
+            vertice(mut m, p, p, i.to_f32() / nu.to_f32(), 1.0 - j.to_f32() / nv.to_f32())
+        }
+    }
+    rejilla(mut m, 0, nu, nv)
+    m
+}
+
+/// Curva suave que pasa por los puntos dados (Catmull-Rom), `n` tramos entre cada dos.
+pub fn curva(puntos: Vec<math.Vec2>, n: u32) -> Vec<math.Vec2> {
+    let sal: Vec<math.Vec2> = []
+    let u = puntos.len()
+    for i in 0..u - 1 {
+        let p0 = puntos[if i == 0 { 0 } else { i - 1 }]
+        let p1 = puntos[i]
+        let p2 = puntos[i + 1]
+        let p3 = puntos[std.num.min(i + 2, u - 1)]
+        for k in 0..n {
+            let t = k.to_f32() / n.to_f32()
+            let a = p1.scale(2.0)
+            let b = p2.sub(p0).scale(t)
+            let c = p0.scale(2.0).sub(p1.scale(5.0)).add(p2.scale(4.0)).sub(p3).scale(t * t)
+            let d = p1.scale(3.0).sub(p0).sub(p2.scale(3.0)).add(p3).scale(t * t * t)
+            sal.push(a.add(b).add(c).add(d).scale(0.5))
+        }
+    }
+    sal.push(puntos[u - 1])
+    sal
+}
+
+/// Torno: gira un perfil (radio, altura) alrededor de Y. El perfil va de abajo arriba por fuera.
+pub fn torno(perfil: Vec<math.Vec2>, nu: u32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let nv = perfil.len().to_u32() - 1
+    let largo: f32 = 0.0
+    for j in 0..perfil.len() - 1 { largo += perfil[j].distance(perfil[j + 1]) }
+    let va: f32 = 0.0
+    for j in 0..perfil.len() {
+        let antes = perfil[if j == 0 { 0 } else { j - 1 }]
+        let luego = perfil[std.num.min(j + 1, perfil.len() - 1)]
+        let tg = luego.sub(antes).normalize_or_zero()
+        if j > 0 { va += perfil[j].distance(antes) }
+        for i in 0..=nu {
+            let a = 2.0 * PI * i.to_f32() / nu.to_f32()
+            let s = std.f32.sin(a)
+            let c = std.f32.cos(a)
+            vertice(mut m, math.Vec3.new(perfil[j].x * s, perfil[j].y, perfil[j].x * c), math.Vec3.new(tg.y * s, -tg.x, tg.y * c), i.to_f32() / nu.to_f32(), va / largo)
+        }
+    }
+    for j in 0..nv {
+        for i in 0..nu {
+            let a = j * (nu + 1) + i
+            let b = a + nu + 1
+            for x in [a, a + 1, b, a + 1, b + 1, b] { m.indices.push(x) }
+        }
+    }
+    m
+}
+
+/// Rectángulo horizontal centrado en el origen.
+pub fn suelo(ancho: f32, fondo: f32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let x = ancho * 0.5
+    let z = fondo * 0.5
+    vertice(mut m, math.Vec3.new(-x, 0.0, -z), math.Vec3.Y, 0.0, 0.0)
+    vertice(mut m, math.Vec3.new(-x, 0.0, z), math.Vec3.Y, 0.0, 1.0)
+    vertice(mut m, math.Vec3.new(x, 0.0, -z), math.Vec3.Y, 1.0, 0.0)
+    vertice(mut m, math.Vec3.new(x, 0.0, z), math.Vec3.Y, 1.0, 1.0)
+    rejilla(mut m, 0, 1, 1)
+    m.indices = [0, 1, 2, 2, 1, 3]
+    m
+}
+
+/// Caja con cantos redondeados de radio `r`: una esfera de cubo estirada hasta las esquinas.
+pub fn caja(lados: math.Vec3, r: f32, n: u32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let medio = lados.scale(0.5)
+    let dentro = medio.sub(math.Vec3.splat(r))
+    let ejes: Vec<math.Vec3> = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z, math.Vec3.NEG_X, math.Vec3.NEG_Y, math.Vec3.NEG_Z]
+    let lado = 2 * n + 1
+    for f in ejes {
+        let u = math.Vec3.new(f.y, f.z, f.x)
+        let v = f.cross(u)
+        let ini = m.n_vertices().to_u32()
+        for j in 0..=lado {
+            for i in 0..=lado {
+                // mitades del canto a cada lado; el tramo central es la cara plana
+                let a = if i <= n { -1.0 + i.to_f32() / n.to_f32() } else { (i - n - 1).to_f32() / n.to_f32() }
+                let b = if j <= n { -1.0 + j.to_f32() / n.to_f32() } else { (j - n - 1).to_f32() / n.to_f32() }
+                let d = f.add(u.scale(std.f32.tan(a * PI * 0.25))).add(v.scale(std.f32.tan(b * PI * 0.25))).normalize_or_zero()
+                let sa: f32 = if i <= n { -1.0 } else { 1.0 }
+                let sb: f32 = if j <= n { -1.0 } else { 1.0 }
+                let esquina = f.add(u.scale(sa)).add(v.scale(sb)).mul(dentro)
+                vertice(mut m, esquina.add(d.scale(r)), d, i.to_f32() / lado.to_f32(), j.to_f32() / lado.to_f32())
+            }
+        }
+        for j in 0..lado {
+            for i in 0..lado {
+                let a = ini + j * (lado + 1) + i
+                let b = a + lado + 1
+                for x in [a, a + 1, b, a + 1, b + 1, b] { m.indices.push(x) }
+            }
+        }
+    }
+    m
+}
+
+/// Tubo de sección redonda a lo largo de unos puntos; `radio` recibe el avance de 0 a 1.
+pub fn tubo(puntos: Vec<math.Vec3>, nu: u32, radio: f32 -> f32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let n = puntos.len()
+    let lado = math.Vec3.X
+    for j in 0..n {
+        let a = puntos[if j == 0 { 0 } else { j - 1 }]
+        let b = puntos[std.num.min(j + 1, n - 1)]
+        let tg = b.sub(a).normalize_or_zero()
+        let x = lado.sub(tg.scale(lado.dot(tg))).try_normalize() ?? tg.cross(math.Vec3.Z).normalize_or_zero()
+        lado = x
+        let y = tg.cross(x)
+        let v = j.to_f32() / (n - 1).to_f32()
+        for i in 0..=nu {
+            let g = 2.0 * PI * i.to_f32() / nu.to_f32()
+            let d = x.scale(std.f32.cos(g)).add(y.scale(std.f32.sin(g)))
+            vertice(mut m, puntos[j].add(d.scale(radio(v))), d, i.to_f32() / nu.to_f32(), v)
+        }
+    }
+    for j in 0..n.to_u32() - 1 {
+        for i in 0..nu {
+            let a = j * (nu + 1) + i
+            let b = a + nu + 1
+            for x in [a, a + 1, b, a + 1, b + 1, b] { m.indices.push(x) }
+        }
+    }
+    m
+}
+
+/// Mueve una malla.
+pub fn transforma(mut m: motor.Malla, t: math.Transform) {
+    let rot = t.matrix3().try_inverse() ?? math.Mat3.IDENTITY
+    let nt = rot.transpose()
+    for i in 0..m.n_vertices() {
+        let p = t.transform_point3(m.punto(i))
+        let n = nt.mul_vec3(math.Vec3.new(m.vertices[i * 8 + 4], m.vertices[i * 8 + 5], m.vertices[i * 8 + 6])).normalize_or_zero()
+        m.vertices[i * 8] = p.x
+        m.vertices[i * 8 + 1] = p.y
+        m.vertices[i * 8 + 2] = p.z
+        m.vertices[i * 8 + 4] = n.x
+        m.vertices[i * 8 + 5] = n.y
+        m.vertices[i * 8 + 6] = n.z
+    }
+}
+
+/// Junta `b` a `a` en una sola malla. Los mechones comparten esqueleto y expresiones.
+pub fn une(mut a: motor.Malla, b: motor.Malla) {
+    if a.vertices.len() == 0 { a.curvas = b.curvas }
+    assert a.curvas == b.curvas || b.vertices.len() == 0
+    if b.curvas && b.vertices.len() > 0 {
+        assert a.vertices.len() == 0 || a.con_huesos() == b.con_huesos()
+        assert a.vertices.len() == 0 || a.n_formas == b.n_formas
+        a.huesos.append_copy(b.huesos)
+        a.pesos.append_copy(b.pesos)
+        if b.n_formas > 0 {
+            assert a.vertices.len() == 0 || a.escala_formas == b.escala_formas
+            // Las expresiones van por forma y, dentro de cada una, por punto.
+            let na = a.n_vertices() * 3
+            let nb = b.n_vertices() * 3
+            let juntas: Vec<u32> = Vec.with_capacity(a.formas.len() + b.formas.len())
+            for f in 0..b.n_formas.to_u64() {
+                for i in 0..na { juntas.push(a.formas[f * na + i]) }
+                for i in 0..nb { juntas.push(b.formas[f * nb + i]) }
+            }
+            a.formas = juntas
+            a.n_formas = b.n_formas
+            a.escala_formas = b.escala_formas
+        }
+    }
+    let ini = a.n_vertices().to_u32()
+    // Si una parte lleva UV aparte, la dirección corresponde a todos los vértices.
+    if a.uv.len() > 0 || b.uv.len() > 0 {
+        if a.uv.len() == 0 {
+            for i in 0..a.n_vertices() {
+                a.uv.push(a.vertices[8 * i + 3])
+                a.uv.push(a.vertices[8 * i + 7])
+            }
+        }
+        for i in 0..b.n_vertices() {
+            let t = b.coordenadas(i)
+            a.uv.push(t.x)
+            a.uv.push(t.y)
+        }
+    }
+    a.vertices.append_copy(b.vertices)
+    for i in b.indices { a.indices.push(i + ini) }
+}

@@ -1,0 +1,15 @@
+/// Retina: motor de render por trazado de rayos y animación, en Blood.
+Package {
+    name: "retina"
+    version: "0.1.0"
+    src: "src"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "image", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["LoadLibraryA", "GetProcAddress", "VirtualAlloc", "CreateFileA", "CloseHandle", "Sleep", "memcpy", "memset", "@indirect"]
+        windows: Link { libs: ["kernel32"] }
+        linux: Link { c_sources: ["src/motor/linux.c"], libs: ["dl"] }
+    }
+}

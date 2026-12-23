@@ -1,0 +1,57 @@
+// Escena de pruebas: un muestrario de materiales para comprobar el motor.
+namespace cortos.prueba
+
+fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+fn escena() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let bola = e.malla(motor.formas.esfera(96, 48))
+    let suelo = e.malla(motor.formas.suelo(12.0, 12.0))
+    let caja = e.malla(motor.formas.caja(v3(1.0, 1.0, 1.0), 0.08, 6))
+    let madera = e.material(motor.Material { base: v3(0.42, 0.2, 0.085), base2: v3(0.16, 0.06, 0.025), rugosidad: 0.38, patron: .Madera, escala: 1.0, relieve: 0.012, barniz: 0.4, barniz_rugosidad: 0.25 })
+    let cera = e.material(motor.Material { base: v3(0.93, 0.8, 0.58), rugosidad: 0.35, translucido: 1.0, alcance: v3(0.123, 0.055, 0.030) })
+    let oro = e.material(motor.Material { base: v3(1.0, 0.72, 0.32), metal: 1.0, rugosidad: 0.18 })
+    let vidrio = e.material(motor.Material { base: v3(0.97, 1.0, 0.98), cristal: 1.0, rugosidad: 0.0, ior: 1.5 })
+    let azul = e.material(motor.Material { base: v3(0.05, 0.12, 0.5), rugosidad: 0.6, barniz: 1.0 })
+    let luz = e.material(motor.Material { base: v3(0.0, 0.0, 0.0), emision: v3(60.0, 34.0, 14.0) })
+    let _ = e.objeto(suelo, madera, math.Transform.IDENTITY)
+    let s = math.Transform.from_scale(v3(0.5, 0.5, 0.5))
+    let xs: Vec<u32> = [cera, oro, vidrio]
+    for i in 0..3 {
+        let _ = e.objeto(bola, xs[i], math.Transform.from_translation(v3(-1.2 + 1.2 * i.to_f32(), 0.5, 0.0)).mul(s))
+    }
+    let _ = e.objeto(caja, azul, math.Transform.from_translation(v3(0.9, 0.5, -1.6)).mul(math.Transform.from_rotation_y(0.5)))
+    let _ = e.objeto(bola, luz, math.Transform.from_translation(v3(-0.7, 1.5, -1.1)).mul(math.Transform.from_scale(v3(0.09, 0.09, 0.09))))
+    e.camara = motor.Camara { ojo: v3(0.3, 1.7, 4.6), mira: v3(0.0, 0.45, 0.0), fov: 30.0, lente: 0.03 }
+    e.cielo = motor.Cielo { cenit: v3(0.05, 0.09, 0.2), horizonte: v3(0.22, 0.26, 0.36), suelo: v3(0.04, 0.03, 0.03), sol: v3(0.6, 0.55, 0.35), luz_sol: v3(1.6, 1.45, 1.3), radio_sol: 1.5, estrellas: 1.0 }
+    e
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    let e = escena()
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let validar = std.os.args().len() > 0
+                let a = motor.Ajustes { ancho: 1280, alto: 720, trozos: 8, muestras: 8, validar }
+                let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                std.sys.Stdio.write_out("${r.g.nombre}, ${r.g.reservado / 1048576} MB\n")?
+                for n in 0..3 {
+                    let t = r.fotograma(mut e, n.to_u32(), { s, mut x =>
+                        let q = std.f32.sin(s)
+                        x.camara.giro = q * 0.0
+                    })?
+                    std.sys.Stdio.write_out("trazado ${t.trazado} ms, limpieza ${t.limpieza} ms, revelado ${t.revelado} ms, total ${t.total} ms, luces ${t.luces}\n")?
+                }
+                std.sys.Fs.write("salida/prueba.png", r.png()?)?
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}

@@ -1,0 +1,331 @@
+// El camaleón de «Solo ante la mosca», traído de Blender, para medir este motor contra Cycles.
+//   cortos.camaleon.exe escena.glb cielo.pan Cam03 primero ultimo ancho trozos muestras fstop foco1 foco2 carpeta [crudo | R]
+//   cortos.camaleon.exe escena.glb cielo.pan escena.txt primero ultimo ancho trozos muestras carpeta [crudo | R]
+// R toma de 0 a 4 vecinos a cada lado para estabilizar la luz tras la limpieza. Por defecto, 0.
+// En vez de `primero` valen varios sueltos, `150,235,300`; entonces `ultimo` no cuenta.
+// `crudo` deja el ruido y quita los adornos de cámara, para medir. El foco va en línea recta de foco1 a foco2 entre el primer fotograma y el último.
+namespace cortos.camaleon
+
+priv fn numero(a: Vec<str>, i: u64, otro: f32) -> f32 {
+    if i >= a.len() { return otro }
+    std.num.parse_f32(a[i]) ?? otro
+}
+
+priv fn u32_en(b: Vec<u8>, i: u64) -> u32 {
+    b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)
+}
+
+/// Lo que manda en un fotograma: qué cámara, su apertura (0 = todo enfocado) y a qué distancia enfoca al empezar y al acabar.
+priv struct Toma { camara: str, fstop: f32, foco1: f32, foco2: f32, plano: u32 = 1 }
+priv struct Tramo { objeto: str, desde: u32, hasta: u32 }
+/// Montaje escrito por `herramientas/blender/camaras.js` y `visibles.js`: una línea por fotograma, `189 Cam04 1.8 0.62`,
+/// y otra por cada objeto que solo sale a ratos, `ve Motas 189-245`.
+/// Y otra por fotograma y nube de polvo: `humo Polvo_Caida 670`, base y medidas de la caja, y cuatro números de cómo va creciendo.
+priv struct Polvo { fotograma: u32, objeto: str, humo: motor.Humo }
+/// La abertura de la pupila cambia con `pupila <fotograma> <de 0 a 1>`.
+priv struct Montaje { tomas: Map<u32, Toma>, tramos: Vec<Tramo>, polvos: Vec<Polvo>, pupilas: Vec<(u32, f32)> }
+
+/// El polvo del corto, con las mismas cuentas que `src/fx.js` de Blender. `d`: base (3), medidas (3), radio, altura, densidad y fotogramas desde el golpe.
+priv fn polvo(nombre: str, d: Vec<f32>) -> motor.Humo {
+    let caida = nombre == "Polvo_Caida"
+    let (viento_x, viento_y, ancho, nucleo) = if caida { (-0.010f32, 0.004f32, 0.42f32, 0.72f32) } else { (0.004f32, -0.002f32, 0.5f32, 0.62f32) }
+    motor.Humo {
+        centro: math.Vec3.new(d[0], d[2] + d[5] * 0.5, -d[1])
+        medio: math.Vec3.new(d[3], d[5], d[4]).scale(0.5)
+        densidad: d[8]
+        color: math.Vec3.new(0.8714, 0.7454, 0.5520)
+        adelante: 0.25
+        forma: .Anillo
+        escala: if caida { 3.4 } else { 9.0 }
+        deriva: math.Vec3.new(viento_x, -0.006, -viento_y).scale(d[9])
+        tiempo: d[9] * 0.035
+        radio: d[6] * nucleo
+        ancho: 0.05 + d[6] * ancho
+        alto: d[7]
+        estira: if caida { math.Vec2 { x: 0.75, y: 1.25 } } else { math.Vec2 { x: 1.0, y: 1.0 } }
+    }
+}
+
+priv fn montaje(texto: str) -> Montaje fails { std.Malformed, std.Overflow, std.NotFound } {
+    let tomas: Map<u32, Toma> = Map.new()
+    let tramos: Vec<Tramo> = []
+    let polvos: Vec<Polvo> = []
+    let pupilas: Vec<(u32, f32)> = []
+    for linea in texto.split("\n") {
+        let c: Vec<str> = []
+        for x in linea.trim().split(" ") { if x.len() > 0 { c.push(x.clone()) } }
+        if c.len() == 0 { continue }
+        if c[0] == "ve" {
+            for i in 2..c.len() {
+                let par = c[i].split_once("-")?
+                tramos.push(Tramo { objeto: c[1].clone(), desde: std.num.parse_i64(par.before)?.to_u32(), hasta: std.num.parse_i64(par.after)?.to_u32() })
+            }
+            continue
+        }
+        if c[0] == "humo" {
+            if c.len() < 13 { fail std.Malformed { at: 0 } }
+            let d: Vec<f32> = []
+            for i in 3..13 { d.push(std.num.parse_f32(c[i])?) }
+            polvos.push(Polvo { fotograma: std.num.parse_i64(c[2])?.to_u32(), objeto: c[1].clone(), humo: polvo(c[1], d) })
+            continue
+        }
+        if c[0] == "pupila" {
+            if c.len() < 3 { fail std.Malformed { at: 0 } }
+            pupilas.push((std.num.parse_i64(c[1])?.to_u32(), std.num.parse_f32(c[2])?))
+            continue
+        }
+        if c.len() < 4 { fail std.Malformed { at: 0 } }
+        let foco = std.num.parse_f32(c[3])?
+        let n = std.num.parse_u32(c[0])?
+        // El montaje enumera los fotogramas en orden. Si volvemos a una cámara
+        // tras un corte, empieza un plano nuevo aunque el nombre se repita.
+        let plano = n + 1
+        if n > 0 {
+            if tomas.lookup(n - 1) is .Some(previa) {
+                if previa.camara == c[1] { plano = previa.plano }
+            }
+        }
+        tomas.insert(n, Toma { camara: c[1].clone(), fstop: std.num.parse_f32(c[2])?, foco1: foco, foco2: foco, plano })
+    }
+    Montaje { tomas, tramos, polvos, pupilas }
+}
+
+/// Cielo guardado por `herramientas/cielo.mjs`: ancho, alto y píxeles RGB9E5.
+priv fn panorama(b: Vec<u8>) -> Option<motor.Panorama> {
+    if b.len() < 8 { return .None }
+    let p = motor.Panorama { ancho: u32_en(b, 0), alto: u32_en(b, 4) }
+    let n = p.ancho.to_u64() * p.alto.to_u64()
+    if n == 0 || b.len() != 8 + n * 4 { return .None }
+    p.pixeles = Vec.with_capacity(n)
+    for i in 0..n { p.pixeles.push(u32_en(b, 8 + i * 4)) }
+    .Some(p)
+}
+
+/// Lo que el formato GLB no sabe contar: piel que deja pasar luz, barnices y cristales.
+priv fn retoca(g: motor.glb.Glb, mut e: motor.Escena) {
+    let piel = math.Vec3.new(0.9, 0.55, 0.35)
+    let camisa = math.Vec3.new(0.004, 0.0008, 0.0004)
+    let panuelo = math.Vec3.new(0.004, 0.0012, 0.0008)
+    // La ropa con atlas de texturas lleva el nombre del atlas detrás
+    let trans: Vec<(str, f32, math.Vec3)> = [
+        ("Skin", 0.22, piel.scale(0.006)),
+        ("SkinTail", 0.18, piel.scale(0.006)),
+        ("SkinEye", 0.18, piel.scale(0.005)),
+        ("Shirt", 0.06, camisa),
+        ("Shirt_ropa", 0.06, camisa),
+        ("Scarf", 0.08, panuelo),
+        ("Scarf_ropa", 0.08, panuelo),
+        ("Tongue", 0.35, math.Vec3.new(0.010, 0.0035, 0.0025)),
+    ]
+    for x in trans {
+        let (nombre, cuanto, alcance) = x
+        if g.material(nombre) is .Some(k) {
+            e.materiales[k].translucido = cuanto
+            e.materiales[k].alcance = alcance
+        }
+    }
+    if g.material("Skin") is .Some(k) {
+        e.materiales[k].patron = .Escamas
+        e.materiales[k].barniz = 0.05
+        e.materiales[k].barniz_rugosidad = 0.38
+        e.materiales[k].ior = 1.41
+    }
+    if g.material("SkinEye") is .Some(k) {
+        e.materiales[k].patron = .EscamasOjo
+        e.materiales[k].barniz = 0.06
+        e.materiales[k].barniz_rugosidad = 0.34
+        e.materiales[k].ior = 1.44
+    }
+    if g.material("Cornea") is .Some(k) {
+        e.materiales[k] = motor.Material { base: math.Vec3.ONE, rugosidad: 0.0, cristal: 1.0, ior: 1.36, sin_sombra: true }
+    }
+    // Sombra del borde del párpado: en las escenas antiguas no trae su transparencia y taparía el iris
+    if g.material("LidShade") is .Some(k) {
+        if e.materiales[k].alfa == .Opaco {
+            for i in 0..e.objetos.len() { if e.objetos[i].material.to_u64() == k { e.objetos[i].visible = false } }
+        }
+    }
+    if g.material("Ground") is .Some(k) {
+        e.materiales[k] = motor.Material { base: math.Vec3.new(0.6, 0.55, 0.45), rugosidad: 0.95, ior: 1.33, patron: .Suelo }
+    }
+    if g.material("Iris") is .Some(k) { e.materiales[k] = motor.Material { rugosidad: 0.45, patron: .Iris, escala: 0.5 } }
+    if g.material("FlyEye") is .Some(k) { e.materiales[k].patron = .OjoMosca }
+    if g.material("FlyBody_mosca") is .Some(k) { e.materiales[k].patron = .Mosca }
+    // En Blender la bruma de las mesetas es más densa (430 m) que la del resto (520 m). Están todas a unos 680 m.
+    if g.material("Mesa") is .Some(k) {
+        e.materiales[k].base = e.materiales[k].base.scale(0.76)
+        e.materiales[k].emision = math.Vec3.new(0.62, 0.70, 0.78).scale(0.78 * 0.24)
+        e.materiales[k].adorno = true
+    }
+    // Motas de polvo en el aire: brillan un poco, pero no alumbran a nadie
+    if g.material("Mota") is .Some(k) { e.materiales[k].adorno = true }
+}
+
+// El obturador abarca medio fotograma. Deducimos el número antes de
+// retrasarlo al final del plano, con holgura para el redondeo en segundos.
+priv fn fotograma(s: f32) -> u32 { std.num.max(0.0f32, s * 24.0 + 0.0001).to_u32() }
+
+// El estabilizador pide hasta R vecinos y, para el movimiento, su postura
+// contigua. Si se sale del montaje, congelamos el extremo con toma 0. Sirve
+// para proyectar la malla, pero nunca se suma a la luz de un plano real.
+priv fn del_montaje(mo: Montaje, n: u32) -> u32 {
+    if mo.tomas.lookup(n) is .Some(_) { return n }
+    for d in 1u32..motor.MAX_ESTABLE + 2 {
+        if n >= d && mo.tomas.lookup(n - d) is .Some(_) { return n - d }
+        if mo.tomas.lookup(n + d) is .Some(_) { return n + d }
+    }
+    n
+}
+
+priv fn abre(mo: Montaje, n: u32, plano: u32) -> f32 {
+    if mo.tomas.lookup(n + 1) is .Some(sig) {
+        if sig.plano == plano { return 0.0 }
+    }
+    0.5 / 24.0
+}
+
+// La postura se puede pedir en cualquier orden, incluso al ir y volver de
+// otra toma para calcular el movimiento. No se hereda nada del vecino.
+priv fn coloca(mut g: motor.glb.Glb, mut e: motor.Escena, mo: Montaje, s: f32, uno: u32, dos: u32) {
+    let pedido = fotograma(s)
+    let n = del_montaje(mo, pedido)
+    let toma = mo.tomas.lookup(n) ?? Toma { camara: "", fstop: 0.0, foco1: 1.0, foco2: 1.0 }
+    if g.material("Iris") is .Some(k) {
+        e.materiales[k].escala = 0.5
+        for q in mo.pupilas { let (desde, cuanto) = q; if desde <= n { e.materiales[k].escala = cuanto } }
+    }
+    for v in mo.tramos { let _ = g.ve(mut e, v.objeto, false) }
+    for v in mo.tramos { if n >= v.desde && n <= v.hasta { let _ = g.ve(mut e, v.objeto, true) } }
+    if e.humos.len() > 0 {
+        e.humos[0].densidad = 0.0
+        for p in mo.polvos {
+            if p.fotograma != n { continue }
+            e.humos[0] = p.humo
+            // En Blender esta pieza es solo la caja que delimita el polvo.
+            let _ = g.ve(mut e, p.objeto, false)
+        }
+    }
+    let ahora = if pedido == n { s - abre(mo, n, toma.plano) } else { n.to_f32() / 24.0 }
+    g.pose(mut e, ahora)
+    let _ = g.camara(mut e, toma.camara)
+    e.camara.toma = if pedido == n { toma.plano } else { 0 }
+    e.camara.foco = toma.foco1 + (toma.foco2 - toma.foco1) * (std.num.clamp(ahora * 24.0, uno.to_f32(), dos.to_f32()) - n.to_f32())
+    e.camara.lente = if toma.fstop > 0.0 { 0.018 / 2.4 / std.f32.tan(e.camara.fov * 0.008726646) * 0.5 / toma.fstop } else { 0.0 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    // Con `abierta` delante se queda con la escena cargada y atiende órdenes (motor/abierto.blood) en vez de hacer la lista
+    let a = std.os.args()
+    let abierta = a.len() > 0 && a[0] == "abierta"
+    if abierta { a = [a[i].clone() for i in 1..a.len()] }
+    let con_montaje = a.len() > 2 && a[2].ends_with(".txt")
+    if a.len() < (if con_montaje { 9 } else { 12 }) {
+        std.sys.Stdio.eprintln("uso: escena.glb cielo.pan camara primero ultimo ancho trozos muestras fstop foco1 foco2 carpeta [crudo | R]")
+        std.sys.Stdio.eprintln("  o: escena.glb cielo.pan montaje.txt primero ultimo ancho trozos muestras carpeta [crudo | R]")
+        return 2
+    }
+    let t0 = std.perf.now_ns()
+    let e = motor.Escena.nueva()
+    if panorama(std.sys.Fs.read(a[1])?) is .Some(p) { e.panorama = p } else {
+        std.sys.Stdio.eprintln("El cielo ${a[1]} está vacío o incompleto")
+        return 1
+    }
+    // Sol y revelado de la escena original
+    e.cielo.sol = math.Vec3.new(0.5809, 0.75695, -0.29926)
+    e.cielo.luz_sol = math.Vec3.new(1.0, 0.865, 0.67).scale(7.4)
+    e.cielo.radio_sol = 0.2722
+    e.revelado = motor.Revelado { exposicion: 0.08, contraste: 1.4, saturacion: 0.95, resplandor: 0.02, vineta: 0.32, grano: 0.0 }
+    let archivo = std.sys.Fs.read(a[0])?
+    let g = motor.glb.Glb.lee(archivo, mut e, true) catch { motor.glb.Error { que } => {
+        std.sys.Stdio.eprintln("GLB: $que")
+        return 1
+    } }
+    let cuales: Vec<u32> = []
+    for x in a[3].split(",") { cuales.push((std.num.parse_f32(x) ?? 0.0).to_u32()) }
+    if cuales.len() == 1 { for n in cuales[0] + 1..numero(a, 4, 0.0).to_u32() + 1 { cuales.push(n) } }
+    let uno = cuales[0]
+    let dos = cuales[cuales.len() - 1]
+    let carpeta = a[if con_montaje { 8 } else { 11 }].clone()
+    let opcion = if con_montaje { 9u64 } else { 12u64 }
+    let crudo = a.len() > opcion && a[opcion] == "crudo"
+    let radio = if a.len() > opcion && !crudo { std.num.parse_u32(a[opcion]) ?? (motor.MAX_ESTABLE + 1) } else { 0u32 }
+    if radio > motor.MAX_ESTABLE || a.len() > opcion + 1 {
+        std.sys.Stdio.eprintln("Tras la carpeta indica crudo o el radio de estabilización de 0 a ${motor.MAX_ESTABLE}")
+        return 2
+    }
+    let mo = if con_montaje {
+        montaje(std.sys.Fs.read_text(a[2])?) catch { _ => {
+            std.sys.Stdio.eprintln("El montaje ${a[2]} tiene una línea que no se entiende")
+            return 1
+        } }
+    } else {
+        // Un solo plano: el foco va en línea recta de un fotograma al siguiente
+        let tomas: Map<u32, Toma> = Map.new()
+        let foco1 = numero(a, 9, 1.0)
+        let salto = (numero(a, 10, 1.0) - foco1) / std.num.max(dos.to_f32() - uno.to_f32(), 1.0)
+        for n in uno..dos + 1 {
+            let k = (n - uno).to_f32()
+            tomas.insert(n, Toma { camara: a[2].clone(), fstop: numero(a, 8, 0.0), foco1: foco1 + salto * k, foco2: foco1 + salto * (k + 1.0) })
+        }
+        Montaje { tomas, tramos: [], polvos: [], pupilas: [] }
+    }
+    // Comprobar también las cámaras de las posturas vecinas. Si falta una,
+    // mantener por accidente la del instante anterior haría variar el resultado.
+    let margen = if radio > 0 { radio + 1 } else { 0u32 }
+    for n in cuales {
+        let desde = if n > margen { n - margen } else { 0u32 }
+        for m in desde..n + margen + 1 {
+            if mo.tomas.lookup(m) is .Some(t) {
+                if g.camara(mut e, t.camara) { continue }
+            } else if m != n { continue }
+            std.sys.Stdio.eprintln("La escena no tiene cámara para el fotograma $m")
+            return 1
+        }
+    }
+    retoca(g, mut e)
+    // Todos los tramos estabilizados reservan lo mismo aunque el polvo aparezca
+    // solo en la postura vecina. En crudo y con R = 0 se mantiene la reserva anterior.
+    for p in mo.polvos {
+        if radio > 0 || (p.fotograma >= uno && p.fotograma <= dos) { e.humos.push(p.humo); break }
+    }
+    if con_montaje { e.bruma = motor.Bruma { color: math.Vec3.new(0.62, 0.70, 0.78).scale(0.78), densidad: 1.0 / 520.0 } }
+    let t1 = std.perf.now_ns()
+    let tri: u64 = 0
+    for o in e.objetos { tri += e.mallas[o.malla].n_triangulos() }
+    let ancho = numero(a, 5, 1296.0).to_u32()
+    let aj = motor.Ajustes { archivar: abierta, estabiliza: radio, ancho, alto: (ancho.to_f32() / 2.4 + 0.5).to_u32(), trozos: numero(a, 6, 8.0).to_u32(), muestras: numero(a, 7, 8.0).to_u32(), limpiar: !crudo, rebotes_humo: 0 }
+    if crudo {
+        e.revelado.resplandor = 0.0
+        e.revelado.vineta = 0.0
+    }
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+                let t2 = std.perf.now_ns()
+                if abierta {
+                    motor.atiende(mut r, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => coloca(mut g, mut x, mo, s, uno, dos) })?
+                    return 0
+                }
+                std.sys.Stdio.write_out("${r.g.nombre} | ${aj.ancho}x${aj.alto} | ${aj.trozos * aj.muestras} muestras | $tri triángulos | ${r.g.reservado_local / 1048576} MB en la gráfica\n")?
+                std.sys.Stdio.write_out("leer ${(t1 - t0) / 1000000} ms, subir ${(t2 - t1) / 1000000} ms\n")?
+                for n in cuales {
+                    let i = std.perf.now_ns()
+                    let t = r.fotograma(mut e, n, { s, mut x => coloca(mut g, mut x, mo, s, uno, dos) })?
+                    let k = std.perf.now_ns()
+                    let png = r.png()?
+                    std.sys.Fs.write("$carpeta/${10000 + n}.png", png)?
+                    let fin = std.perf.now_ns()
+                    std.sys.Stdio.write_out("F$n trazado ${t.trazado} limpieza ${t.limpieza} revelado ${t.revelado} motor ${t.total} png ${(fin - k) / 1000000} todo ${(fin - i) / 1000000} ms\n")?
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}

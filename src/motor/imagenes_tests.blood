@@ -1,0 +1,145 @@
+namespace motor
+
+priv fn tira(n: u32) -> image.Image {
+    let v: Vec<u8> = []
+    for i in 0..n {
+        v.push(0)
+        v.push((i & 255).to_u8())
+        v.push((255 - (i & 255)).to_u8())
+        v.push((i & 255).to_u8())
+    }
+    image.Image { w: n, h: 1, pixels: v }
+}
+
+test "el filtro conserva los 256 códigos sRGB y el alfa del primer nivel" {
+    let srgb = tabla_srgb()
+    for i in 0..256 {
+        let q = (lineal(i.to_u8()) * 65535.0 + 0.5).to_u64()
+        assert srgb[q] == i.to_u32()
+    }
+    let d = empaqueta_capa(tira(256), motor.gpu.COLOR_SRGB, srgb)
+    assert d.len() == 511
+    for i in 0..256u32 {
+        assert d[i.to_u64()] == ((i << 8) | ((255 - i) << 16) | (i << 24))
+    }
+}
+
+test "las capas de datos impares alinean el principio de cada nivel" {
+    let foto = tira(5)
+    let ref = piramide(foto, false)
+    let corto = empaqueta_capa(foto, motor.gpu.RUG_METAL, [])
+    let normal = empaqueta_capa(foto, motor.gpu.DATOS_RGB, [])
+    assert corto.len() == 5 && normal.len() == 8
+    let j: u64 = 0
+    let k: u64 = 0
+    let ancho: u64 = 5
+    for nivel in 0..3 {
+        for x in 0..ancho {
+            let gb = (corto[j + x / 2] >> ((x % 2).to_u32() * 16)) & 65535
+            let rgb = ref[ref[3 + nivel].to_u64() + x]
+            assert gb << 8 == rgb && normal[k + x] == rgb
+        }
+        j += (ancho + 1) / 2
+        k += ancho
+        ancho = std.num.max(1, ancho / 2)
+    }
+}
+
+test "la misma foto puede llevar color y normales y dos materiales comparten capa" {
+    let e = Escena.nueva()
+    let vacio = plan_fotos(e, .Automatico)?
+    assert vacio.lotes.len() == 0 && vacio.imagenes.len() == 0
+    let a = e.imagen(tira(5))
+    let b = e.imagen(tira(5))
+    let _ = e.material(Material { mapa_base: a, mapa_normal: a, mapa_metal_rugosidad: b })
+    let _ = e.material(Material { mapa_base: b, mapa_emision: a, mapa_metal_rugosidad: b })
+    let p = plan_fotos(e, .Automatico)?
+    assert p.lotes.len() == 3 && p.lotes[0].capas == 2 && p.lotes[1].capas == 1 && p.lotes[2].capas == 1
+    assert p.lotes[0].formato == motor.gpu.COLOR_SRGB && p.lotes[1].formato == motor.gpu.DATOS_RGB && p.lotes[2].formato == motor.gpu.RUG_METAL
+    assert p.imagenes[1].color >> 48 == 5 && (p.imagenes[2].color & 65535) == 256
+    assert p.imagenes[1].datos != p.imagenes[1].color && p.imagenes[2].datos != p.imagenes[1].datos
+    let d = plan_fotos(e, .Directo)?
+    assert d.lotes.len() == 0 && d.imagenes.len() == 3 && d.imagenes[1].color == 0 && d.imagenes[2].datos == 0
+}
+
+test "el canal rojo se conserva aunque hoy solo se use el mapa para rugosidad y metal" {
+    let e = Escena.nueva()
+    let a = e.imagen(image.Image { w: 1, h: 1, pixels: [52, 33, 99, 255] })
+    let _ = e.material(Material { mapa_metal_rugosidad: a })
+    let p = plan_fotos(e, .Vulkan)?
+    assert p.lotes.len() == 1 && p.lotes[0].formato == motor.gpu.DATOS_RGB
+}
+
+test "bordes incompatibles o demasiadas vistas eligen automáticamente el filtro directo" {
+    let e = Escena.nueva()
+    let a = e.imagen(tira(3))
+    let b = Textura { imagen: a.imagen, u: .Espejo, v: .Sujeta }
+    let _ = e.material(Material { mapa_base: a, mapa_emision: b })
+    let p = plan_fotos(e, .Automatico)?
+    assert p.lotes.len() == 0 && p.imagenes[1].bordes == 16
+    let fallo = try { let _ = plan_fotos(e, .Vulkan)?; false } catch { motor.gpu.Error { .. } => true }
+    assert fallo
+    let otra = Escena.nueva()
+    for i in 1..11u32 {
+        let t = otra.imagen(tira(i))
+        let _ = otra.material(Material { mapa_base: t })
+    }
+    let q = plan_fotos(otra, .Automatico)?
+    assert q.lotes.len() == 0 && q.imagenes.len() == 11
+    for d in q.imagenes { assert d.color == 0 && d.datos == 0 }
+}
+
+test "un mapa nuevo con otros bordes se detecta antes del envío a la gráfica" {
+    let e = Escena.nueva()
+    let a = e.imagen(tira(4))
+    let _ = e.material(Material { mapa_base: a })
+    let p = plan_fotos(e, .Vulkan)?
+    let b = Textura { imagen: a.imagen, u: .Sujeta }
+    let fallo = try { let _ = dir_mapa(p.imagenes, b, true)?; false } catch { motor.gpu.Error { .. } => true }
+    assert fallo
+}
+
+test "las fotos por encima del mínimo de Vulkan 1.3 siguen entrando por dirección" {
+    let e = Escena.nueva()
+    let a = e.imagen(tira(4097))
+    let _ = e.material(Material { mapa_base: a })
+    let p = plan_fotos(e, .Automatico)?
+    assert p.lotes.len() == 0 && p.imagenes[1].ancho == 4097 && p.imagenes[1].alto == 1
+}
+
+test "después de la capa 255 empieza una vista nueva sin mezclar el índice y la capa" {
+    let e = Escena.nueva()
+    for _ in 0..257 {
+        let a = e.imagen(tira(1))
+        let _ = e.material(Material { mapa_base: a })
+    }
+    let p = plan_fotos(e, .Vulkan)?
+    assert p.lotes.len() == 2 && p.lotes[0].capas == 256 && p.lotes[1].capas == 1
+    assert (p.imagenes[256].color & 65535) == 65280 && (p.imagenes[257].color & 65535) == 1
+}
+
+test "las dos vías rechazan los datos RGBA incompletos antes de preparar la pirámide" {
+    let e = Escena.nueva()
+    let a = e.imagen(image.Image { w: 1, h: 2, pixels: [0, 0, 0, 255] })
+    let _ = e.material(Material { mapa_base: a })
+    for modo in [FiltroImagenes.Automatico, .Directo, .Vulkan] {
+        let fallo = try { let _ = plan_fotos(e, modo)?; false } catch { motor.gpu.Error { .. } => true }
+        assert fallo
+    }
+}
+
+test "el filtro detecta el trazador sin conjunto de imágenes y las instrucciones truncadas" {
+    let b: Vec<u8> = [
+        3, 2, 35, 7, 0, 0, 1, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0
+        71, 0, 4, 0, 7, 0, 0, 0, 33, 0, 0, 0, 0, 0, 0, 0
+        71, 0, 4, 0, 7, 0, 0, 0, 34, 0, 0, 0, 0, 0, 0, 0
+        27, 0, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0
+    ]
+    assert admite_capas(b.view_of())
+    assert !admite_capas(b.view_of()[0..20]) && !admite_capas(b.view_of()[0..60])
+    b[40] = 6
+    assert !admite_capas(b.view_of())
+    b[40] = 7
+    b[22] = 0
+    assert !admite_capas(b.view_of())
+}

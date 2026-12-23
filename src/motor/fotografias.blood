@@ -1,0 +1,310 @@
+// Imágenes por capas y filtrado de Vulkan. Se agrupan las fotos del mismo
+// tamaño, formato y bordes para no exigir indexado no uniforme al dispositivo.
+namespace motor.gpu
+
+// Los formatos y el número de vistas coinciden con materiales/texturas.glsl.
+pub const MAX_VISTAS: u64 = 9
+pub const COLOR_SRGB: u32 = 43     // VK_FORMAT_R8G8B8A8_SRGB
+pub const DATOS_RGB: u32 = 37    // VK_FORMAT_R8G8B8A8_UNORM
+pub const RUG_METAL: u32 = 16     // VK_FORMAT_R8G8_UNORM
+
+priv const IMAGEN_2D: u32 = 1
+priv const VISTA_2D_CAPAS: u32 = 5
+priv const COLOR: u32 = 1
+priv const MUESTRA_Y_COPIA: u32 = 4 | 2
+priv const DESTINO_COPIA: u32 = 7
+priv const LECTURA_SHADER: u32 = 5
+priv const ESCRIBE_COPIA: u32 = 4096
+priv const LEE_SHADER: u32 = 32
+priv const SAMPLER_CON_IMAGEN: u32 = 1
+priv const LINEAL: u32 = 1
+
+@derive(Copy)
+pub struct FuncionesFoto {
+    crea: u64
+    requisitos: u64
+    une: u64
+    vista: u64
+    muestreo: u64
+    copia: u64
+    esquema: u64
+    quita_trazado: u64
+    reserva: u64
+    asigna: u64
+    escribe: u64
+    usa: u64
+}
+
+pub fn Gpu.funciones_foto(mut g: Gpu) -> FuncionesFoto
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let p = g.f.consulta
+    g.z.vacia()
+    FuncionesFoto {
+        crea: coge(p, g.disp, "vkCreateImage", mut g.z)?
+        requisitos: coge(p, g.disp, "vkGetImageMemoryRequirements", mut g.z)?
+        une: coge(p, g.disp, "vkBindImageMemory", mut g.z)?
+        vista: coge(p, g.disp, "vkCreateImageView", mut g.z)?
+        muestreo: coge(p, g.disp, "vkCreateSampler", mut g.z)?
+        copia: coge(p, g.disp, "vkCmdCopyBufferToImage", mut g.z)?
+        esquema: coge(p, g.disp, "vkCreateDescriptorSetLayout", mut g.z)?
+        quita_trazado: coge(p, g.disp, "vkDestroyPipelineLayout", mut g.z)?
+        reserva: coge(p, g.disp, "vkCreateDescriptorPool", mut g.z)?
+        asigna: coge(p, g.disp, "vkAllocateDescriptorSets", mut g.z)?
+        escribe: coge(p, g.disp, "vkUpdateDescriptorSets", mut g.z)?
+        usa: coge(p, g.disp, "vkCmdBindDescriptorSets", mut g.z)?
+    }
+}
+
+@derive(Copy)
+pub struct CapasFoto {
+    id: u64 = 0
+    vista: u64 = 0
+    muestreo: u64 = 0
+    ancho: u32 = 0
+    alto: u32 = 0
+    niveles: u32 = 0
+    capas: u32 = 0
+    formato: u32 = 0
+}
+
+@derive(Copy)
+pub struct BancoFoto { conjunto: u64 = 0, usa: u64 = 0 }
+
+// Repite, sujeta y espejo en el motor valen 0, 1 y 2. En Vulkan los dos últimos se intercambian.
+priv fn repite(borde: u32) -> u32 {
+    if borde == 2 { 1 } else if borde == 1 { 2 } else { 0 }
+}
+
+pub fn Gpu.imagen(mut g: Gpu, f: FuncionesFoto, ancho: u32, alto: u32, capas: u32, formato: u32, bordes: u32) -> CapasFoto
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let niveles: u32 = 1
+    let x = std.num.max(ancho, alto)
+    while x > 1 { x = x / 2; niveles += 1 }
+    g.z.vacia()
+    let sal = g.z.ceros(8)
+    let ci = g.z.st(14, 0)  // VkImageCreateInfo
+    g.z.u32(0)
+    g.z.u32(IMAGEN_2D)
+    g.z.u32(formato)
+    g.z.u32(ancho)
+    g.z.u32(alto)
+    g.z.u32(1)
+    g.z.u32(niveles)
+    g.z.u32(capas)
+    g.z.u32(1)
+    g.z.u32(0)
+    g.z.u32(MUESTRA_Y_COPIA)
+    g.z.u32(0)
+    g.z.u32(0)
+    g.z.u64(0)
+    g.z.u32(0)
+    assert g.z.alinea(8) - ci == 88
+    mira("vkCreateImage", motor.nativo.Llama.a4(f.crea, g.disp, ci, 0, sal))?
+    let id = motor.nativo.lee_u64(sal)
+    let req = g.z.ceros(24)
+    let _ = motor.nativo.Llama.a3(f.requisitos, g.disp, id, req)
+    let pide = motor.nativo.lee_u64(req)
+    let validos = motor.nativo.lee_u32(req + 16)
+    let loc = motor.vk.MEMORY_PROPERTY_DEVICE_LOCAL_BIT
+    let .Some(tipo) = tipo_memoria(g, validos, loc, loc) else { fail Error { donde: "no hay memoria para la imagen", codigo: 0 } }
+    let sola = g.z.st(motor.vk.ST_MEMORY_DEDICATED_ALLOCATE_INFO, 0)
+    g.z.u64(id)
+    g.z.u64(0)
+    let ai = g.z.st(motor.vk.ST_MEMORY_ALLOCATE_INFO, sola)
+    g.z.u64(pide)
+    g.z.u32(tipo)
+    mira("vkAllocateMemory (imagen)", motor.nativo.Llama.a4(g.f.reserva, g.disp, ai, 0, sal))?
+    let mem = motor.nativo.lee_u64(sal)
+    mira("vkBindImageMemory", motor.nativo.Llama.a4(f.une, g.disp, id, mem, 0))?
+    g.reservado += pide
+    g.reservado_local += pide
+    g.pico_reservado = std.num.max(g.pico_reservado, g.reservado)
+    g.pico_local = std.num.max(g.pico_local, g.reservado_local)
+    let vi = g.z.st(15, 0)  // VkImageViewCreateInfo
+    g.z.u32(0)
+    g.z.u64(id)
+    g.z.u32(VISTA_2D_CAPAS)
+    g.z.u32(formato)
+    // El RG8 contiene rugosidad y metal, en glTF son G y B.
+    if formato == RUG_METAL {
+        g.z.u32(1)
+        g.z.u32(3)
+        g.z.u32(4)
+        g.z.u32(2)
+    } else { for _ in 0..4 { g.z.u32(0) } }
+    g.z.u32(COLOR)
+    g.z.u32(0)
+    g.z.u32(niveles)
+    g.z.u32(0)
+    g.z.u32(capas)
+    assert g.z.alinea(8) - vi == 80
+    mira("vkCreateImageView", motor.nativo.Llama.a4(f.vista, g.disp, vi, 0, sal))?
+    let vista = motor.nativo.lee_u64(sal)
+    let si = g.z.st(31, 0)  // VkSamplerCreateInfo
+    g.z.u32(0)
+    g.z.u32(LINEAL)
+    g.z.u32(LINEAL)
+    g.z.u32(LINEAL)
+    g.z.u32(repite(bordes & 3))
+    g.z.u32(repite((bordes >> 2) & 3))
+    g.z.u32(0)
+    g.z.f32(0.0)
+    g.z.u32(0)
+    g.z.f32(1.0)
+    g.z.u32(0)
+    g.z.u32(0)
+    g.z.f32(0.0)
+    g.z.f32((niveles - 1).to_f32())
+    g.z.u32(0)
+    g.z.u32(0)
+    assert g.z.alinea(8) - si == 80
+    mira("vkCreateSampler", motor.nativo.Llama.a4(f.muestreo, g.disp, si, 0, sal))?
+    CapasFoto { id, vista, muestreo: motor.nativo.lee_u64(sal), ancho, alto, niveles, capas, formato }
+}
+
+priv fn cambia_imagen(mut g: Gpu, im: CapasFoto, capa: u32, antes: bool) needs { std.Unsafe, motor.nativo.Llama } {
+    let b = g.z.st(45, 0)  // VkImageMemoryBarrier
+    g.z.u32(if antes { 0 } else { ESCRIBE_COPIA })
+    g.z.u32(if antes { ESCRIBE_COPIA } else { LEE_SHADER })
+    g.z.u32(if antes { 0 } else { DESTINO_COPIA })
+    g.z.u32(if antes { DESTINO_COPIA } else { LECTURA_SHADER })
+    g.z.u32(0xFFFF_FFFF)
+    g.z.u32(0xFFFF_FFFF)
+    g.z.u64(im.id)
+    g.z.u32(COLOR)
+    g.z.u32(0)
+    g.z.u32(im.niveles)
+    g.z.u32(capa)
+    g.z.u32(1)
+    assert g.z.alinea(8) - b == 72
+    let copia = motor.vk.PIPELINE_STAGE_TRANSFER_BIT.to_u64()
+    let de: u64 = if antes { 1 } else { copia }
+    let a = if antes { copia } else { motor.vk.PIPELINE_STAGE_COMPUTE_SHADER_BIT.to_u64() }
+    let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, de, a, 0, 0, 0, 0, 0, 1, b)
+}
+
+pub fn Gpu.sube_capa(mut g: Gpu, f: FuncionesFoto, im: CapasFoto, capa: u32, d: Vec<u32>)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let n = 4 * d.len()
+    let b = g.bufer(n, .Subida)?
+    let _ = motor.nativo.Win.copia_u32(b.mapa, d, n)
+    g.empieza()?
+    assert capa < im.capas
+    cambia_imagen(mut g, im, capa, true)
+    let p = g.z.alinea(8)
+    let w = im.ancho
+    let h = im.alto
+    let bytes: u64 = if im.formato == RUG_METAL { 2 } else { 4 }
+    let sitio: u64 = 0
+    for i in 0..im.niveles {
+        g.z.u64(sitio)
+        g.z.u32(0)
+        g.z.u32(0)
+        g.z.u32(COLOR)
+        g.z.u32(i)
+        g.z.u32(capa)
+        g.z.u32(1)
+        for _ in 0..3 { g.z.u32(0) }
+        g.z.u32(w)
+        g.z.u32(h)
+        g.z.u32(1)
+        sitio += (w.to_u64() * h.to_u64() * bytes + 3) / 4 * 4
+        w = std.num.max(1, w / 2)
+        h = std.num.max(1, h / 2)
+    }
+    assert g.z.alinea(8) - p == 56 * im.niveles.to_u64() && sitio == n
+    let _ = motor.nativo.Llama.a6(f.copia, g.orden, b.id, im.id, DESTINO_COPIA.to_u64(), im.niveles.to_u64(), p)
+    cambia_imagen(mut g, im, capa, false)
+    g.lanza()?
+    let _ = g.espera()?
+    g.suelta(b)
+}
+
+pub fn Gpu.banco(mut g: Gpu, f: FuncionesFoto, vistas: Vec<CapasFoto>) -> BancoFoto
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let n = MAX_VISTAS.to_u32()
+    assert vistas.len() == n.to_u64()
+    g.z.vacia()
+    let sal = g.z.ceros(8)
+    let campo = g.z.alinea(8)
+    g.z.u32(0)
+    g.z.u32(SAMPLER_CON_IMAGEN)
+    g.z.u32(n)
+    g.z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
+    g.z.u64(0)
+    assert g.z.alinea(8) - campo == 24
+    let es = g.z.st(32, 0)  // VkDescriptorSetLayoutCreateInfo
+    g.z.u32(0)
+    g.z.u32(1)
+    g.z.u64(campo)
+    assert g.z.alinea(8) - es == 32
+    mira("vkCreateDescriptorSetLayout", motor.nativo.Llama.a4(f.esquema, g.disp, es, 0, sal))?
+    let esquema = motor.nativo.lee_u64(sal)
+    let esquemas = g.z.alinea(8)
+    g.z.u64(esquema)
+    let rango = g.z.alinea(4)
+    g.z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
+    g.z.u32(0)
+    g.z.u32(128)
+    let tr = g.z.st(motor.vk.ST_PIPELINE_LAYOUT_CREATE_INFO, 0)
+    g.z.u32(0)
+    g.z.u32(1)
+    g.z.u64(esquemas)
+    g.z.u32(1)
+    g.z.u64(rango)
+    assert g.z.alinea(8) - tr == 48
+    mira("vkCreatePipelineLayout (fotos)", motor.nativo.Llama.a4(g.f.crea_trazado, g.disp, tr, 0, sal))?
+    // Se llama una sola vez, antes de crear cualquiera de las tuberías.
+    let _ = motor.nativo.Llama.a3(f.quita_trazado, g.disp, g.trazado, 0)
+    g.trazado = motor.nativo.lee_u64(sal)
+    let cantidad = g.z.alinea(4)
+    g.z.u32(SAMPLER_CON_IMAGEN)
+    g.z.u32(n)
+    let crea = g.z.st(33, 0) // VkDescriptorPoolCreateInfo
+    g.z.u32(0)
+    g.z.u32(1)
+    g.z.u32(1)
+    g.z.u64(cantidad)
+    assert g.z.alinea(8) - crea == 40
+    mira("vkCreateDescriptorPool", motor.nativo.Llama.a4(f.reserva, g.disp, crea, 0, sal))?
+    let deposito = motor.nativo.lee_u64(sal)
+    let asig = g.z.st(34, 0)
+    g.z.u64(deposito)
+    g.z.u32(1)
+    g.z.u64(esquemas)
+    assert g.z.alinea(8) - asig == 40
+    mira("vkAllocateDescriptorSets", motor.nativo.Llama.a3(f.asigna, g.disp, asig, sal))?
+    let conjunto = motor.nativo.lee_u64(sal)
+    let imagenes = g.z.alinea(8)
+    // Sin partialBinding cada hueco tiene que ser válido, aunque no se lea.
+    let primera: u64 = 0
+    for i in 0..vistas.len() { if vistas[i].vista != 0 { primera = i; break } }
+    for i in 0..vistas.len() {
+        let v = if vistas[i].vista != 0 { vistas[i] } else { vistas[primera] }
+        assert v.vista != 0
+        let _ = g.z.alinea(8)
+        g.z.u64(v.muestreo)
+        g.z.u64(v.vista)
+        g.z.u32(LECTURA_SHADER)
+    }
+    assert g.z.alinea(8) - imagenes == n.to_u64() * 24
+    let e = g.z.st(35, 0)  // VkWriteDescriptorSet
+    g.z.u64(conjunto)
+    g.z.u32(0)
+    g.z.u32(0)
+    g.z.u32(n)
+    g.z.u32(SAMPLER_CON_IMAGEN)
+    g.z.u64(imagenes)
+    g.z.u64(0)
+    g.z.u64(0)
+    assert g.z.alinea(8) - e == 64
+    let _ = motor.nativo.Llama.a5(f.escribe, g.disp, 1, e, 0, 0)
+    BancoFoto { conjunto, usa: f.usa }
+}
+
+pub fn Gpu.vincula(mut g: Gpu, b: BancoFoto) needs { std.Unsafe, motor.nativo.Llama } {
+    if b.conjunto == 0 { return }
+    let p = g.z.alinea(8)
+    g.z.u64(b.conjunto)
+    let _ = motor.nativo.Llama.a8(b.usa, g.orden, motor.vk.PIPELINE_BIND_POINT_COMPUTE.to_u64(), g.trazado, 0, 1, p, 0, 0)
+}

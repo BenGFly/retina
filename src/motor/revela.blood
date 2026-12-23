@@ -1,0 +1,52 @@
+// Revelado: del brillo calculado a la imagen final (resplandor, exposición, contraste, viñeta y grano).
+namespace motor
+
+priv fn revela(mut r: Render, v: Revelado, fotograma: u32) -> f32
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let w = r.a.ancho
+    let h = r.a.alto
+    let plano = w.to_u64() * h.to_u64() * 12
+    let limpia = if r.limpiador is .Some(_) { r.planos.dir + plano * 3 } else { r.planos.dir }
+    let niveles: u64 = 7
+    let dirs: Vec<u64> = [limpia]
+    let ws: Vec<u32> = [w]
+    let hs: Vec<u32> = [h]
+    let libre = r.brillo.dir
+    for i in 0..niveles {
+        ws.push(std.num.max(ws[i] / 2, 1))
+        hs.push(std.num.max(hs[i] / 2, 1))
+        dirs.push(libre)
+        libre += ws[i + 1].to_u64() * hs[i + 1].to_u64() * 12
+    }
+    r.g.empieza()?
+    // baja 0..niveles-1, sube, y revelado final
+    let pasos = niveles * 2
+    for p in 0..pasos {
+        let final_ = p + 1 == pasos
+        let baja = p < niveles
+        let de = if final_ { 0 } else if baja { p } else { pasos - p }
+        let a = if final_ { 0 } else if baja { p + 1 } else { pasos - p - 1 }
+        if !final_ && v.resplandor <= 0.0 { continue }
+        let lejos = if final_ { 1 } else { de }
+        let d: Vec<u32> = Vec.with_capacity(24)
+        par(mut d, dirs[de])
+        par(mut d, if final_ { r.salida.dir } else { dirs[a] })
+        par(mut d, dirs[1])
+        d.push(ws[lejos])
+        d.push(hs[lejos])
+        d.push(ws[a])
+        d.push(hs[a])
+        d.push(if final_ { 2 } else if baja { 0 } else { 1 })
+        for x in [v.resplandor, v.exposicion, v.contraste, v.saturacion, v.vineta, v.grano] { d.push(std.f32.to_bits(x)) }
+        d.push(fotograma)
+        for x in [v.tinte.x, v.tinte.y, v.tinte.z, v.fundido] { d.push(std.f32.to_bits(x)) }
+        r.g.despacha(r.revelador, d, (ws[a] + 7) / 8, (hs[a] + 7) / 8)
+        r.g.barrera()
+    }
+    r.g.lanza()?
+    let ms = r.g.espera()?
+    let n = r.imagen.len()
+    let mapa = r.salida.mapa
+    let _ = motor.nativo.Win.trae_u8(mut r.imagen, mapa, n)
+    ms
+}

@@ -1,0 +1,164 @@
+// Medir imágenes sin tener que mirarlas: qué cambia entre dos, cuánto tiembla una serie seguida, y la tira para verlo.
+namespace motor
+
+/// El trozo `z` de la imagen, cada píxel repetido `amplia` veces.
+priv fn recorta(pixeles: [u8], ancho: u32, z: Caja, amplia: u32) -> Vec<u8> {
+    let w = ((z.x1 - z.x0) * amplia).to_u64()
+    let h = ((z.y1 - z.y0) * amplia).to_u64()
+    let v: Vec<u8> = Vec.filled(w * h * 4, 0)
+    for y in 0..h {
+        for x in 0..w {
+            let de = ((z.y0.to_u64() + y / amplia.to_u64()) * ancho.to_u64() + z.x0.to_u64() + x / amplia.to_u64()) * 4
+            for k in 0u64..4 { v[(y * w + x) * 4 + k] = pixeles[de + k] }
+        }
+    }
+    v
+}
+
+/// Qué cambia entre dos imágenes dentro de `z`: cuánto de media, cuánto como mucho, en qué parte de los píxeles y dónde.
+priv fn diferencia(a: [u8], b: [u8], ancho: u32, z: Caja) -> str {
+    let suma: u64 = 0
+    let mayor: u32 = 0
+    let tocados: u64 = 0
+    let d = Caja { x0: z.x1, y0: z.y1, x1: z.x0, y1: z.y0 }
+    for y in z.y0..z.y1 {
+        for x in z.x0..z.x1 {
+            let i = (y.to_u64() * ancho.to_u64() + x.to_u64()) * 4
+            let peor: u32 = 0
+            for k in 0u64..3 {
+                let p = a[i + k].to_u32()
+                let q = b[i + k].to_u32()
+                let v = if p > q { p - q } else { q - p }
+                suma += v.to_u64()
+                peor = std.num.max(peor, v)
+            }
+            mayor = std.num.max(mayor, peor)
+            if peor > 2 {
+                tocados += 1
+                d.x0 = std.num.min(d.x0, x)
+                d.y0 = std.num.min(d.y0, y)
+                d.x1 = std.num.max(d.x1, x + 1)
+                d.y1 = std.num.max(d.y1, y + 1)
+            }
+        }
+    }
+    let n = ((z.x1 - z.x0).to_u64() * (z.y1 - z.y0).to_u64()).to_f32()
+    let donde = if tocados > 0 { "[${d.x0},${d.y0},${d.x1},${d.y1}]" } else { "null" }
+    "{\"media\":${suma.to_f32() / (3.0 * n)},\"maximo\":$mayor,\"tocados\":${tocados.to_f32() / n},\"donde\":$donde}"
+}
+
+/// Lado de las celdas en que se busca dónde tiembla más.
+priv const CELDA: u32 = 32
+/// Raíz de seis: con ella, si solo hay ruido, el temblor sale en la misma escala que el ruido.
+priv const RAIZ6: f32 = 2.449490
+
+priv struct Celda { caja: Caja, temblor: f32 }
+
+/// Cuánto salta cada fotograma respecto a la media de sus dos vecinos, en niveles de 0 a 255. Lo que se mueve sin tirones
+/// apenas cuenta; lo que va y vuelve, sí. `alto` es el valor que solo supera uno de cada mil.
+priv struct Temblor { media: f32, alto: f32, peores: Vec<Celda> }
+
+/// Lo que salta `b` entre `a` y `c` en un canal, sin dividir.
+@inline
+priv fn salto(a: u8, b: u8, c: u8) -> u32 {
+    let fuera = a.to_u32() + c.to_u32()
+    let dentro = b.to_u32() * 2
+    if fuera > dentro { fuera - dentro } else { dentro - fuera }
+}
+
+/// `serie` son al menos tres recortes seguidos de `w` por `h`, en RGBA.
+priv fn tiembla(serie: Vec<Vec<u8>>, w: u32, h: u32) -> Temblor {
+    let columnas = (w + CELDA - 1) / CELDA
+    let filas = (h + CELDA - 1) / CELDA
+    let celdas: Vec<u64> = Vec.filled((columnas * filas).to_u64(), 0)
+    let valores = w.to_u64() * h.to_u64() * 3
+    let media: f32 = 0.0
+    let alto: f32 = 0.0
+    let ternas = serie.len() - 2
+    for i in 1..serie.len() - 1 {
+        let veces: Vec<u64> = Vec.filled(1021, 0)
+        let suma: u64 = 0
+        for y in 0..h {
+            for x in 0..w {
+                let p = (y.to_u64() * w.to_u64() + x.to_u64()) * 4
+                let aqui: u64 = 0
+                for k in 0u64..3 {
+                    let s = salto(serie[i - 1][p + k], serie[i][p + k], serie[i + 1][p + k]).to_u64()
+                    veces[s] += 1
+                    aqui += s
+                }
+                suma += aqui
+                celdas[((y / CELDA) * columnas + x / CELDA).to_u64()] += aqui
+            }
+        }
+        media += suma.to_f32() / valores.to_f32() / RAIZ6
+        let quedan = valores / 1000
+        let v: u64 = 1020
+        while v > 0 && veces[v] <= quedan { quedan -= veces[v]; v -= 1 }
+        alto += v.to_f32() / RAIZ6
+    }
+    let peores: Vec<Celda> = []
+    while peores.len() < 3 {
+        let mejor: u64 = 0
+        let cual: f32 = 0.0
+        for i in 0..celdas.len() {
+            let c = caja_de_celda(i.to_u32(), columnas, w, h)
+            let t = celdas[i].to_f32() / (((c.x1 - c.x0) * (c.y1 - c.y0) * 3).to_f32() * ternas.to_f32() * RAIZ6)
+            if t > cual { cual = t; mejor = i }
+        }
+        if cual <= 0.0 { break }
+        peores.push(Celda { caja: caja_de_celda(mejor.to_u32(), columnas, w, h), temblor: cual })
+        celdas[mejor] = 0
+    }
+    Temblor { media: media / ternas.to_f32(), alto: alto / ternas.to_f32(), peores }
+}
+
+priv fn caja_de_celda(i: u32, columnas: u32, w: u32, h: u32) -> Caja {
+    let x = i % columnas * CELDA
+    let y = i / columnas * CELDA
+    Caja { x0: x, y0: y, x1: std.num.min(x + CELDA, w), y1: std.num.min(y + CELDA, h) }
+}
+
+/// Una imagen RGBA suelta.
+priv struct Lamina { ancho: u32, alto: u32, pixeles: Vec<u8> }
+
+/// La serie en una fila y, debajo, lo que salta cada fotograma del medio, seis veces más fuerte. Se amplía o se reduce hasta
+/// unos 1900 píxeles de ancho.
+priv fn monta_tira(serie: Vec<Vec<u8>>, w: u32, h: u32) -> Lamina {
+    let cuantos = serie.len().to_u32()
+    let cada = 1900 / cuantos
+    let amplia = std.num.clamp(std.num.min(cada / w, 600 / h), 1, 8)
+    let reduce = if w > cada { (w + cada - 1) / cada } else { 1 }
+    let aw = w * amplia / reduce
+    let ah = h * amplia / reduce
+    let sale = Lamina { ancho: aw * cuantos, alto: ah * 2, pixeles: Vec.filled(aw.to_u64() * cuantos.to_u64() * ah.to_u64() * 8, 0) }
+    for i in 0..serie.len() {
+        let x = i.to_u32() * aw
+        pega(mut sale, x, 0, serie[i], w, aw, ah, amplia, reduce)
+        if i == 0 || i + 1 == serie.len() { continue }
+        let d: Vec<u8> = Vec.filled(serie[i].len(), 255)
+        for p in 0..d.len() {
+            if p % 4 != 3 { d[p] = std.num.min((salto(serie[i - 1][p], serie[i][p], serie[i + 1][p]).to_f32() / RAIZ6 * 6.0).to_u32(), 255).to_u8() }
+        }
+        pega(mut sale, x, ah, d, w, aw, ah, amplia, reduce)
+    }
+    sale
+}
+
+priv fn pega(mut s: Lamina, x0: u32, y0: u32, de: Vec<u8>, w: u32, aw: u32, ah: u32, amplia: u32, reduce: u32) {
+    for y in 0..ah {
+        for x in 0..aw {
+            let a = ((y0 + y).to_u64() * s.ancho.to_u64() + (x0 + x).to_u64()) * 4
+            for k in 0u64..3 {
+                let suma: u32 = 0
+                for v in 0..reduce {
+                    for u in 0..reduce {
+                        suma += de[((y / amplia * reduce + v).to_u64() * w.to_u64() + (x / amplia * reduce + u).to_u64()) * 4 + k].to_u32()
+                    }
+                }
+                s.pixeles[a + k] = (suma / (reduce * reduce)).to_u8()
+            }
+            s.pixeles[a + 3] = 255
+        }
+    }
+}

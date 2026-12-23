@@ -1,0 +1,53 @@
+namespace motor.png_tests
+
+priv fn comprueba_ida_y_vuelta(ancho: u32, alto: u32, pixeles: [u8]) fails { image.Error } {
+    let png = motor.png.codifica_rgb(ancho, alto, pixeles)?
+    let img = image.decode(png.view_of(), image.Caps.default())?
+    assert img.w == ancho && img.h == alto
+    assert img.pixels.len() == pixeles.len()
+    for i in 0..pixeles.len() {
+        assert img.pixels[i] == pixeles[i]
+    }
+}
+
+test "png 1x1 ida y vuelta" {
+    comprueba_ida_y_vuelta(1, 1, [12, 134, 249, 255])?
+}
+
+test "png degradado de medidas impares" {
+    let w: u32 = 17
+    let h: u32 = 13
+    let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h {
+        for x in 0..w {
+            px.push(((x * 15 + y * 7) & 255).to_u8())
+            px.push(((x * 3 + y * 19 + 40) & 255).to_u8())
+            px.push(((255 - x * 11 + y * 5) & 255).to_u8())
+            px.push(255)
+        }
+    }
+    comprueba_ida_y_vuelta(w, h, px.view_of())?
+}
+
+test "png plano y ruido" {
+    let w: u32 = 33
+    let h: u32 = 16
+    let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    let s: u32 = 0x12345678
+    for y in 0..h {
+        for x in 0..w {
+            if y < 8 {
+                px.push(90); px.push(140); px.push(210); px.push(255)
+            } else {
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+                px.push((s >> 24).to_u8())
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+                px.push((s >> 24).to_u8())
+                s = s.wrapping_mul(1664525).wrapping_add(1013904223)
+                px.push((s >> 24).to_u8())
+                px.push(255)
+            }
+        }
+    }
+    comprueba_ida_y_vuelta(w, h, px.view_of())?
+}

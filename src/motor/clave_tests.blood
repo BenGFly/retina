@@ -1,0 +1,104 @@
+namespace motor
+
+priv fn programas_prueba() -> Shaders {
+    Shaders { trazador: [1, 2, 3], piel: [4], revelado: [5], movimiento: [6], estabiliza: [7] }
+}
+
+test "clave del crudo: solo los programas y ajustes que afectan a los rayos" {
+    let a = Ajustes {}
+    let e = Escena.nueva()
+    let spv = programas_prueba()
+    let c = claves_de(e, spv, 0)
+    let k = clave_para(c, a, 123, true).valor
+    let j = clave_para(c, a, 123, false).valor
+    assert k != j
+    assert k != clave_para(c, a, 124, true).valor
+    assert k != clave_para(c, Ajustes { semilla_fija: true, ..a }, 123, true).valor
+    assert k != clave_para(c, Ajustes { trozos: 8, muestras: 8, ..a }, 123, true).valor
+    assert k != clave_para(c, Ajustes { rebotes_humo: 0, ..a }, 123, true).valor
+    assert k != clave_para(c, Ajustes { cristal: 4, ..a }, 123, true).valor
+    assert k != clave_para(c, Ajustes { fps: 25.0, ..a }, 123, true).valor
+    assert k != clave_para(c, Ajustes { obturador: 0.1, ..a }, 123, true).valor
+    assert k == clave_para(c, Ajustes { validar: true, limpiar: false, estabiliza: 2, ..a }, 123, true).valor
+    assert k != clave_para(claves_de(e, spv, IMAGENES_VK), a, 123, true).valor
+    spv.revelado[0] += 1
+    spv.estabiliza[0] += 1
+    assert k == clave_para(claves_de(e, spv, 0), a, 123, true).valor
+    spv.movimiento[0] += 1
+    assert k != clave_para(claves_de(e, spv, 0), a, 123, true).valor
+    assert j == clave_para(claves_de(e, spv, 0), a, 123, false).valor
+    spv.piel[0] += 1
+    assert j != clave_para(claves_de(e, spv, 0), a, 123, false).valor
+    spv.piel[0] -= 1
+    spv.trazador[2] += 1
+    assert j != clave_para(claves_de(e, spv, 0), a, 123, false).valor
+}
+
+test "clave del crudo: fotos, panorama, mallas, formas y listas de tamaño impar" {
+    let e = Escena.nueva()
+    let spv = programas_prueba()
+    let _ = e.malla(Malla { vertices: [0.0f32, 0.5, 1.0], indices: [1, 3, 5], formas: [0, 0, 1], ..Malla.vacia() })
+    let _ = e.imagen(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 4] })
+    e.panorama = Panorama { ancho: 1, alto: 1, pixeles: [7] }
+    let h = claves_de(e, spv, 0).escena.valor
+    e.revelado.exposicion = 1.0
+    assert h == claves_de(e, spv, 0).escena.valor
+    e.panorama.pixeles[0] += 1
+    assert h != claves_de(e, spv, 0).escena.valor
+    e.panorama.pixeles[0] -= 1
+    e.imagenes[0].pixels[3] = 9
+    assert h != claves_de(e, spv, 0).escena.valor
+    e.imagenes[0].pixels[3] = 4
+    e.mallas[0].indices[2] = 6
+    assert h != claves_de(e, spv, 0).escena.valor
+    e.mallas[0].indices[2] = 5
+    e.mallas[0].vertices[2] = 1.01
+    assert h != claves_de(e, spv, 0).escena.valor
+    e.mallas[0].vertices[2] = 1.0
+    e.mallas[0].formas[2] = 2
+    assert h != claves_de(e, spv, 0).escena.valor
+    e.mallas[0].formas[2] = 1
+    assert h == claves_de(e, spv, 0).escena.valor
+}
+
+priv fn prueba_clave(p: u64, e: Escena) -> u64 needs { std.Unsafe } {
+    let h = Clave {}
+    let reparto = Reparto { vk: 384, insts: 448, mats: 512, huesos: 704, formas: 768, humos: 832, luces: 960, total: 1152, opciones: IMAGENES | ALFA }
+    suma_instante(mut h, p, reparto, e, 1, 1, 1)
+    h.valor
+}
+
+test "clave del crudo: omite direcciones y relleno, distingue mapas y posturas" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(1152)
+            let p = z.ceros(1152)
+            let e = Escena.nueva()
+            let _ = e.material(Material {})
+            let _ = e.objeto(0, 0, math.Transform.IDENTITY)
+            let k = prueba_clave(p, e)
+            for i in [0u64, 56, 256, 288, 312, 440, 448, 472, 488, 624, 648, 680, 760, 772, 1032] {
+                std.ffi.MutPtr.from_raw<u32>(p + i).write(17)
+                assert k == prueba_clave(p, e)
+            }
+            for i in [64u64, 252, 280, 300, 304, 384, 436, 480, 484, 512, 620, 656, 660, 664, 668, 704, 748, 768, 960, 1028] {
+                std.ffi.MutPtr.from_raw<u32>(p + i).write(17)
+                assert k != prueba_clave(p, e)
+                std.ffi.MutPtr.from_raw<u32>(p + i).write(0)
+            }
+            e.materiales[0].mapa_normal.imagen = 2
+            assert k != prueba_clave(p, e)
+            let vecinos = clave_vecinas(p, 1, 256, 384, 1, 1)
+            for i in [176u64, 240, 368, 392] {
+                std.ffi.MutPtr.from_raw<u32>(p + i).write(29)
+                assert vecinos == clave_vecinas(p, 1, 256, 384, 1, 1)
+            }
+            for i in [0u64, 64, 128, 192, 256, 304, 384, 388] {
+                let v = motor.nativo.lee_u32(p + i)
+                std.ffi.MutPtr.from_raw<u32>(p + i).write(v + 1)
+                assert vecinos != clave_vecinas(p, 1, 256, 384, 1, 1)
+                std.ffi.MutPtr.from_raw<u32>(p + i).write(v)
+            }
+        }
+    }
+}

@@ -1,0 +1,26 @@
+NVIDIA GeForce RTX 5070 | 2592x1080 | 96 muestras | 6690030 tri├íngulos | 1030 MB en la gr├ífica
+leer 1230 ms, subir 4367 ms
+F340 trazado 1937.6119 limpieza 143.20541 revelado 2.07824 motor 2095.9456 png 40 todo 2136 ms
+F341 trazado 1959.6073 limpieza 130.0939 revelado 2.354048 motor 2106.0872 png 57 todo 2163 ms
+F342 trazado 2013.5544 limpieza 142.932 revelado 2.8504 motor 2170.9436 png 39 todo 2210 ms
+F343 trazado 1985.8423 limpieza 146.2444 revelado 2.189632 motor 2144.9534 png 40 todo 2185 ms
+F344 trazado 2044.0569 limpieza 143.3949 revelado 2.557248 motor 2201.6692 png 43 todo 2245 ms
+F345 trazado 1982.6041 limpieza 137.2737 revelado 2.421088 motor 2133.772 png 45 todo 2178 ms
+F346 trazado 2018.3676 limpieza 137.3741 revelado 2.203872 motor 2170.651 png 38 todo 2208 ms
+F347 trazado 2108.1785 limpieza 141.0476 revelado 2.11744 motor 2264.4976 png 41 todo 2305 ms
+F348 trazado 2087.5876 limpieza 137.2177 revelado 2.595424 motor 2239.9932 png 42 todo 2282 ms
+F349 trazado 2133.4634 limpieza 137.5904 revelado 2.307744 motor 2284.2732 png 41 todo 2326 ms
+F350 trazado 2145.6772 limpieza 137.2883 revelado 1.967936 motor 2297.1602 png 40 todo 2338 ms
+F351 trazado 2135.341 limpieza 137.3215 revelado 1.976576 motor 2284.9958 png 38 todo 2323 ms
+F352 trazado 2237.1729 limpieza 139.92511 revelado 2.82464 motor 2392.2737 png 38 todo 2430 ms
+F353 trazado 2234.5742 limpieza 138.5198 revelado 1.962112 motor 2387.5962 png 37 todo 2425 ms
+F354 trazado 2305.0415 limpieza 144.0384 revelado 2.035136 motor 2462.9626 png 37 todo 2500 ms
+F355 trazado 2215.1577 limpieza 137.5388 revelado 1.988768 motor 2365.7705 png 33 todo 2399 ms
+F356 trazado 2203.2937 limpieza 137.5537 revelado 2.465568 motor 2354.5996 png 39 todo 2393 ms
+F357 trazado 2251.8477 limpieza 142.96791 revelado 2.627968 motor 2408.855 png 39 todo 2448 ms
+F358 trazado 2286.7917 limpieza 139.0655 revelado 3.070976 motor 2440.2507 png 42 todo 2483 ms
+F359 trazado 2263.8696 limpieza 136.55049 revelado 2.050144 motor 2413.5337 png 37 todo 2451 ms
+F360 trazado 2286.6992 limpieza 136.9639 revelado 2.464608 motor 2437.572 png 35 todo 2472 ms
+F361 trazado 2287.5352 limpieza 137.17181 revelado 2.716864 motor 2437.9138 png 37 todo 2475 ms
+F362 trazado 2364.4658 limpieza 142.7902 revelado 2.14336 motor 2521.1 png 35 todo 2556 ms
+F363 trazado 2457.4707 limpieza 146.6181 revelado 2.266368 motor 2617.4468 png 38 todo 2655 ms

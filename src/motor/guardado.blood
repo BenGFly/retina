@@ -1,0 +1,311 @@
+// Archivo de trabajo para rehacer una zona o cambiar el revelado sin volver a trazar la imagen.
+// Al reabrir se limpia la imagen entera con la misma entrada de OIDN que en el render original.
+namespace motor
+
+/// Directo conserva las palabras tal cual. Zstd comprime sin pérdida y usa Directo si no ahorra espacio.
+@derive(Copy, Eq)
+pub enum FormatoCrudo { Directo, Zstd }
+pub struct ErrorCrudo { pub que: str }
+
+@derive(Copy)
+priv struct FichaCrudo {
+    fija: u64
+    dinamica: u64
+    pasos: bool
+    vecinas: u64
+    camara: Camara
+    revelado: Revelado
+}
+
+// Enteros y flotantes IEEE en orden de menor a mayor peso. La cabecera ocupa 144 bytes.
+// 0: tipo, versión, ancho, alto, n, marcas. 24: claves. 48: toma. 52: cámara. 92: revelado.
+// 132: reservado. 136: suma de cabecera y carga. Siguen luz, albedo, normales (12 B/px cada uno)
+// y, si había movimiento, los pasos (20 B/px). No se vuelca la representación de una estructura de Blood.
+priv const INICIO_CRUDO: u32 = 0x4C44_4E43   // CNDL
+priv const VERSION_CRUDO: u32 = 1
+priv const CAB_CRUDO: u64 = 144
+priv const CON_PASOS: u32 = 1
+priv const COMPRIMIDO: u32 = 2
+
+priv fn bytes_crudo(a: Ajustes, pasos: bool) -> u64 {
+    a.ancho.to_u64() * a.alto.to_u64() * (if pasos { 56u64 } else { 36u64 })
+}
+
+priv fn suma_crudo(d: [u8]) -> u64 {
+    std.hash.wyhash(d[CAB_CRUDO..d.len()], std.hash.wyhash(d[0..136], 0))
+}
+
+priv fn cabecera_crudo(mut d: [u8], a: Ajustes, n: u32, f: FichaCrudo, comprimido: bool) {
+    let marcas = (if f.pasos { CON_PASOS } else { 0u32 }) | (if comprimido { COMPRIMIDO } else { 0u32 })
+    let enteros = [INICIO_CRUDO, VERSION_CRUDO, a.ancho, a.alto, n, marcas]
+    for i in 0..6 { std.bytes.store_u32_le_slice(mut d, 4 * i, enteros[i]) }
+    std.bytes.store_u64_le_slice(mut d, 24, f.fija)
+    std.bytes.store_u64_le_slice(mut d, 32, f.dinamica)
+    std.bytes.store_u64_le_slice(mut d, 40, f.vecinas)
+    let c = f.camara
+    let v = f.revelado
+    std.bytes.store_u32_le_slice(mut d, 48, c.toma)
+    let reales = [
+        c.ojo.x, c.ojo.y, c.ojo.z, c.mira.x, c.mira.y, c.mira.z, c.giro, c.fov, c.lente, c.foco,
+        v.exposicion, v.contraste, v.saturacion, v.resplandor, v.vineta, v.grano, v.tinte.x, v.tinte.y, v.tinte.z, v.fundido,
+    ]
+    for i in 0..20 { std.bytes.store_u32_le_slice(mut d, 52 + i * 4, std.f32.to_bits(reales[i])) }
+    std.bytes.store_u32_le_slice(mut d, 132, 0)
+    let suma = suma_crudo(d)
+    std.bytes.store_u64_le_slice(mut d, 136, suma)
+}
+
+priv fn empaqueta_crudo(move d: Vec<u8>, a: Ajustes, n: u32, f: FichaCrudo, formato: FormatoCrudo) -> Vec<u8> {
+    assert d.len() == CAB_CRUDO + bytes_crudo(a, f.pasos)
+    if formato == .Zstd {
+        let z: Vec<u8> = Vec.with_capacity_u8(d.len())
+        z.push_bytes(d.view_of()[0..CAB_CRUDO])
+        let _ = std.compress.zstd.compress_into(d.view_of()[CAB_CRUDO..d.len()], mut z)
+        if z.len() < d.len() {
+            cabecera_crudo(mut z, a, n, f, true)
+            return z
+        }
+    }
+    cabecera_crudo(mut d, a, n, f, false)
+    d
+}
+
+// El tamaño que limita las reservas y la descompresión viene del motor, nunca del archivo.
+priv fn lee_ficha(d: [u8], a: Ajustes, n: u32, claves: Claves, necesita_pasos: bool) -> (FichaCrudo, bool) fails { ErrorCrudo } {
+    if d.len() < CAB_CRUDO { fail ErrorCrudo { que: "cabecera cortada. Se esperaban $CAB_CRUDO bytes" } }
+    if std.bytes.load_u32_le(d, 0) != INICIO_CRUDO { fail ErrorCrudo { que: "no es un crudo de Retina" } }
+    let version = std.bytes.load_u32_le(d, 4)
+    if version != VERSION_CRUDO { fail ErrorCrudo { que: "versión $version del crudo incompatible. Se admite la $VERSION_CRUDO" } }
+    let w = std.bytes.load_u32_le(d, 8)
+    let h = std.bytes.load_u32_le(d, 12)
+    if w != a.ancho || h != a.alto { fail ErrorCrudo { que: "el crudo mide ${w}×${h}. La escena pide ${a.ancho}×${a.alto}" } }
+    let fotograma = std.bytes.load_u32_le(d, 16)
+    if fotograma != n { fail ErrorCrudo { que: "el crudo es del fotograma $fotograma. Se pidió el $n" } }
+    let marcas = std.bytes.load_u32_le(d, 20)
+    if marcas > (CON_PASOS | COMPRIMIDO) || std.bytes.load_u32_le(d, 132) != 0 {
+        fail ErrorCrudo { que: "marcas desconocidas en la cabecera del crudo" }
+    }
+    let pasos = (marcas & CON_PASOS) != 0
+    let comprimido = (marcas & COMPRIMIDO) != 0
+    let tam = bytes_crudo(a, pasos)
+    if (!comprimido && d.len() != CAB_CRUDO + tam) || (comprimido && d.len() <= CAB_CRUDO) {
+        fail ErrorCrudo { que: "datos del crudo cortados o de tamaño incorrecto. Se esperaban $tam bytes de planos y pasos" }
+    }
+    if std.bytes.load_u64_le(d, 136) != suma_crudo(d) { fail ErrorCrudo { que: "el crudo está cortado o dañado. Vuelve a guardarlo" } }
+    if necesita_pasos && !pasos { fail ErrorCrudo { que: "el crudo no lleva pasos. Abre con radio 0 o guárdalo con estabilización" } }
+    let fija = std.bytes.load_u64_le(d, 24)
+    if fija != clave_para(claves, a, n, pasos).valor {
+        fail ErrorCrudo { que: "la clave del crudo no coincide. Comprueba mallas, imágenes, programas y ajustes de trazado" }
+    }
+    let x = [0.0f32; 20]
+    for i in 0..20 {
+        x[i] = std.f32.from_bits(std.bytes.load_u32_le(d, 52 + 4 * i))
+        if !std.f32.is_finite(x[i]) { fail ErrorCrudo { que: "cámara o revelado no finitos en el crudo" } }
+    }
+    let c = Camara {
+        ojo: math.Vec3.new(x[0], x[1], x[2]), mira: math.Vec3.new(x[3], x[4], x[5])
+        giro: x[6], fov: x[7], lente: x[8], foco: x[9], toma: std.bytes.load_u32_le(d, 48)
+    }
+    let v = Revelado {
+        exposicion: x[10], contraste: x[11], saturacion: x[12], resplandor: x[13], vineta: x[14], grano: x[15]
+        tinte: math.Vec3.new(x[16], x[17], x[18]), fundido: x[19]
+    }
+    (FichaCrudo { fija, dinamica: std.bytes.load_u64_le(d, 32), pasos, vecinas: std.bytes.load_u64_le(d, 40), camara: c, revelado: v }, comprimido)
+}
+
+priv struct Leido { ficha: FichaCrudo, datos: Vec<u8>, desde: u64 }
+
+priv fn desempaqueta_crudo(move d: Vec<u8>, a: Ajustes, n: u32, claves: Claves, necesita_pasos: bool) -> Leido fails { ErrorCrudo } {
+    let (ficha, comprimido) = lee_ficha(d.view_of(), a, n, claves, necesita_pasos)?
+    if !comprimido { return Leido { ficha, datos: move d, desde: CAB_CRUDO } }
+    let tam = bytes_crudo(a, ficha.pasos)
+    let b = std.compress.zstd.decompress(d.view_of()[CAB_CRUDO..d.len()], tam) catch { _ => fail ErrorCrudo { que: "no se puede descomprimir el crudo con Zstd" } }
+    if b.len() != tam { fail ErrorCrudo { que: "la descompresión dio ${b.len()} bytes y se esperaban $tam" } }
+    Leido { ficha, datos: move b, desde: 0 }
+}
+
+/// Reutilizar en una escena editable exige la última postura, todas las muestras y las dos posturas de la guía.
+priv fn clave_movimiento(r: Render) -> u64 needs { std.Unsafe } {
+    let est = r.estable
+    clave_vecinas(est.subida.mapa, r.objetos.len(), est.huesos, est.formas, est.n_huesos, est.n_pesos)
+}
+
+priv fn anota_crudo(mut r: Render, e: Escena, n: u32, c: u64, dinamica: u64) needs { std.Unsafe } {
+    let .Some(claves) = r.claves else { return }
+    let pasos = r.estable.radio > 0
+    let fija = clave_para(claves, r.a, n, pasos).valor
+    let vecinas = if pasos { clave_movimiento(r) } else { 0u64 }
+    if r.crudos[c].ficha is .Some(antes) {
+        // Un trozo trazado con otra postura ya no puede publicarse como imagen completa, incluso si la firma de la sesión es la misma.
+        if antes.fija != fija || antes.dinamica != dinamica || antes.vecinas != vecinas {
+            r.crudos[c].a_trozos = true
+            return
+        }
+    }
+    r.crudos[c].ficha = .Some(FichaCrudo { fija, dinamica, pasos, vecinas, camara: e.camara, revelado: e.revelado })
+}
+
+priv fn exige_archivo(r: Render) -> Claves fails { ErrorCrudo } {
+    let .Some(claves) = r.claves else { fail ErrorCrudo { que: "crea el render con Ajustes { archivar: true } para guardar o abrir crudos" } }
+    claves
+}
+
+priv fn busca_crudo(r: Render, n: u32) -> (u64, FichaCrudo) fails { ErrorCrudo } {
+    let _ = exige_archivo(r)?
+    let j = n.to_u64()
+    let c = j % r.crudos.len()
+    let crudo = r.crudos[c]
+    if crudo.n != j { fail ErrorCrudo { que: "falta el crudo del fotograma $n. Trázalo o ábrelo de nuevo" } }
+    if crudo.a_trozos { fail ErrorCrudo { que: "solo vale una zona del fotograma $n. Pide la imagen entera" } }
+    if crudo.firma != r.firma { fail ErrorCrudo { que: "ha cambiado la escena desde que se trazó el fotograma $n" } }
+    let .Some(f) = crudo.ficha else { fail ErrorCrudo { que: "falta la ficha del fotograma $n. Vuelve a trazarlo" } }
+    if r.estable.radio > 0 && (!f.pasos || r.estable.tiene[j % (2 * r.estable.radio + 1)] != j) {
+        fail ErrorCrudo { que: "ya no está la guía de movimiento del fotograma $n. Pide el fotograma de nuevo" }
+    }
+    (c, f)
+}
+
+priv fn descarga_crudo(mut r: Render, c: u64, n: u32, pasos: bool) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let px = r.a.ancho.to_u64() * r.a.alto.to_u64()
+    let tam = bytes_crudo(r.a, pasos)
+    let b = r.g.bufer(tam, .Lectura)?
+    defer r.g.suelta(b)
+    r.g.empieza()?
+    r.g.copia(r.crudos[c].planos, b, px * 36)
+    if pasos {
+        let h = n.to_u64() % (2 * r.estable.radio + 1)
+        r.g.copia_entre(r.estable.huecos[h], px * 16, b, px * 36, px * 20)
+    }
+    r.g.barrera()
+    r.g.lanza()?
+    let _ = r.g.espera()?
+    let datos: Vec<u8> = Vec.filled(CAB_CRUDO + tam, 0)
+    let dst = datos.view_of_mut()
+    let _ = motor.nativo.Win.trae_u8(mut dst[CAB_CRUDO..CAB_CRUDO + tam], b.mapa, tam)
+    datos
+}
+
+/// Guarda un fotograma completo aún en memoria. Publica el temporal cerrado por renombrado. Devuelve los bytes escritos.
+pub fn Render.guarda_crudo(mut r: Render, n: u32, ruta: str, formato: FormatoCrudo) -> u64
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { ErrorCrudo, motor.gpu.Error } {
+    let (c, f) = busca_crudo(r, n)?
+    if f.pasos && r.estable.radio == 0 { fail ErrorCrudo { que: "la captura tenía guía y se abrió sin ella. Ábrela con estabilización para volver a guardarla" } }
+    let d = descarga_crudo(mut r, c, n, f.pasos)?
+    let datos = empaqueta_crudo(move d, r.a, n, f, formato)
+    std.sys.Fs.write_atomic(ruta, datos.view_of()) catch { err => fail ErrorCrudo { que: "no se pudo guardar el fotograma $n en $ruta ($err)" } }
+    datos.len()
+}
+
+priv fn lee_crudo(r: Render, n: u32, ruta: str) -> Leido needs { std.sys.Fs } fails { ErrorCrudo } {
+    let claves = exige_archivo(r)?
+    let maximo = CAB_CRUDO + bytes_crudo(r.a, true)
+    let datos = std.sys.Fs.read_regular_bounded(ruta, maximo) catch { err => {
+        if err.kind == .Invalid { fail ErrorCrudo { que: "$ruta no es un archivo normal o excede el tamaño máximo de $maximo bytes para esta resolución" } }
+        fail ErrorCrudo { que: "no se pudo abrir el fotograma $n en $ruta ($err)" }
+    } }
+    let b = std.bytes.Bytes.into_vec(move datos)
+    desempaqueta_crudo(move b, r.a, n, claves, r.estable.radio > 0) catch { ErrorCrudo { que } => fail ErrorCrudo { que: "$ruta — $que" } }
+}
+
+/// Desvincula capturas, crudos y vecinos sin soltar sus búferes. Después se puede volver a trabajar con la escena.
+pub fn Render.vacia_crudos(mut r: Render) {
+    for i in 0..r.crudos.len() { r.crudos[i].n = NADIE }
+    for i in 0..r.estable.tiene.len() { r.estable.tiene[i] = NADIE }
+    r.solo_lectura = false
+    r.limpio = NADIE
+    r.al_dia = .None
+}
+
+priv fn instala_crudo(mut r: Render, n: u32, ficha: FichaCrudo, datos: [u8], lectura: bool)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let j = n.to_u64()
+    let c = j % r.crudos.len()
+    let h = j % (2 * r.estable.radio + 1)
+    let px = r.a.ancho.to_u64() * r.a.alto.to_u64()
+    let pasos = r.estable.radio > 0
+    let tam = bytes_crudo(r.a, pasos)
+    assert datos.len() >= tam
+    let b = r.g.bufer(tam, .Subida)?
+    defer r.g.suelta(b)
+    let _ = motor.nativo.Win.copia_u8(b.mapa, datos, tam)
+    // Solo se invalida la ranura cuando el archivo entero y sus claves han pasado todas las comprobaciones.
+    if lectura != r.solo_lectura { r.vacia_crudos() }
+    r.solo_lectura = lectura
+    r.limpio = NADIE
+    r.crudos[c].n = NADIE
+    if pasos { r.estable.tiene[h] = NADIE }
+    r.g.empieza()?
+    r.g.copia(b, r.crudos[c].planos, px * 36)
+    if pasos {
+        r.g.copia(b, r.planos, px * 36)
+        r.g.copia_entre(b, px * 36, r.estable.huecos[h], px * 16, px * 20)
+    }
+    r.g.barrera()
+    r.g.lanza()?
+    let _ = r.g.espera()?
+    if pasos { limpia_hueco(mut r, h, j, ficha.camara, ficha.revelado)? }
+    r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: j, firma: r.firma, ficha: .Some(ficha) }
+    r.al_dia = .None
+}
+
+/// Abre una captura de solo lectura. Comprueba los datos fijos del motor y conserva la cámara y el revelado del archivo.
+/// Se pueden abrir los vecinos en cualquier orden. Para volver a trazar hay que llamar a vacia_crudos o abre_crudo_vivo.
+pub fn Render.abre_crudo(mut r: Render, n: u32, ruta: str)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { ErrorCrudo, motor.gpu.Error } {
+    let b = lee_crudo(r, n, ruta)?
+    instala_crudo(mut r, n, b.ficha, b.datos.view_of()[b.desde..b.datos.len()], true)?
+}
+
+/// Comprueba en CPU si la animación actual produciría las mismas entradas y permite rehacer una zona.
+/// No se envía ninguna orden a la gráfica hasta terminar de validar las claves.
+pub fn Render.abre_crudo_vivo(mut r: Render, mut e: Escena, n: u32, ruta: str, pose: (f32, mut Escena) -> ())
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { ErrorCrudo, motor.gpu.Error } {
+    let b = lee_crudo(r, n, ruta)?
+    let f = b.ficha
+    let clave = Clave {}
+    for k in 0..r.a.trozos {
+        let t = segundo_de(r.a, n, k)
+        if r.estable.radio > 0 && k == r.a.trozos / 2 {
+            escribe_vecinas(r, mut e, n, t, pose)
+            if f.vecinas != clave_movimiento(r) { fail ErrorCrudo { que: "en $ruta no coincide la clave de movimiento de los vecinos de $n" } }
+        }
+        pose(t, mut e)
+        let luces = escribe_instante(mut r, e, if r.a.semilla_fija { 0u32 } else { n }, k, t)?
+        suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces)
+    }
+    if f.dinamica != clave.valor { fail ErrorCrudo { que: "en $ruta no coincide la clave de escena para $n. Comprueba la cámara, los materiales, las luces y la postura" } }
+    // El revelado puede haber cambiado sin alterar un solo rayo.
+    f.revelado = e.revelado
+    instala_crudo(mut r, n, f, b.datos.view_of()[b.desde..b.datos.len()], false)?
+}
+
+/// Revela el fotograma y su ventana ya cargada sin llamar a pose ni trazar rayos, tampoco los de la guía.
+/// Con .None se conserva el revelado de la captura. Con .Some se puede ensayar otro, incluida la exposición.
+pub fn Render.revela_crudo(mut r: Render, n: u32, nuevo: Option<Revelado>) -> Tiempos
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { ErrorCrudo, motor.gpu.Error } {
+    let t0 = std.perf.now_ns()
+    let (c, f) = busca_crudo(r, n)?
+    let v = nuevo ?? f.revelado
+    let radio = r.estable.radio
+    let yo = n.to_u64()
+    let desde = yo - std.num.min(yo, radio)
+    if radio > 0 {
+        if yo + radio > 0xFFFF_FFFF { fail ErrorCrudo { que: "la ventana de $n se sale del intervalo de fotogramas" } }
+        for j in desde..yo + radio + 1 { let _ = busca_crudo(r, j.to_u32())? }
+        r.limpio = NADIE
+        junta_huecos(mut r, yo, v, f.camara)?
+    } else if r.limpio != yo {
+        r.g.empieza()?
+        r.g.copia(r.crudos[c].planos, r.planos, bytes_crudo(r.a, false))
+        r.g.barrera()
+        r.g.lanza()?
+        let _ = r.g.espera()?
+        if r.limpiador is .Some(l) { l.pasa()? }
+        r.limpio = yo
+    }
+    r.cuenta = Cuenta { rescatados: (yo + radio + 1 - desde).to_u32() }
+    let limpieza = ms_desde(t0)
+    let revelado = revela(mut r, v, n)?
+    Tiempos { trazado: 0.0, limpieza, revelado, total: ms_desde(t0), luces: 0 }
+}

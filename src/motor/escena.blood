@@ -1,0 +1,329 @@
+// Lo que se puede poner delante de la cámara. Unidades: metros, segundos, +Y hacia arriba.
+namespace motor
+
+/// Triángulos o hebras. Cada vértice ocupa 8 números: posición, u, normal, v.
+pub struct Malla {
+    pub vertices: Vec<f32>
+    pub indices: Vec<u32>
+    /// Con hebras, cada índice k enlaza los puntos k y k + 1. U es el radio y
+    /// V el número de punto desde la raíz, negativo si es la punta.
+    pub curvas: bool = false
+    /// Parejas u,v solo cuando los huecos del vértice ya guardan color y rugosidad.
+    pub uv: Vec<f32> = []
+    /// Material de cada triángulo; vacío si toda la malla usa el del objeto.
+    pub mats: Vec<u32>
+    /// Cuatro huesos por vértice (un byte cada uno) y sus pesos; vacío si no se dobla.
+    pub huesos: Vec<u32>
+    pub pesos: Vec<u32>
+    /// Expresiones: cuánto mueve cada forma a cada vértice, tres números empaquetados por vértice.
+    pub formas: Vec<u32> = []
+    pub n_formas: u32 = 0
+    pub escala_formas: f32 = 1.0
+}
+
+pub fn Malla.vacia() -> Malla { Malla { vertices: [], indices: [], mats: [], huesos: [], pesos: [] } }
+pub fn Malla.n_vertices(m: Malla) -> u64 { m.vertices.len() / 8 }
+pub fn Malla.n_triangulos(m: Malla) -> u64 { if m.curvas { 0 } else { m.indices.len() / 3 } }
+pub fn Malla.n_tramos(m: Malla) -> u64 { if m.curvas { m.indices.len() } else { 0 } }
+/// Si cambia de forma de un instante a otro.
+pub fn Malla.cambia(m: Malla) -> bool { m.huesos.len() > 0 || m.n_formas > 0 }
+pub fn Malla.con_huesos(m: Malla) -> bool { m.huesos.len() > 0 }
+pub fn Malla.punto(m: Malla, i: u64) -> math.Vec3 {
+    math.Vec3.new(m.vertices[i * 8], m.vertices[i * 8 + 1], m.vertices[i * 8 + 2])
+}
+
+pub fn Malla.coordenadas(m: Malla, i: u64) -> math.Vec2 {
+    if m.uv.len() != 0 { math.Vec2.new(m.uv[2 * i], m.uv[2 * i + 1]) }
+    else { math.Vec2.new(m.vertices[8 * i + 3], m.vertices[8 * i + 7]) }
+}
+
+/// Qué hacer al salir de la imagen. Se elige por separado en cada eje.
+@derive(Copy, Eq)
+pub enum Borde { Repite, Sujeta, Espejo }
+
+/// Una misma imagen puede usarse con distintos bordes y en varios materiales.
+@derive(Copy)
+pub struct Textura {
+    /// Cuenta desde 1. El cero deja intacto el valor del material.
+    pub imagen: u32 = 0
+    pub u: Borde = .Repite
+    pub v: Borde = .Repite
+}
+
+/// Dibujos que calcula la propia gráfica, sin texturas.
+@derive(Copy, Eq)
+pub enum Patron {
+    Liso
+    Madera
+    Manchas
+    Cera
+    MetalUsado
+    Ojo
+    Degradado
+    Cuadros
+    Llama
+    /// Color en `u` (tres bytes). En `v` va la rugosidad o, si hay transparencia, el alfa.
+    /// Un valor negativo deja la rugosidad del material o da alfa 1.
+    Vertices
+    /// Piel de camaleón con sus escamas. El color de los vértices lleva máscaras, no colores:
+    /// pálido, ceja, labio y boca en la cabeza; surco y altura del párpado en el ojo.
+    Escamas
+    EscamasOjo
+    Suelo
+    /// Iris del camaleón. `escala` es la abertura de la pupila, de 0 a 1.
+    Iris
+    /// Tornasol del cuerpo de la mosca, sobre sus imágenes, y de sus ojos, sobre el color de los vértices.
+    Mosca
+    OjoMosca
+}
+
+pub fn Patron.numero(p: Patron) -> u32 {
+    match p {
+        .Liso => 0
+        .Madera => 1
+        .Manchas => 2
+        .Cera => 3
+        .MetalUsado => 4
+        .Ojo => 5
+        .Degradado => 6
+        .Cuadros => 8
+        .Llama => 9
+        .Vertices => 10
+        .Escamas => 11
+        .EscamasOjo => 12
+        .Suelo => 13
+        .Iris => 14
+        .Mosca => 15
+        .OjoMosca => 16
+    }
+}
+
+/// En Mezcla se ve el fondo en proporción a 1 − alfa. En Recorte se ve a través
+/// de los puntos por debajo del corte. Opaco ignora el alfa de la imagen y del vértice.
+@derive(Copy, Eq)
+pub enum Alfa { Opaco, Mezcla, Recorte }
+
+@derive(Copy)
+pub struct Material {
+    /// En una malla de hebras la fibra describe el material completo.
+    pub pelo: Option<Pelo> = .None
+    pub base: math.Vec3 = math.Vec3 { x: 0.8, y: 0.8, z: 0.8 }
+    pub rugosidad: f32 = 0.5
+    pub emision: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub metal: f32 = 0.0
+    /// Cuánto se cuela la luz por debajo (0 a 1) y cuánto recorre cada color entre dos choques, en metros.
+    /// Es lo mismo que Subsurface Weight y Subsurface Radius × Scale en Blender.
+    pub translucido: f32 = 0.0
+    pub alcance: math.Vec3 = math.Vec3 { x: 0.01, y: 0.005, z: 0.003 }
+    /// Segundo color de los patrones.
+    pub base2: math.Vec3 = math.Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+    pub cristal: f32 = 0.0
+    /// El cristal deja pasar rectos los rayos de sombra y difusos, como la córnea del ojo.
+    /// La cámara, las reflexiones y las refracciones lo siguen viendo.
+    pub sin_sombra: bool = false
+    /// Con opacidad menor de 1 se activa Mezcla automáticamente. Para animarla desde 1
+    /// o usar el alfa de una textura, indica .Mezcla antes de Render.nuevo.
+    pub alfa: Alfa = .Opaco
+    pub opacidad: f32 = 1.0
+    /// Recorte conserva también el valor justo en el límite.
+    pub corte: f32 = 0.5
+    pub ior: f32 = 1.5
+    pub barniz: f32 = 0.0
+    pub barniz_rugosidad: f32 = 0.05
+    /// Pelusilla de las telas, encima de todo lo demás: Sheen Weight × Sheen Tint y Sheen Roughness en Blender.
+    pub tela: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub tela_rugosidad: f32 = 0.5
+    pub relieve: f32 = 0.0
+    pub patron: Patron = Patron.Liso
+    pub escala: f32 = 1.0
+    /// Cristal de pared fina: refleja y tiñe, pero no desvía.
+    pub fino: bool = false
+    /// Brilla y deja pasar los rayos.
+    pub llama: bool = false
+    /// Brilla pero no se busca como fuente de luz (luces lejanas del fondo).
+    pub adorno: bool = false
+    /// Luz pequeña y lejana, con malla `formas.esfera` y escala igual en los tres ejes. La cámara la busca a través de la
+    /// lente: aunque quede muy desenfocada, el círculo sale limpio y no tiembla de un fotograma a otro. Incluye `adorno`.
+    pub farol: bool = false
+    /// Brillo con que la cámara ve la fuente respecto a lo que alumbra.
+    pub a_la_vista: f32 = 1.0
+    /// Color y emisión se leen en sRGB y se multiplican por base y emision en luz lineal.
+    pub mapa_base: Textura = Textura {}
+    pub mapa_emision: Textura = Textura {}
+    /// Datos lineales. Verde multiplica la rugosidad y azul el metal, como en glTF.
+    pub mapa_metal_rugosidad: Textura = Textura {}
+    /// Normal en espacio tangente. Rojo hacia +U y verde hacia la primera fila (−V).
+    /// La escala afecta a X e Y del mapa antes de normalizar.
+    pub mapa_normal: Textura = Textura {}
+    pub escala_normal: f32 = 1.0
+}
+
+pub fn Material.usa_alfa(m: Material) -> bool { m.alfa != .Opaco || m.opacidad < 1.0 }
+pub fn Material.transparente(m: Material) -> bool { m.fino || m.llama || m.sin_sombra || m.usa_alfa() }
+pub fn Material.con_texturas(m: Material) -> bool {
+    m.mapa_base.imagen != 0 || m.mapa_emision.imagen != 0 || m.mapa_metal_rugosidad.imagen != 0 || m.mapa_normal.imagen != 0
+}
+
+pub struct Objeto {
+    pub malla: u64
+    pub material: u32
+    pub t: math.Transform = math.Transform.IDENTITY
+    pub visible: bool = true
+    /// Postura: transformación de cada hueso respecto al reposo.
+    pub huesos: Vec<math.Transform> = []
+    /// Cuánto se aplica de cada expresión de la malla.
+    pub pesos_formas: Vec<f32> = []
+}
+
+@derive(Copy)
+pub struct Camara {
+    pub ojo: math.Vec3
+    pub mira: math.Vec3
+    /// Ladeo en radianes.
+    pub giro: f32 = 0.0
+    /// Ángulo vertical en grados.
+    pub fov: f32 = 30.0
+    /// Radio de la lente en metros: cuanto mayor, más desenfoque.
+    pub lente: f32 = 0.0
+    /// Distancia enfocada; 0 enfoca el punto al que mira.
+    pub foco: f32 = 0.0
+    /// Número de plano. Al cambiarlo, el estabilizador no mezcla lo de antes y lo de después del corte.
+    pub toma: u32 = 0
+}
+
+@derive(Copy)
+pub struct Cielo {
+    pub cenit: math.Vec3 = math.Vec3 { x: 0.2, y: 0.35, z: 0.7 }
+    pub horizonte: math.Vec3 = math.Vec3 { x: 0.7, y: 0.8, z: 0.9 }
+    pub suelo: math.Vec3 = math.Vec3 { x: 0.2, y: 0.18, z: 0.16 }
+    pub curva: f32 = 0.5
+    pub estrellas: f32 = 0.0
+    /// Dirección hacia el sol o la luna, su luz y su radio aparente en grados.
+    pub sol: math.Vec3 = math.Vec3 { x: 0.4, y: 0.8, z: 0.3 }
+    pub luz_sol: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub radio_sol: f32 = 0.5
+    /// Cuánto se agranda el disco, con la misma luz en total, al verlo a través de un cristal o en un espejo.
+    /// Con 1 es exacto; con 3 los destellos del vidrio dejan de parpadear de un fotograma a otro.
+    pub sol_en_cristal: f32 = 1.0
+}
+
+@derive(Copy)
+pub struct Revelado {
+    pub exposicion: f32 = 0.0
+    pub contraste: f32 = 1.1
+    pub saturacion: f32 = 1.1
+    pub resplandor: f32 = 0.04
+    pub vineta: f32 = 0.3
+    pub grano: f32 = 0.012
+    pub tinte: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    /// 1 imagen normal, 0 negro.
+    pub fundido: f32 = 1.0
+}
+
+/// Foto esférica del cielo (el doble de ancha que de alta), en RGB9E5. Vacía: cielo en degradado.
+pub struct Panorama {
+    pub ancho: u32 = 0
+    pub alto: u32 = 0
+    pub pixeles: Vec<u32> = []
+}
+
+@derive(Copy, Eq)
+pub enum FormaHumo { Caja, Bola, Anillo }
+
+/// Volumen dentro de una caja en coordenadas del mundo. Las distancias se dan en metros.
+@derive(Copy)
+pub struct Humo {
+    pub centro: math.Vec3
+    pub medio: math.Vec3
+    /// Densidad máxima por metro.
+    pub densidad: f32
+    pub color: math.Vec3
+    pub adelante: f32 = 0.0
+    pub forma: FormaHumo = .Caja
+    /// Frecuencia del ruido por metro. El cero deja la densidad uniforme.
+    pub escala: f32 = 0.0
+    pub umbral: math.Vec2 = math.Vec2 { x: 0.4, y: 0.68 }
+    pub deriva: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub tiempo: f32 = 0.0
+    pub radio: f32 = 0.0
+    pub alto: f32 = 0.0
+    pub ancho: f32 = 0.0
+    pub estira: math.Vec2 = math.Vec2 { x: 1.0, y: 1.0 }
+}
+
+@derive(Copy)
+pub struct Bruma {
+    pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub densidad: f32 = 0.0
+}
+
+pub struct Escena {
+    pub mallas: Vec<Malla>
+    pub materiales: Vec<Material>
+    pub imagenes: Vec<image.Image> = []
+    pub objetos: Vec<Objeto>
+    pub camara: Camara
+    pub cielo: Cielo
+    pub revelado: Revelado
+    pub panorama: Panorama
+    /// Reserva los volúmenes antes de Render.nuevo. La pose puede moverlos y modificar sus campos.
+    pub humos: Vec<Humo> = []
+    pub bruma: Bruma = Bruma {}
+    /// Cómo llamar a cada pieza y a cada material desde fuera (`abierto.blood`). Varias piezas pueden compartir nombre.
+    pub nombres_objeto: Vec<Nombre> = []
+    pub nombres_material: Vec<Nombre> = []
+}
+
+pub struct Nombre { pub nombre: str, pub que: u64 }
+
+pub fn Escena.nueva() -> Escena {
+    Escena {
+        mallas: []
+        materiales: []
+        objetos: []
+        camara: Camara { ojo: math.Vec3.new(0.0, 1.0, 5.0), mira: math.Vec3.ZERO }
+        cielo: Cielo {}
+        revelado: Revelado {}
+        panorama: Panorama {}
+    }
+}
+
+pub fn Escena.malla(mut e: Escena, move m: Malla) -> u64 {
+    e.mallas.push(m)
+    e.mallas.len() - 1
+}
+
+pub fn Escena.material(mut e: Escena, m: Material) -> u32 {
+    e.materiales.push(m)
+    (e.materiales.len() - 1).to_u32()
+}
+
+/// Da de alta una imagen RGBA, con la primera fila arriba (v = 0).
+pub fn Escena.imagen(mut e: Escena, move foto: image.Image) -> Textura {
+    e.imagenes.push(foto)
+    Textura { imagen: e.imagenes.len().to_u32() }
+}
+
+/// Por ejemplo, `let tela = e.textura("tela.png")?` y `Material { mapa_base: tela }`.
+pub fn Escena.textura(mut e: Escena, ruta: str) -> Textura needs { std.sys.Fs } fails { std.sys.IoError, ErrorTextura } {
+    let b = std.sys.Fs.read(ruta)?
+    e.imagen(descodifica(b, "image/png") catch { ErrorTextura { que } => fail ErrorTextura { que: "$ruta: $que" } })
+}
+
+pub fn Escena.objeto(mut e: Escena, malla: u64, material: u32, t: math.Transform) -> u64 {
+    e.objetos.push(Objeto { malla, material, t })
+    e.objetos.len() - 1
+}
+
+/// Pone nombre a una pieza y la devuelve, para encadenarlo con `objeto`.
+pub fn Escena.nombra(mut e: Escena, nombre: str, objeto: u64) -> u64 {
+    e.nombres_objeto.push(Nombre { nombre: nombre.clone(), que: objeto })
+    objeto
+}
+
+pub fn Escena.nombra_material(mut e: Escena, nombre: str, material: u32) -> u32 {
+    e.nombres_material.push(Nombre { nombre: nombre.clone(), que: material.to_u64() })
+    material
+}
+
+pub fn luminancia(c: math.Vec3) -> f32 { c.x * 0.2126 + c.y * 0.7152 + c.z * 0.0722 }

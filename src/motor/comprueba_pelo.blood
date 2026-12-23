@@ -1,0 +1,131 @@
+// Horno blanco y luces de dirección conocida. Se comprueba la fibra ya trazada,
+// tanto sobre las esferas barridas como sobre los tubos portátiles.
+namespace motor.comprueba_pelo
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn cerca(que: str, v: math.Vec3, objetivo: math.Vec3, margen: f32) -> u8
+needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let d = v.distance(objetivo)
+    let bien = d < margen
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $que   ${v.x} ${v.y} ${v.z}   error $d\n")?
+    if bien { 0 } else { 1 }
+}
+
+priv fn traza(mut r: motor.Render, mut e: motor.Escena) -> math.Vec3
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    r.luz_en(8, 8, 16)?
+}
+
+priv fn prueba(geometria: motor.GeometriaPelo, minimo: bool) -> (u8, bool)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, motor.gpu.Error } {
+    let blanco = math.Vec3.ONE
+    let negro = math.Vec3.ZERO
+    let e = motor.Escena.nueva()
+    let cielo = motor.Cielo { cenit: blanco, horizonte: blanco, suelo: blanco }
+    let oscuro = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    e.cielo = cielo
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 3.0), mira: negro, fov: 0.01 }
+    let m = motor.Malla.vacia()
+    let _ = m.hebra([v3(0.0, -1.5, 0.0), v3(0.0, 0.45, 0.0), v3(0.0, 1.5, 0.0)], 0.2, 0.2)
+    m.huesos = [0, 0, 0]
+    m.pesos = [255, 255, 255]
+    m.n_formas = 1
+    // Desplazamiento +X de un metro, empaquetado como en los GLB.
+    m.formas = [32767, 0, 0, 32767, 0, 0, 32767, 0, 0]
+    let forma = e.malla(m)
+    let fibra = e.pelo(motor.Pelo { melanina: 0.0, inclinacion: 0.0 })
+    let obj = e.objeto(forma, fibra, math.Transform.IDENTITY)
+    e.objetos[obj].huesos = [math.Transform.IDENTITY]
+    e.objetos[obj].pesos_formas = [0.0]
+    let panel = e.malla(motor.formas.suelo(0.9, 0.9))
+    let fuente = e.material(motor.Material { base: negro, ior: 1.0, emision: blanco })
+    let luz = e.objeto(panel, fuente, math.Transform.from_translation(v3(0.0, 0.0, -1.0)).mul(math.Transform.from_rotation_x(1.57079633)))
+    e.objetos[luz].visible = false
+    let m_velo = e.material(motor.Material { base: negro, ior: 1.0, opacidad: 0.5 })
+    let velo = e.objeto(panel, m_velo, math.Transform.from_translation(v3(0.0, 0.0, -0.5)).mul(math.Transform.from_rotation_x(1.57079633)))
+    e.objetos[velo].visible = false
+    let aj = motor.Ajustes { ancho: 32, alto: 32, trozos: 1, muestras: 1, rebotes: 1, limpiar: false, validar: true, hebras: geometria }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    std.sys.Stdio.write_out("Geometría de prueba   ${if r.g.barridas { "esferas barridas" } else { "tubos" }}\n")?
+    let mal: u8 = 0
+    mal += cerca("horno, fibra sin pigmento", traza(mut r, mut e)?, blanco, 0.0002)?
+    mal += cerca("normal de la fibra", r.plano_en(.Normal, 8, 8, 16)?, math.Vec3.Z, 0.001)?
+    r.a.rebotes = 0
+    mal += cerca("la hebra cubre el centro", traza(mut r, mut e)?, negro, 0.0001)?
+    e.objetos[obj].huesos[0] = math.Transform.from_translation(math.Vec3.X)
+    mal += cerca("hueso apartado", traza(mut r, mut e)?, blanco, 0.0001)?
+    e.objetos[obj].huesos[0] = math.Transform.IDENTITY
+    if minimo { return (mal, r.g.barridas) }
+    e.objetos[obj].pesos_formas[0] = 0.5
+    mal += cerca("expresión apartada", traza(mut r, mut e)?, blanco, 0.0001)?
+    e.objetos[obj].pesos_formas[0] = 0.0
+    e.camara.ojo.x = 0.1
+    e.camara.mira.x = 0.1
+    let _ = traza(mut r, mut e)?
+    mal += cerca("normal fuera del eje", r.plano_en(.Normal, 8, 8, 16)?, v3(0.5, 0.0, 0.8660254), 0.001)?
+    e.camara.ojo.x = 0.0
+    e.camara.mira.x = 0.0
+
+    // Con h = 0 y escamas rectas, R y TRT miran a +Z y TT a −Z. Referencias
+    // obtenidas integrando la exponencial longitudinal en el azimut, en doble precisión.
+    e.cielo = oscuro
+    e.cielo.luz_sol = blanco
+    e.cielo.radio_sol = 0.0
+    e.cielo.sol = math.Vec3.Z
+    mal += cerca("luz frontal, R y TRT", traza(mut r, mut e)?, blanco.scale(0.227513), 0.001)?
+    e.cielo.sol = math.Vec3.NEG_Z
+    mal += cerca("contraluz, TT", traza(mut r, mut e)?, blanco.scale(6.027915), 0.008)?
+    e.objetos[velo].visible = true
+    mal += cerca("contraluz tras un velo al 50 %", traza(mut r, mut e)?, blanco.scale(3.0139575), 0.004)?
+    e.objetos[velo].visible = false
+    e.cielo.sol = v3(0.3, 0.2, 0.93)
+    mal += cerca("luz oblicua", traza(mut r, mut e)?, blanco.scale(0.0531115), 0.001)?
+    r.a.rebotes = 1
+    r.a.muestras = 32
+    e.cielo = cielo
+    e.materiales[fibra.to_u64()].pelo = .Some(motor.Pelo { melanina: 0.38 })
+    // Suma de la serie de Fresnel con absorción de Beer para los tres canales.
+    mal += cerca("horno, melanina 0.38", traza(mut r, mut e)?, v3(0.697129, 0.546186, 0.306808), 0.006)?
+    mal += cerca("albedo de la fibra", r.plano_en(.Albedo, 8, 8, 16)?, v3(0.080911, 0.037754, 0.009427), 0.0001)?
+    e.materiales[fibra.to_u64()].pelo = .Some(motor.Pelo { color: blanco, rugosidad: 0.01, rugosidad_transversal: 0.01 })
+    mal += cerca("horno, fibra lisa", traza(mut r, mut e)?, blanco, 0.0002)?
+    e.materiales[fibra.to_u64()].pelo = .Some(motor.Pelo { color: blanco, rugosidad: 1.0, rugosidad_transversal: 1.0 })
+    e.camara.ojo = v3(0.0, 3.0, 2.0)
+    mal += cerca("horno, fibra áspera inclinada", traza(mut r, mut e)?, blanco, 0.0002)?
+    e.camara.ojo = v3(0.0, 0.0, 3.0)
+    e.materiales[fibra.to_u64()].pelo = .Some(motor.Pelo { color: blanco })
+    e.cielo = oscuro
+    e.objetos[luz].visible = true
+    r.a.trozos = 4
+    let directa = traza(mut r, mut e)?
+    e.materiales[fuente.to_u64()].adorno = true
+    let rebote = traza(mut r, mut e)?
+    mal += cerca("luz de área con y sin muestreo directo", directa, rebote, 0.017)?
+    if rebote.x < 0.5 { mal += 1 }
+    (mal, r.g.barridas)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let minimo = args.len() > 0 && args[0] == "minimo"
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let (mal, lss) = prueba(.Automatico, minimo)?
+                if lss {
+                    let (tubos, _) = prueba(.Tubos, minimo)?
+                    mal += tubos
+                }
+                mal
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}

@@ -1,0 +1,247 @@
+{
+ "original": {
+  "plano": {
+   "n": 11,
+   "s": 10.865,
+   "primero": 29.393,
+   "cargar": 1.547,
+   "png": [
+    3.221034049987793,
+    3.236255645751953,
+    3.251826286315918,
+    3.27707576751709,
+    3.2875776290893555,
+    3.275752067565918,
+    3.2648983001708984,
+    3.2606077194213867,
+    3.2610301971435547,
+    3.2675418853759766,
+    3.2799158096313477,
+    3.2847328186035156
+   ],
+   "aparato": "OPTIX"
+  },
+  "cara": {
+   "n": 11,
+   "s": 22.975,
+   "primero": 35.922,
+   "cargar": 1.547,
+   "png": [
+    3.8193531036376953,
+    3.7936344146728516,
+    3.7039337158203125,
+    3.6896486282348633,
+    3.8388872146606445,
+    3.8353776931762695,
+    3.732987403869629,
+    3.7052011489868164,
+    3.840712547302246,
+    3.839381217956543,
+    3.838930130004883,
+    3.7436399459838867
+   ],
+   "aparato": "OPTIX"
+  },
+  "mem": {
+   "segundos": 442.92,
+   "vram_antes_mb": 2590,
+   "vram_pico_mb": 6980,
+   "vram_suya_mb": 4390,
+   "ram_pico_mb": 8920,
+   "vatios_medios": 85,
+   "grados_max": 60,
+   "salida": 0
+  }
+ },
+ "simple": {
+  "plano": {
+   "n": 11,
+   "s": 8.001,
+   "primero": 27.87,
+   "cargar": 1.967,
+   "png": [
+    3.1813764572143555,
+    3.193235397338867,
+    3.204854965209961,
+    3.2224817276000977,
+    3.2277822494506836,
+    3.2193832397460938,
+    3.2141218185424805,
+    3.2130212783813477,
+    3.214876174926758,
+    3.2217979431152344,
+    3.2292137145996094,
+    3.232311248779297
+   ],
+   "aparato": "OPTIX"
+  },
+  "cara": {
+   "n": 11,
+   "s": 11.06,
+   "primero": 31.577,
+   "cargar": 1.967,
+   "png": [
+    3.676807403564453,
+    3.658620834350586,
+    3.577096939086914,
+    3.5575923919677734,
+    3.6890392303466797,
+    3.686945915222168,
+    3.5934600830078125,
+    3.5709829330444336,
+    3.6951990127563477,
+    3.6936683654785156,
+    3.6963624954223633,
+    3.611583709716797
+   ],
+   "aparato": "OPTIX"
+  },
+  "mem": {
+   "segundos": 281.2,
+   "vram_antes_mb": 3162,
+   "vram_pico_mb": 6982,
+   "vram_suya_mb": 3820,
+   "ram_pico_mb": 8289,
+   "vatios_medios": 67,
+   "grados_max": 59,
+   "salida": 0
+  }
+ },
+ "retina": {
+  "plano": {
+   "n": 11,
+   "muestras": 64,
+   "s": 0.703,
+   "primero": 0.662,
+   "traza": 0.35292972,
+   "limpia": 0.15726258999999998,
+   "cargar": 8.074,
+   "cab": "NVIDIA GeForce RTX 5070 | 2592x1080 | 64 muestras | 6690030 triángulos | 2140 MB en la gráfica",
+   "mem": {
+    "segundos": 17.02,
+    "vram_antes_mb": 2944,
+    "vram_pico_mb": 6302,
+    "vram_suya_mb": 3358,
+    "ram_pico_mb": 2475,
+    "vatios_medios": 81,
+    "grados_max": 58,
+    "salida": 0
+   }
+  },
+  "cara": {
+   "n": 11,
+   "muestras": 64,
+   "s": 1.914,
+   "primero": 1.915,
+   "traza": 1.584019,
+   "limpia": 0.15579741000000003,
+   "cargar": 7.758,
+   "cab": "NVIDIA GeForce RTX 5070 | 2592x1080 | 64 muestras | 6690030 triángulos | 2140 MB en la gráfica",
+   "mem": {
+    "segundos": 31.6,
+    "vram_antes_mb": 2932,
+    "vram_pico_mb": 6275,
+    "vram_suya_mb": 3343,
+    "ram_pico_mb": 2425,
+    "vatios_medios": 107,
+    "grados_max": 60,
+    "salida": 0
+   }
+  },
+  "mem": {
+   "segundos": 31.6,
+   "vram_antes_mb": 2944,
+   "vram_pico_mb": 6302,
+   "vram_suya_mb": 3358,
+   "ram_pico_mb": 2475,
+   "vatios_medios": 107,
+   "grados_max": 60,
+   "salida": 0
+  }
+ },
+ "liso": {
+  "plano": {
+   "n": 11,
+   "muestras": 64,
+   "s": 0.608,
+   "primero": 0.656,
+   "traza": 0.31391885,
+   "limpia": 0.1530173,
+   "cargar": 2.317,
+   "cab": "NVIDIA GeForce RTX 5070 | 2592x1080 | 64 muestras | 6690030 triángulos | 1025 MB en la gráfica",
+   "mem": {
+    "segundos": 9.98,
+    "vram_antes_mb": 2926,
+    "vram_pico_mb": 5151,
+    "vram_suya_mb": 2225,
+    "ram_pico_mb": 895,
+    "vatios_medios": 98,
+    "grados_max": 60,
+    "salida": 0
+   }
+  },
+  "cara": {
+   "n": 11,
+   "muestras": 64,
+   "s": 1.786,
+   "primero": 1.656,
+   "traza": 1.4575494,
+   "limpia": 0.1536496,
+   "cargar": 2.503,
+   "cab": "NVIDIA GeForce RTX 5070 | 2592x1080 | 64 muestras | 6690030 triángulos | 1025 MB en la gráfica",
+   "mem": {
+    "segundos": 23.82,
+    "vram_antes_mb": 2926,
+    "vram_pico_mb": 5155,
+    "vram_suya_mb": 2229,
+    "ram_pico_mb": 932,
+    "vatios_medios": 120,
+    "grados_max": 62,
+    "salida": 0
+   }
+  },
+  "mem": {
+   "segundos": 23.82,
+   "vram_antes_mb": 2926,
+   "vram_pico_mb": 5155,
+   "vram_suya_mb": 2229,
+   "ram_pico_mb": 932,
+   "vatios_medios": 120,
+   "grados_max": 62,
+   "salida": 0
+  }
+ },
+ "igual": {
+  "muestras": 96,
+  "retina": 7.66,
+  "cycles": 7.92,
+  "cara": {
+   "n": 11,
+   "muestras": 96,
+   "s": 2.634,
+   "primero": 2.553,
+   "traza": 2.2945796,
+   "limpia": 0.15647351,
+   "cargar": 3.008,
+   "cab": "NVIDIA GeForce RTX 5070 | 2592x1080 | 96 muestras | 6690030 triángulos | 1025 MB en la gráfica",
+   "mem": {
+    "segundos": 34.48,
+    "vram_antes_mb": 2926,
+    "vram_pico_mb": 5151,
+    "vram_suya_mb": 2225,
+    "ram_pico_mb": 895,
+    "vatios_medios": 121,
+    "grados_max": 61,
+    "salida": 0
+   }
+  }
+ },
+ "pesos": {
+  "motor_blender": 672.1957921981812,
+  "motor_retina": 53.25289535522461,
+  "escena_blender": 488.02292251586914,
+  "escena_retina": 500.7917785644531,
+  "png_cycles": 3.4886131286621094,
+  "png_retina": 2.5422048568725586
+ }
+}

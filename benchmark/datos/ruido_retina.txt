@@ -1,0 +1,2 @@
+./salida/calidad/c64/10145.png RMSE 4.13
+./salida/calidad/c64/10345.png RMSE 9.32

@@ -1,0 +1,67 @@
+// Columna: dobla, estira y retuerce un cuerpo a lo largo de Y conservando su volumen.
+namespace anim
+
+pub const HUESOS: u64 = 16
+
+@derive(Copy)
+pub struct Columna {
+    pub alto: f32
+    /// Inclinación total de la punta, en radianes, hacia +X y hacia +Z.
+    pub hacia_x: f32 = 0.0
+    pub hacia_z: f32 = 0.0
+    /// Giro total de la punta sobre sí misma.
+    pub torsion: f32 = 0.0
+    /// 1 en reposo; mayor se estira y adelgaza, menor se aplasta y engorda.
+    pub estira: f32 = 1.0
+}
+
+/// Transformación de la altura `y` (medida en reposo) respecto a la postura de reposo.
+pub fn Columna.en(c: Columna, y: f32) -> math.Transform {
+    let pasos: u64 = 24
+    let p = math.Vec3.ZERO
+    let tope = std.f32.clamp(y / c.alto, 0.0, 1.0)
+    let dh = tope * c.alto / pasos.to_f32()
+    for i in 0..pasos {
+        let q = c.giro((i.to_f32() + 0.5) / pasos.to_f32() * tope)
+        p = p.add(q.mul_vec3(math.Vec3.new(0.0, dh * c.estira, 0.0)))
+    }
+    let q = c.giro(tope)
+    // por encima de la punta sigue recto
+    p = p.add(q.mul_vec3(math.Vec3.new(0.0, (y - tope * c.alto) * c.estira, 0.0)))
+    let g = 1.0 / std.f32.sqrt(c.estira)
+    math.Transform.from_scale_rotation_translation(math.Vec3.new(g, c.estira, g), q, p)
+        .mul(math.Transform.from_translation(math.Vec3.new(0.0, -y, 0.0)))
+}
+
+priv fn Columna.giro(c: Columna, u: f32) -> math.Quat {
+    // casi toda la curva se reparte del centro hacia arriba
+    let k = u * u * (2.0 - u)
+    let largo = std.f32.sqrt(c.hacia_x * c.hacia_x + c.hacia_z * c.hacia_z)
+    let doblez = if largo < 1.0e-6 { math.Quat.IDENTITY } else {
+        math.Quat.from_axis_angle(math.Vec3.new(c.hacia_z / largo, 0.0, -c.hacia_x / largo), largo * k)
+    }
+    doblez.mul(math.Quat.from_rotation_y(c.torsion * u))
+}
+
+/// Un objeto rígido pegado a la altura `y`: sigue la curva sin deformarse con el estirón.
+pub fn Columna.pega(c: Columna, y: f32) -> math.Transform {
+    let p = c.en(y).transform_point3(math.Vec3.new(0.0, y, 0.0))
+    math.Transform.from_rotation_translation(c.giro(std.f32.clamp(y / c.alto, 0.0, 1.0)), p)
+}
+
+pub fn Columna.huesos(c: Columna) -> Vec<math.Transform> {
+    [c.en(c.alto * i.to_f32() / (HUESOS - 1).to_f32()) for i in 0..HUESOS]
+}
+
+/// Ata cada vértice de una malla a los dos huesos entre los que está su altura.
+pub fn ata(mut m: motor.Malla, alto: f32) {
+    m.huesos = []
+    m.pesos = []
+    for i in 0..m.n_vertices() {
+        let u = std.f32.clamp(m.vertices[i * 8 + 1] / alto, 0.0, 1.0) * (HUESOS - 1).to_f32()
+        let a = std.num.min(u.to_u32(), (HUESOS - 2).to_u32())
+        let w = ((u - a.to_f32()) * 255.0 + 0.5).to_u32()
+        m.huesos.push(a | ((a + 1) << 8))
+        m.pesos.push((255 - w) | (w << 8))
+    }
+}

@@ -1,0 +1,111 @@
+// Animación por claves: valores que cambian en el tiempo.
+namespace anim
+
+/// Cómo se llega a una clave desde la anterior.
+@derive(Copy, Eq)
+pub enum Paso {
+    /// Arranca y frena con suavidad.
+    Suave
+    Lineal
+    /// Arranca despacio y llega con fuerza.
+    Entra
+    /// Sale con fuerza y frena.
+    Sale
+    /// Se pasa un poco y vuelve.
+    Pasado
+    /// Salta de golpe.
+    Corte
+}
+
+@derive(Copy)
+pub struct Clave { pub t: f32, pub v: f32, pub paso: Paso = Paso.Suave }
+
+pub fn mezcla(paso: Paso, u: f32) -> f32 {
+    match paso {
+        .Suave => u * u * (3.0 - 2.0 * u)
+        .Lineal => u
+        .Entra => u * u * u
+        .Sale => 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+        .Pasado => {
+            let w = u - 1.0
+            1.0 + 2.9 * w * w * w + 1.9 * w * w
+        }
+        .Corte => if u >= 1.0 { 1.0 } else { 0.0 }
+    }
+}
+
+/// Valor de unas claves (en orden de tiempo) en el instante `t`.
+pub fn pista(claves: [Clave], t: f32) -> f32 {
+    let n = claves.len()
+    if n == 0 { return 0.0 }
+    if t <= claves[0].t { return claves[0].v }
+    for i in 1..n {
+        if t < claves[i].t {
+            let a = claves[i - 1]
+            let b = claves[i]
+            return a.v + (b.v - a.v) * mezcla(b.paso, (t - a.t) / (b.t - a.t))
+        }
+    }
+    claves[n - 1].v
+}
+
+@derive(Copy)
+pub struct Punto { pub t: f32, pub p: math.Vec3 }
+
+/// Recorrido suave que pasa por todos los puntos a su hora.
+pub fn recorrido(ps: [Punto], t: f32) -> math.Vec3 {
+    let n = ps.len()
+    if n == 0 { return math.Vec3.ZERO }
+    if t <= ps[0].t { return ps[0].p }
+    if t >= ps[n - 1].t { return ps[n - 1].p }
+    let i: u64 = 1
+    while t >= ps[i].t { i += 1 }
+    let a = ps[i - 1]
+    let b = ps[i]
+    let d = b.t - a.t
+    let u = (t - a.t) / d
+    // Tangentes según el tiempo entre claves: no da tirones aunque estén mal repartidas
+    let ma = if i < 2 { math.Vec3.ZERO } else { b.p.sub(ps[i - 2].p).scale(d / (b.t - ps[i - 2].t)) }
+    let mb = if i + 1 >= n { math.Vec3.ZERO } else { ps[i + 1].p.sub(a.p).scale(d / (ps[i + 1].t - a.t)) }
+    let u2 = u * u
+    let u3 = u2 * u
+    a.p.scale(2.0 * u3 - 3.0 * u2 + 1.0)
+        .add(ma.scale(u3 - 2.0 * u2 + u))
+        .add(b.p.scale(3.0 * u2 - 2.0 * u3))
+        .add(mb.scale(u3 - u2))
+}
+
+priv fn grano(i: i32, semilla: u32) -> f32 {
+    let x = i.to_u32().wrapping_mul(0x9E3779B1).wrapping_add(semilla.wrapping_mul(0x85EBCA6B))
+    x = (x ^ (x >> 15)).wrapping_mul(0x2C1B3C6D)
+    x = (x ^ (x >> 12)).wrapping_mul(0x297A2D39)
+    x = x ^ (x >> 15)
+    x.to_f32() / 2147483648.0 - 1.0
+}
+
+/// Vaivén irregular y continuo entre -1 y 1, con un latido por unidad de `t`.
+pub fn vaiven(t: f32, semilla: u32) -> f32 {
+    let i = std.f32.floor(t)
+    let u = t - i
+    let k = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+    let a = grano(i.to_i32(), semilla)
+    let b = grano(i.to_i32() + 1, semilla)
+    a + (b - a) * k
+}
+
+/// Respuesta de un muelle a un golpe dado en t = 0: oscila `frec` veces por segundo y se apaga.
+pub fn muelle(t: f32, frec: f32, freno: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    std.f32.exp(-freno * t) * std.f32.sin(6.2831853 * frec * t)
+}
+
+/// Párpados: 0 abiertos, 1 cerrados. Cada parpadeo dura unas 5 centésimas en bajar y 11 en subir.
+pub fn parpadeo(horas: [f32], t: f32) -> f32 {
+    let c: f32 = 0.0
+    for h in horas {
+        let d = t - h
+        if d > -0.07 && d <= 0.0 { c = std.f32.max(c, mezcla(.Suave, (d + 0.07) / 0.07)) }
+        if d > 0.0 && d < 0.13 { c = std.f32.max(c, 1.0 - mezcla(.Suave, d / 0.13)) }
+    }
+    c
+}

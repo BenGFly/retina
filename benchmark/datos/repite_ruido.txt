@@ -1,0 +1,3 @@
+Error medio cuadrático sin limpiar, a 1296x540, contra 2.048 muestras del mismo motor y la misma versión (de 0 a 255)
+plano medio, fotograma 145   Retina 64 muestras 4.06   Cycles 64 muestras 5.15
+cara, fotograma 345          Retina 96 muestras 7.01   Cycles 64 muestras 7.92

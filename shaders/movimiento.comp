@@ -1,0 +1,80 @@
+#version 460
+// Un rayo por píxel: qué punto de la escena se ve y en qué píxel caía en el fotograma anterior y caerá en el siguiente.
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+#include "estable.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+// Compartimos las opciones, la máscara de faroles y la cobertura exacta del trazador.
+Toma T_;
+#include "geometria.glsl"
+#include "materiales/base.glsl"
+layout(push_constant, scalar) uniform P { uint64_t toma, posturas, sale; uint n; } pc;
+
+vec3 coloca(Postura m, vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(m.a, q), dot(m.b, q), dot(m.c, q)); }
+
+void main() {
+  T_ = Toma(pc.toma); uvec2 px = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(px, T_.res))) return;
+  vec2 r = vec2(T_.res), forma = vec2(r.x / r.y, -1.), c = vec2(px) + .5, s = (2. * c / r - 1.) * forma * T_.tan_fov;
+  vec3 d = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
+  rayQueryEXT q;
+  uint flags = CON_ALFA ? 0u : gl_RayFlagsOpaqueEXT;
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, TODO, T_.cam, 0., d, 1e6);
+  while (rayQueryProceedEXT(q)) {
+    if (CON_ALFA) {
+      Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)];
+      uint k = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
+      uint mat = I.mats != 0ul ? Uints(I.mats).d[k] : I.material;
+      Mat m = Mats(T_.mats).d[mat];
+      // El recorte devuelve cero o uno. En mezcla usamos la capa dominante
+      // para que un único rayo de movimiento no cambie de capa al azar.
+      if ((m.marcas & M_ALFA) != 0u && opacidad(q, I, k, mat, m) < .5) continue;
+      rayQueryConfirmIntersectionEXT(q);
+    }
+  }
+  bool hay = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+  vec3 p[2]; vec2 giro = vec2(0.); float z = 6e4; uint quien = BRILLA;   // el cielo, como lo que solo brilla, no tiene color que separar de la luz
+  if (hay) {
+    int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true); uint k = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+    Inst I = Insts(T_.insts).d[i]; Uints ix = Uints(I.indices); quien = 1u + uint(i) % 32767u;
+    Mat mat = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[k] : I.material];
+    if (max(mat.base.x, max(mat.base.y, mat.base.z)) < 1e-3 && lum(mat.emision) > 0. && (mat.marcas & M_MAPAS) == 0u) quien |= BRILLA;
+    // El color de lo que se ve a través de un cristal tiene tanto ruido como su luz: se juntan los dos a la vez
+    if (mat.transmision > .5 && (mat.marcas & M_SIN_SOMBRA) == 0u) quien |= BRILLA;
+    float t = rayQueryGetIntersectionTEXT(q, true); z = min(t * dot(d, T_.cam_z), 5e4);
+    // Los tubos son triángulos. Solo las esferas barridas necesitan
+    // localizar el impacto a lo largo del tramo, como en fibra().
+    bool barrida = CON_PELO && !CON_TUBOS && I.luz == -2;
+    uvec3 v; vec3 w, resto = vec3(0.), cara;
+    if (barrida) {
+      Verts actual = Verts(I.verts);
+      uint inicio = ix.d[k]; v = uvec3(inicio, inicio + 1u, inicio);
+      Vert A = actual.d[v.x], B = actual.d[v.y];
+      vec3 x = rayQueryGetIntersectionObjectRayOriginEXT(q, true) + t * rayQueryGetIntersectionObjectRayDirectionEXT(q, true);
+      vec3 tramo = B.p - A.p; float dr = B.u - A.u, den = dot(tramo, tramo) - dr * dr;
+      float f = den <= 1e-22 ? float(dr > 0.) : clamp((dot(x - A.p, tramo) + A.u * dr) / den, 0., 1.);
+      w = vec3(1. - f, f, 0.); resto = x - (A.p + f * tramo); cara = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true)) * tramo;
+    } else {
+      v = uvec3(ix.d[3u * k], ix.d[3u * k + 1u], ix.d[3u * k + 2u]);
+      vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, true); w = vec3(1. - b.x - b.y, b);
+      mat3 M = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true)); Verts actual = Verts(I.verts);
+      vec3 a = actual.d[v.x].p; cara = cross(M * (actual.d[v.y].p - a), M * (actual.d[v.z].p - a));
+    }
+    for (int l = 0; l < 2; l++) {
+      Postura m = Posturas(pc.posturas + 128ul).d[uint(l) * pc.n + uint(i)]; Verts vs = Verts(m.verts);
+      // El radio acompaña el giro del objeto. En las barridas solo pesan a y b. En un triángulo resto es cero.
+      vec3 a = coloca(m, vs.d[v.x].p + resto), b = coloca(m, vs.d[v.y].p + resto), c = coloca(m, vs.d[v.z].p);
+      p[l] = w.x * a + w.y * b + w.z * c;
+      vec3 n = barrida ? b - a : cross(b - a, c - a);
+      float tam = dot(n, n) * dot(cara, cara); if (tam > 0.) giro[l] = acos(clamp(dot(n, cara) * inversesqrt(tam), -1., 1.));
+    }
+  }
+  vec2 paso[2], lejos;
+  for (int l = 0; l < 2; l++) {
+    CamaraG m = Camaras(pc.posturas).d[l]; vec3 v = hay ? p[l] - m.ojo : d; float h = dot(v, m.z);
+    // detrás de la cámara no hay sitio que valga: se manda fuera de la imagen
+    paso[l] = h > 1e-6 ? clamp((vec2(dot(v, m.x), dot(v, m.y)) / (h * m.tan_fov) / forma + 1.) * .5 * r - c, -3e4, 3e4) : vec2(3e4);
+    lejos[l] = hay ? clamp(h, 0., 5e4) : 6e4;
+  }
+  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]), packHalf2x16(lejos), (packHalf2x16(vec2(z, 0.)) & 0xFFFFu) | (quien << 16), packHalf2x16(giro));
+}

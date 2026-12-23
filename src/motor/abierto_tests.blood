@@ -1,0 +1,88 @@
+// El motor abierto sin gráfica: leer órdenes, poner y quitar cambios, recortar y comparar.
+namespace motor
+
+priv fn escena_de_prueba() -> Escena {
+    let e = Escena.nueva()
+    let v = e.nombra_material("vidrio", e.material(Material { rugosidad: 0.4 }))
+    let c = e.nombra_material("cera", e.material(Material {}))
+    let m = e.malla(formas.esfera(12, 6))
+    let _ = e.nombra("frasco", e.objeto(m, v, math.Transform.from_translation(math.Vec3.new(1.0, 0.0, 0.0))))
+    let _ = e.nombra("par", e.objeto(m, c, math.Transform.IDENTITY))
+    let _ = e.nombra("par", e.objeto(m, c, math.Transform.IDENTITY))
+    e
+}
+
+priv fn cambios_de(mut e: Escena, texto: str) -> Vec<Retoque> fails { Queja, std.json.Bad } {
+    let bytes = std.bytes.of_str(texto)
+    lee_cambios(mut e, std.json.Cursor.new(bytes.view_of()))?
+}
+
+test "un cambio se pone sobre la animación y se quita del todo" {
+    let e = escena_de_prueba()
+    let o = original(e)
+    let v = cambios_de(mut e, "{\"orden\":\"cambia\",\"material\":{\"vidrio\":{\"rugosidad\":0.1,\"base\":[1,0,0]}},\"objeto\":{\"par\":{\"mueve\":[0,2,0],\"visible\":false}},\"camara\":{\"fov\":20}}")?
+    assert v.len() == 7
+    // aplicar una y otra vez no acumula, aunque la animación no vuelva a colocar la pieza
+    for _ in 0..3 {
+        for r in v { repon(o, mut e, r) }
+        for r in v { assert aplica(mut e, r) }
+    }
+    assert e.materiales[0].rugosidad == 0.1
+    assert e.materiales[0].base.x == 1.0
+    assert e.objetos[1].t.translation.y == 2.0
+    assert e.objetos[2].t.translation.y == 2.0
+    assert !e.objetos[2].visible
+    assert e.camara.fov == 20.0
+    restaura(o, mut e)
+    assert e.materiales[0].rugosidad == 0.4
+    assert e.objetos[1].t.translation.y == 0.0
+    assert e.objetos[2].visible
+    assert e.camara.fov == 30.0
+}
+
+test "lo que no existe se dice y no se queda a medias" {
+    let e = escena_de_prueba()
+    for t in ["{\"material\":{\"vidro\":{\"rugosidad\":0.1}}}", "{\"material\":{\"vidrio\":{\"brillo\":1}}}", "{\"material\":{\"vidrio\":{\"base\":1}}}", "{\"camara\":{\"ojo\":[1,2]}}", "{\"luz\":{}}", "{\"objeto\":{\"frasco\":{\"material\":\"nada\"}}}"] {
+        let mal = try { let _ = cambios_de(mut e, t)?; false } catch { Queja { .. } => true, std.json.Bad { .. } => false }
+        assert mal
+    }
+}
+
+test "el revelado no cambia la firma de lo trazado" {
+    let e = escena_de_prueba()
+    let nada: Vec<Retoque> = []
+    let a = cambios_de(mut e, "{\"revelado\":{\"exposicion\":1}}")?
+    let b = cambios_de(mut e, "{\"revelado\":{\"exposicion\":2},\"cielo\":{\"curva\":0.7}}")?
+    let c = cambios_de(mut e, "{\"cielo\":{\"curva\":0.8}}")?
+    assert firma_de(a) == firma_de(nada)
+    assert firma_de(b) != firma_de(a)
+    assert firma_de(b) != firma_de(c)
+}
+
+test "la caja de una pieza cae donde se ve" {
+    let e = escena_de_prueba()
+    e.camara = Camara { ojo: math.Vec3.new(0.0, 0.0, 10.0), mira: math.Vec3.ZERO, fov: 30.0 }
+    let z = match caja_de(e, [0], 400, 400) { .Some(c) => c, .None => Caja { x0: 0, y0: 0, x1: 0, y1: 0 } }
+    // la bola de radio 1 está un metro a la derecha: de x = 0 a x = 2, y ocupa unos 75 píxeles por metro
+    assert z.x0 >= 188 && z.x0 <= 202
+    assert z.x1 >= 345 && z.x1 <= 365
+    assert z.y0 >= 115 && z.y0 <= 128
+    e.camara.mira = math.Vec3.new(0.0, 0.0, 20.0)
+    assert caja_de(e, [0], 400, 400) is .None
+}
+
+test "recortar y comparar" {
+    let a: Vec<u8> = [(i % 251).to_u8() for i in 0u64..6 * 4 * 4]
+    let z = Caja { x0: 1, y0: 1, x1: 3, y1: 3 }
+    let r = recorta(a.view_of(), 6, z, 2)
+    assert r.len() == 4 * 4 * 4
+    assert r[0] == a[(6 + 1) * 4]
+    assert r[4] == a[(6 + 1) * 4]
+    assert r[8] == a[(6 + 2) * 4]
+    let b = a.clone()
+    b[(2 * 6 + 2) * 4 + 1] = (b[(2 * 6 + 2) * 4 + 1].to_u32() + 9).to_u8()
+    let s = diferencia(a.view_of(), b.view_of(), 6, z)
+    assert s.contains("\"maximo\":9")
+    assert s.contains("\"donde\":[2,2,3,3]")
+    assert diferencia(a.view_of(), a.view_of(), 6, z).contains("\"donde\":null")
+}

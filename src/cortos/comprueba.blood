@@ -1,0 +1,184 @@
+// Comprobaciones del motor contra resultados que se conocen de antemano.
+namespace cortos.comprueba
+
+fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+struct Caso { nombre: str, espera: f32, margen: f32, mide: f32 }
+
+/// Una esfera en un mundo blanco: si el material no absorbe nada, debe confundirse con el fondo.
+fn horno(m: motor.Material) -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let bola = e.malla(motor.formas.esfera(128, 64))
+    let k = e.material(m)
+    let _ = e.objeto(bola, k, math.Transform.IDENTITY)
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 6.0), mira: math.Vec3.ZERO, fov: 25.0 }
+    e.cielo = motor.Cielo { cenit: math.Vec3.ONE, horizonte: math.Vec3.ONE, suelo: math.Vec3.ONE }
+    e
+}
+
+/// Un humo delante de la cámara en un mundo blanco.
+fn con_humo(h: motor.Humo) -> motor.Escena {
+    let e = horno(motor.Material {})
+    e.objetos[0].visible = false
+    e.humos.push(h)
+    e
+}
+
+/// Suelo mate iluminado solo por una luz.
+fn suelo_con(luz: motor.Cielo, bola_a: f32, radio: f32, brillo: f32) -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let s = e.malla(motor.formas.suelo(400.0, 400.0))
+    let mate = e.material(motor.Material { base: v3(0.5, 0.5, 0.5), ior: 1.0, rugosidad: 1.0 })
+    let _ = e.objeto(s, mate, math.Transform.IDENTITY)
+    if brillo > 0.0 {
+        let b = e.malla(motor.formas.esfera(96, 48))
+        let l = e.material(motor.Material { base: math.Vec3.ZERO, emision: v3(brillo, brillo, brillo) })
+        let _ = e.objeto(b, l, math.Transform.from_translation(v3(0.0, bola_a, 0.0)).mul(math.Transform.from_scale(v3(radio, radio, radio))))
+    }
+    e.camara = motor.Camara { ojo: v3(1.2, 1.2, 1.6), mira: math.Vec3.ZERO, fov: 8.0 }
+    e.cielo = luz
+    e
+}
+
+/// Una bola de luz a 105 m, muy desenfocada, a `x` metros del eje. De frente cubre el 16 % de la lente.
+fn lejana(farol: bool, x: f32) -> motor.Escena { bola_de_luz(farol, v3(x, 0.0, -105.0), 4.0, 5.0) }
+
+fn bola_de_luz(farol: bool, sitio: math.Vec3, radio: f32, foco: f32) -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let b = e.malla(motor.formas.esfera(96, 48))
+    let l = e.material(motor.Material { base: math.Vec3.ZERO, emision: v3(62.5, 62.5, 62.5), adorno: true, farol })
+    let _ = e.objeto(b, l, math.Transform.from_translation(sitio).mul(math.Transform.from_scale(v3(radio, radio, radio))))
+    e.camara = motor.Camara { ojo: math.Vec3.ZERO, mira: v3(0.0, 0.0, -1.0), fov: 60.0, lente: 0.5, foco }
+    e.cielo = NEGRO
+    e
+}
+
+const NEGRO: motor.Cielo = motor.Cielo { cenit: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, horizonte: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, suelo: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+fn mide_en(mut e: motor.Escena, rebotes: u32, x: u32, y: u32, lado: u32) -> f32
+needs { std.sys.Fs, std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error, std.sys.IoError } {
+    let a = motor.Ajustes { ancho: 128, alto: 128, trozos: 4, muestras: 128, rebotes, tope: 1.0e9, limpiar: false }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    motor.luminancia(r.luz_en(x, y, lado)?)
+}
+
+fn mide(mut e: motor.Escena, rebotes: u32) -> f32
+needs { std.sys.Fs, std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error, std.sys.IoError } {
+    mide_en(mut e, rebotes, 44, 44, 40)?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let casos: Vec<Caso> = []
+                let blanco = math.Vec3.ONE
+                let e = horno(motor.Material { base: blanco, ior: 1.0, rugosidad: 1.0 })
+                casos.push(Caso { nombre: "horno: mate blanco", espera: 1.0, margen: 0.01, mide: mide(mut e, 40)? })
+                e = horno(motor.Material { base: blanco, metal: 1.0, rugosidad: 0.1 })
+                casos.push(Caso { nombre: "horno: espejo", espera: 1.0, margen: 0.01, mide: mide(mut e, 20)? })
+                e = horno(motor.Material { base: blanco, metal: 1.0, rugosidad: 0.5 })
+                casos.push(Caso { nombre: "horno: metal satinado", espera: 1.0, margen: 0.05, mide: mide(mut e, 20)? })
+                e = horno(motor.Material { base: blanco, cristal: 1.0, rugosidad: 0.0 })
+                casos.push(Caso { nombre: "horno: cristal", espera: 1.0, margen: 0.01, mide: mide(mut e, 30)? })
+                e = horno(motor.Material { base: blanco, fino: true })
+                casos.push(Caso { nombre: "horno: cristal fino", espera: 1.0, margen: 0.01, mide: mide(mut e, 30)? })
+                e = horno(motor.Material { base: blanco, translucido: 1.0, ior: 1.0, rugosidad: 1.0, alcance: v3(0.1, 0.1, 0.1) })
+                casos.push(Caso { nombre: "horno: cera que no absorbe", espera: 1.0, margen: 0.03, mide: mide(mut e, 40)? })
+                e = horno(motor.Material { base: blanco, rugosidad: 0.4, barniz: 1.0 })
+                casos.push(Caso { nombre: "horno: mate con reflejo y barniz", espera: 1.0, margen: 0.08, mide: mide(mut e, 40)? })
+                e = horno(motor.Material { base: v3(0.5, 0.5, 0.5), ior: 1.0, rugosidad: 1.0 })
+                casos.push(Caso { nombre: "horno: mate gris al 50 %", espera: 0.5, margen: 0.01, mide: mide(mut e, 40)? })
+                e = horno(motor.Material { base: v3(0.5, 0.5, 0.5), translucido: 1.0, ior: 1.0, rugosidad: 1.0, alcance: v3(0.002, 0.002, 0.002) })
+                // con 2 mm la bola de 1 m es casi plana; con 2 cm la curva ya deja salir un 2 % más
+                casos.push(Caso { nombre: "horno: cera gris al 50 %", espera: 0.5, margen: 0.01, mide: mide(mut e, 40)? })
+                e = horno(motor.Material { base: blanco, ior: 1.0, rugosidad: 1.0, tela: blanco, tela_rugosidad: 0.5 })
+                casos.push(Caso { nombre: "horno: tela blanca con pelusa", espera: 1.0, margen: 0.01, mide: mide(mut e, 40)? })
+                // cerca del borde, donde se nota; lo esperado sale de la tabla de Cycles
+                e = horno(motor.Material { base: math.Vec3.ZERO, ior: 1.0, rugosidad: 1.0, tela: blanco, tela_rugosidad: 0.5 })
+                casos.push(Caso { nombre: "horno: solo la pelusa, al sesgo", espera: 0.19254, margen: 0.03, mide: mide_en(mut e, 1, 60, 17, 8)? })
+                // sol a 60 grados del suelo: luz * sen(60) * 0,5 / pi
+                e = suelo_con(motor.Cielo { sol: v3(0.5, 0.8660254, 0.0), luz_sol: v3(3.0, 3.0, 3.0), radio_sol: 0.3, ..NEGRO }, 0.0, 0.0, 0.0)
+                casos.push(Caso { nombre: "sol sobre suelo mate", espera: 3.0 * 0.8660254 * 0.5 / 3.14159265, margen: 0.01, mide: mide(mut e, 3)? })
+                // esfera de radio r a altura h: brillo * r^2 / h^2 * 0,5 en su vertical
+                e = suelo_con(NEGRO, 2.0, 0.3, 20.0)
+                casos.push(Caso { nombre: "bola de luz pequeña", espera: 20.0 * 0.0225 * 0.5, margen: 0.02, mide: mide(mut e, 3)? })
+                e = suelo_con(NEGRO, 2.0, 1.2, 1.0)
+                casos.push(Caso { nombre: "bola de luz grande", espera: 0.36 * 0.5, margen: 0.02, mide: mide(mut e, 3)? })
+                // caja de 2 m con densidad 0,5: deja pasar exp(-1)
+                let gris = motor.Humo { centro: math.Vec3.ZERO, medio: blanco, densidad: 0.5, color: math.Vec3.ZERO }
+                e = con_humo(gris)
+                casos.push(Caso { nombre: "humo negro: lo que deja ver", espera: 0.367879, margen: 0.01, mide: mide(mut e, 3)? })
+                e = con_humo(motor.Humo { color: blanco, densidad: 1.0, ..gris })
+                casos.push(Caso { nombre: "horno: humo que no absorbe", espera: 1.0, margen: 0.01, mide: mide(mut e, 38)? })
+                e = con_humo(motor.Humo { color: blanco, densidad: 1.0, adelante: 0.6, escala: 2.0, ..gris })
+                casos.push(Caso { nombre: "horno: humo con remolinos, hacia delante", espera: 1.0, margen: 0.01, mide: mide(mut e, 38)? })
+                e = con_humo(motor.Humo { color: blanco, densidad: 4.0, adelante: -0.3, forma: .Anillo, radio: 0.4, ancho: 0.3, alto: 1.0, escala: 3.0, ..gris })
+                casos.push(Caso { nombre: "horno: anillo de polvo", espera: 1.0, margen: 0.01, mide: mide(mut e, 38)? })
+                // techo de humo negro de 1 m sobre el suelo del caso del sol, que lo cruza inclinado
+                e = suelo_con(motor.Cielo { sol: v3(0.5, 0.8660254, 0.0), luz_sol: v3(3.0, 3.0, 3.0), radio_sol: 0.3, ..NEGRO }, 0.0, 0.0, 0.0)
+                e.humos.push(motor.Humo { centro: v3(0.0, 2.5, 0.0), medio: v3(100.0, 0.5, 100.0), ..gris })
+                casos.push(Caso { nombre: "sol a través de humo negro", espera: 3.0 * 0.8660254 * 0.5 / 3.14159265 * 0.561384, margen: 0.01, mide: mide(mut e, 3)? })
+                // la misma sombra siguiendo motas una a una: remolinos que valen siempre 1
+                e.humos[0].escala = 1.0
+                e.humos[0].umbral = math.Vec2 { x: -2.0, y: -1.0 }
+                casos.push(Caso { nombre: "sol a través de humo negro, por pasos", espera: 3.0 * 0.8660254 * 0.5 / 3.14159265 * 0.561384, margen: 0.01, mide: mide(mut e, 3)? })
+                // bola de luz vista desde un humo tenue y blanco: una sola dispersión, brillo * densidad * largo * (r / d)^2 / 4
+                e = con_humo(motor.Humo { color: blanco, densidad: 0.01, medio: v3(0.05, 0.05, 1.0), ..gris })
+                e.cielo = NEGRO
+                let b = e.malla(motor.formas.esfera(96, 48))
+                let l = e.material(motor.Material { base: math.Vec3.ZERO, emision: v3(1000.0, 1000.0, 1000.0) })
+                let _ = e.objeto(b, l, math.Transform.from_translation(v3(0.0, 20.0, 0.0)).mul(math.Transform.from_scale(v3(1.0, 1.0, 1.0))))
+                e.camara.fov = 0.5
+                casos.push(Caso { nombre: "bola de luz a través de motas sueltas", espera: 1000.0 * 0.01 * 2.0 * 0.0025 / 4.0, margen: 0.03, mide: mide(mut e, 3)? })
+                // bruma: a 5 m con densidad 0,1 queda exp(-0,5) de la bola y el resto es bruma
+                e = horno(motor.Material { base: math.Vec3.ZERO, ior: 1.0, rugosidad: 1.0 })
+                e.camara.fov = 1.0
+                casos.push(Caso { nombre: "horno: negro del todo (se le suma 1)", espera: 1.0, margen: 0.01, mide: 1.0 + mide(mut e, 3)? })
+                e.bruma = motor.Bruma { color: v3(0.5, 0.5, 0.5), densidad: 0.1 }
+                e.camara.fov = 1.0
+                casos.push(Caso { nombre: "bruma delante de una bola negra", espera: 0.5 * (1.0 - 0.606531), margen: 0.01, mide: mide(mut e, 3)? })
+                // luz lejana buscada a través de la lente: brillo * (r * foco / (lejos - foco) / lente)^2 / cos(ángulo)
+                e = lejana(true, 0.0)
+                casos.push(Caso { nombre: "farol de frente", espera: 10.0, margen: 0.01, mide: mide_en(mut e, 3, 60, 60, 8)? })
+                e.humos.push(motor.Humo { centro: v3(0.0, 0.0, -20.0), medio: v3(50.0, 50.0, 2.5), densidad: 0.1, ..gris })
+                casos.push(Caso { nombre: "farol detrás de humo negro", espera: 10.0 * 0.606531, margen: 0.01, mide: mide_en(mut e, 3, 60, 60, 8)? })
+                // un panel negro a tres metros de la bola la tapa entera
+                e = lejana(true, 0.0)
+                let panel = e.malla(motor.formas.caja(v3(60.0, 60.0, 0.1), 0.01, 1))
+                let oscuro = e.material(motor.Material { base: math.Vec3.ZERO, ior: 1.0, rugosidad: 1.0 })
+                let _ = e.objeto(panel, oscuro, math.Transform.from_translation(v3(0.0, 0.0, -98.0)))
+                casos.push(Caso { nombre: "farol tapado por un panel (se le suma 1)", espera: 1.0, margen: 0.001, mide: 1.0 + mide_en(mut e, 3, 60, 60, 8)? })
+                // catorce en el mismo sitio, más de las que caben en la lista de un píxel
+                e = lejana(true, 0.0)
+                e.materiales[0].emision = blanco.scale(62.5 / 14.0)
+                for _ in 0..13 { let _ = e.objeto(0, 0, e.objetos[0].t) }
+                casos.push(Caso { nombre: "catorce faroles superpuestos", espera: 10.0, margen: 0.01, mide: mide_en(mut e, 3, 60, 60, 8)? })
+                e = lejana(true, 48.96)
+                casos.push(Caso { nombre: "farol a 25 grados", espera: 10.0 * 1.1034, margen: 0.02, mide: mide_en(mut e, 3, 112, 61, 6)? })
+                e = lejana(false, 48.96)
+                casos.push(Caso { nombre: "la misma luz con rayos al azar", espera: 10.0 * 1.1034, margen: 0.05, mide: mide_en(mut e, 3, 112, 61, 6)? })
+                // cerca y de lado la silueta de la esfera es una elipse que se nota
+                e = bola_de_luz(true, v3(1.0, 0.0, -3.0), 0.4, 1.0)
+                casos.push(Caso { nombre: "farol cercano y de lado", espera: 62.5 * 0.176045, margen: 0.01, mide: mide_en(mut e, 3, 100, 63, 2)? })
+                e = bola_de_luz(false, v3(1.0, 0.0, -3.0), 0.4, 1.0)
+                casos.push(Caso { nombre: "la misma con rayos al azar", espera: 62.5 * 0.176045, margen: 0.05, mide: mide_en(mut e, 3, 98, 61, 6)? })
+                let mal: u8 = 0
+                for c in casos {
+                    let d = (c.mide - c.espera) / c.espera
+                    let bien = std.f32.abs(d) <= c.margen
+                    if !bien { mal += 1 }
+                    std.sys.Stdio.write_out("${if bien { "bien " } else { "MAL  " }} ${c.nombre}: esperado ${c.espera}, medido ${c.mide} (${d * 100.0} %)\n")?
+                }
+                mal
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}
