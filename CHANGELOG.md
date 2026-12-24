@@ -61,5 +61,6 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - The same frame could come out slightly different each time when the light cache was nearly full. The cache now grows with the picture and the samples: from 19 MB to 75 MB at 1920 x 1080 with `detalle: 2`, and to 302 MB at 4K.
 - A seed (`semilla`) of 65536 or more stopped the program. Now every 32-bit seed works and gives its own noise. Smaller seeds give the same picture as before, byte for byte.
 - A live session given a frame number over 32 bits traced another frame without saying so, and `strip` close to that limit closed the session. Now it answers with an error, and the last frame it accepts is 10,000,000. Asking for more samples per pixel than the tracer can count is also an error, not a crash.
+- A matte material without metal (`ior: 1.0`, or no specular in a GLB) still reflected light at grazing angles unless `exacto` was on, so scenes full of matte surfaces came out too bright. Now it does not. Other materials do not change.
 
 [Unreleased]: https://github.com/BenGFly/retina/compare/3a0cee8...main

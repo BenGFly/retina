@@ -82,12 +82,14 @@ Capas capas(Sup s, float co) {
   float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
   c.eta = 0.; c.albedo = 0.;
   float wc = c.bz * schlick(vec3(.04), co).x, ws, resto = 1.;
-  if (EXACTO && s.metal == 0. && s.ior >= 1. && !(CON_SUELO && s.f0.x >= 0.)) {
-    // Si los índices coinciden no hay interfaz, tampoco de canto.
+  if (s.metal == 0. && (EXACTO ? s.ior >= 1. : s.ior == 1.) && !(CON_SUELO && s.f0.x >= 0.)) {
+    // A índice 1 no hay interfaz, ni siquiera de canto. Guardar ese índice
+    // distingue el mate de un metal negro o de un brillo que no se sorteó.
+    c.eta = s.ior;
     c.mas = vec3(1.);
     if (s.ior > 1.) {
       vec2 capa = capa_dielectrica(s.rug, co, s.ior, r);
-      c.eta = s.ior; c.albedo = capa.x; c.mas = vec3(capa.y);
+      c.albedo = capa.x; c.mas = vec3(capa.y);
     }
     ws = c.albedo;
     resto = 1. - c.albedo;
@@ -115,7 +117,7 @@ float sobrante_capa(Capas c, float e, float dentro) {
 }
 // También lo usan la ruleta, las hojas y la dispersión bajo la piel.
 vec3 reflejo_base(Capas c, float co) {
-  if (EXACTO && c.eta > 0.) return vec3(c.albedo);
+  if (c.eta > 0.) return vec3(c.albedo);
   return EXACTO && c.ps == 0. ? vec3(0.) : schlick(c.f0, co);
 }
 // Adaptación a la base local de bump_shadowing_term de Cycles 5.3.1 (bsdf.h).
@@ -169,7 +171,7 @@ vec3 evalua_capas(Capas c, vec3 o, vec3 i, float sin_difuso, bool del_espejo, ou
   float G2 = 1. / (1. + lo + lam(iz, c.a));
   // El reflejo usa la microcara. Al difuso le llega lo que deja pasar toda la capa.
   vec3 capa = reflejo_base(c, oh);
-  vec3 F = EXACTO && c.eta > 0. ? max(c.f0, vec3(fresnel(min(oh, 1.), c.eta))) : capa;
+  vec3 F = EXACTO && c.eta > 1. ? max(c.f0, vec3(fresnel(min(oh, 1.), c.eta))) : capa;
   float Fc = 0., bar = 0.;
   if (c.bz > 0. && encima) {
     float lc = lam(o.z, c.ac), Dc = D_ggx(h.z, c.ac); Fc = c.bz * schlick(vec3(.04), oh).x;

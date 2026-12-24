@@ -91,6 +91,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 casos.push(Caso { nombre: "horno: mate con reflejo y barniz", espera: 1.0, margen: 0.08, mide: mide(mut e, 40)? })
                 e = horno(motor.Material { base: v3(0.5, 0.5, 0.5), ior: 1.0, rugosidad: 1.0 })
                 casos.push(Caso { nombre: "horno: mate gris al 50 %", espera: 0.5, margen: 0.01, mide: mide(mut e, 40)? })
+                // Con el mismo índice dentro y fuera no hay reflejo, ni siquiera a ras de la bola.
+                e = horno(motor.Material { base: v3(0.1, 0.1, 0.1), ior: 1.0, rugosidad: 0.1 })
+                casos.push(Caso { nombre: "horno: mate oscuro al sesgo", espera: 0.1, margen: 0.02, mide: mide_en(mut e, 1, 60, 17, 8)? })
                 e = horno(motor.Material { base: v3(0.5, 0.5, 0.5), translucido: 1.0, ior: 1.0, rugosidad: 1.0, alcance: v3(0.002, 0.002, 0.002) })
                 // con 2 mm la bola de 1 m es casi plana; con 2 cm la curva ya deja salir un 2 % más
                 casos.push(Caso { nombre: "horno: cera gris al 50 %", espera: 0.5, margen: 0.01, mide: mide(mut e, 40)? })
