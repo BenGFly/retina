@@ -39,17 +39,17 @@ pub fn Shaders.lee(carpeta: str) -> Shaders needs { std.sys.Fs } fails { std.sys
 // Comprueba OpEntryPoint y la instrucción de reordenación. Copiar un SPIR-V
 // distinto con el nombre correcto falsearía los tiempos y la clave del crudo.
 priv fn corresponde(b: [u8], camino: motor.gpu.Camino) -> bool {
-    if b.len() < 20 || b.len() % 4 != 0 || palabra_spv(b, 0) != 0x07230203 { return false }
+    if b.len() < 20 || b.len() % 4 != 0 || palabra_le(b, 0) != 0x07230203 { return false }
     let i: u64 = 20
     let entrada = false
     let ser = false
     while i < b.len() {
-        let op = palabra_spv(b, i)
+        let op = palabra_le(b, i)
         let tam = (op >> 16).to_u64() * 4
         if tam == 0 || tam > b.len() - i { return false }
         let codigo = op & 65535
         if codigo == 15 && tam >= 16 {  // OpEntryPoint, GLCompute o RayGenerationKHR
-            entrada = palabra_spv(b, i + 4) == (if camino == .Calculo { 5u32 } else { 5313u32 })
+            entrada = palabra_le(b, i + 4) == (if camino == .Calculo { 5u32 } else { 5313u32 })
         }
         if codigo == 5314 { ser = true }  // OpReorderThreadWithHintEXT
         i += tam
@@ -97,6 +97,7 @@ priv const LAMPARAS: u32 = 524288
 priv const EXACTO: u32 = 1048576
 priv const FILTRO_PIXEL: u32 = 16777216
 priv const NORMALES_PLANAS: u32 = 536870912
+priv const TEXELES_ORIGINALES: u32 = 1073741824
 
 /// La foto del cielo tiene partes que destacan (cielo.blood). Lo decide la carga, no la escena.
 priv const BUSCA_CIELO: u32 = 4194304
@@ -123,7 +124,13 @@ priv const MOV_CAM: u32 = 2097152
 priv fn funciones_de(m: Material) -> u32 {
     let bits: u32 = 0
     let patron = m.patron.numero()
-    if m.con_texturas() { bits = bits | IMAGENES }
+    if m.con_texturas() {
+        bits = bits | IMAGENES
+        if m.mapa_base.texeles != .Piramide || m.mapa_emision.texeles != .Piramide ||
+           m.mapa_normal.texeles != .Piramide || m.mapa_metal_rugosidad.texeles != .Piramide {
+            bits = bits | TEXELES_ORIGINALES
+        }
+    }
     if m.usa_alfa() { bits = bits | ALFA }
     if m.sin_sombra { bits = bits | SIN_SOMBRA }
     if m.farol { bits = bits | FAROLES }

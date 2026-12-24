@@ -46,6 +46,13 @@ pub fn Malla.coordenadas(m: Malla, i: u64) -> math.Vec2 {
 @derive(Copy, Eq)
 pub enum Borde { Repite, Sujeta, Espejo }
 
+/// Cómo se lee una imagen. Lo normal es `Piramide`: en luz lineal, y más pequeña cuanto más lejos. Las otras leen solo la imagen
+/// original, como Blender: `Originales` tal cual, `Asociados` con el color multiplicado por el alfa antes de interpolar y
+/// `AltaPrecision` con 16 o 32 bits por canal (`Escena.nivel_original`). Con `exacto`, un mapa de normales leído de una de estas
+/// tres formas se ilumina además como en Cycles.
+@derive(Copy, Eq)
+pub enum Texeles { Piramide, Originales, Asociados, AltaPrecision }
+
 /// Una misma imagen puede usarse con distintos bordes y en varios materiales.
 @derive(Copy)
 pub struct Textura {
@@ -53,6 +60,12 @@ pub struct Textura {
     pub imagen: u32 = 0
     pub u: Borde = .Repite
     pub v: Borde = .Repite
+    pub texeles: Texeles = .Piramide
+    /// Solo para la imagen original. Divide el color entre el alfa después de interpolar.
+    pub separa_alfa: bool = false
+    /// Pasa de sRGB a luz lineal después de interpolar, no antes.
+    pub srgb_despues: bool = false
+    pub ignora_alfa: bool = false
 }
 
 /// Dibujos que calcula la propia gráfica, sin texturas.
@@ -289,6 +302,8 @@ pub struct Escena {
     pub mallas: Vec<Malla>
     pub materiales: Vec<Material>
     pub imagenes: Vec<image.Image> = []
+    /// En modo AltaPrecision se indexa esta tabla en lugar de las fotos RGBA8.
+    pub originales: Vec<NivelOriginal> = []
     pub objetos: Vec<Objeto>
     pub camara: Camara
     pub cielo: Cielo

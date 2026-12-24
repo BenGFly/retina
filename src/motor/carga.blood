@@ -37,6 +37,9 @@ priv struct ImagenGpu {
     bordes: u32 = 16
     color: u64 = 0
     datos: u64 = 0
+    originales: u64 = 0
+    asociados: u64 = 0
+    alta: u64 = 0
     ancho: u32 = 0
     alto: u32 = 0
 }

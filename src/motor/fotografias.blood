@@ -83,11 +83,11 @@ priv fn repite(borde: u32) -> u32 {
     if borde == 2 { 1 } else if borde == 1 { 2 } else { 0 }
 }
 
-pub fn Gpu.imagen(mut g: Gpu, f: FuncionesFoto, ancho: u32, alto: u32, capas: u32, formato: u32, bordes: u32) -> CapasFoto
+pub fn Gpu.imagen(mut g: Gpu, f: FuncionesFoto, ancho: u32, alto: u32, capas: u32, formato: u32, bordes: u32, solo_base: bool) -> CapasFoto
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let niveles: u32 = 1
     let x = std.num.max(ancho, alto)
-    while x > 1 { x = x / 2; niveles += 1 }
+    while !solo_base && x > 1 { x = x / 2; niveles += 1 }
     g.z.vacia()
     let sal = g.z.ceros(8)
     let ci = g.z.st(14, 0)  // VkImageCreateInfo

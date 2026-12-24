@@ -1,0 +1,30 @@
+// Las imágenes de alta precisión que Blender ya descodificó no siempre
+// sobreviven al paso por el PNG del glTF. Quien exporta las escribe aparte,
+// enteras y sin pirámide. Cabecera y muestras son little-endian.
+namespace motor
+
+pub struct NivelOriginal {
+    pub numero: u64
+    datos: Vec<u32>
+}
+
+/// Añade una imagen de 16 o 32 bits por canal y devuelve su número, para `Textura { imagen, texeles: .AltaPrecision }`.
+/// `b` lleva ancho, alto, 1 si está en sRGB y bits por canal (cuatro enteros de 32 bits), y después los píxeles RGBA por filas:
+/// enteros sin signo si son 16 bits, decimales si son 32.
+pub fn Escena.nivel_original(mut e: Escena, numero: u64, b: [u8]) -> u32 fails { ErrorTextura } {
+    if b.len() < 16 || b.len() % 4 != 0 { fail ErrorTextura { que: "cabecera de nivel de imagen incompleta" } }
+    let ancho = palabra_le(b, 0).to_u64()
+    let alto = palabra_le(b, 4).to_u64()
+    let transferencia = palabra_le(b, 8)
+    let bits = palabra_le(b, 12)
+    if ancho == 0 || alto == 0 || ancho * alto > image.MAX_RASTER_PIXELS || transferencia > 1 || (bits != 16 && bits != 32) {
+        fail ErrorTextura { que: "cabecera de nivel de imagen no válida" }
+    }
+    if b.len() != 16 + ancho * alto * (bits / 2).to_u64() {
+        fail ErrorTextura { que: "el tamaño del nivel de imagen no coincide con sus dimensiones" }
+    }
+    let palabras: Vec<u32> = Vec.with_capacity(b.len() / 4)
+    for i in 0..b.len() / 4 { palabras.push(palabra_le(b, 4 * i)) }
+    e.originales.push(NivelOriginal { numero, datos: palabras })
+    e.originales.len().to_u32()
+}

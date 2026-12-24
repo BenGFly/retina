@@ -80,7 +80,8 @@ void main() {
             ua = uv.d[v.x]; ub = uv.d[v.y]; uc = uv.d[v.z];
           }
           Golpe g; g.p = T_.cam + t * d; g.e1 = e1; g.e2 = e2; g.dt1 = ub - ua; g.dt2 = uc - ua;
-          vec3 datos = muestra(mapas.metal_rugosidad, mapas.bordes >> 4, w.x * ua + w.y * ub + w.z * uc, huella_uv(g, d), false);
+          vec3 datos = muestra_mapa(mapas.metal_rugosidad, mapas.bordes >> 4, w.x * ua + w.y * ub + w.z * uc,
+                                    huella_uv(g, d), false, mapas.bordes >> 20);
           mat.rugosidad *= datos.g; mat.metal *= datos.b;
         }
       }

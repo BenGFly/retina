@@ -147,3 +147,55 @@ test "el filtro detecta el trazador sin conjunto de imágenes y las instruccione
     b[22] = 0
     assert !admite_capas(b.view_of())
 }
+
+test "los texeles originales solo ocupan un nivel y asocian el alfa antes del filtro" {
+    provide { std.tasks.PoolTasks } {
+        let foto = image.Image { w: 3, h: 1, pixels: [253, 127, 65, 128, 200, 190, 180, 0, 255, 0, 1, 255] }
+        let src = nivel_original(foto, false, false)
+        let vk = nivel_original(foto, true, false)
+        let dir = nivel_original(foto, true, true)
+        assert src.len() == 3 && vk.len() == 3 && dir.len() == 7
+        assert src[0] == 0x80417FFD && vk[0] == 0x80203F7E
+        assert vk[1] == 0 && vk[2] == 0xFF0100FF
+        assert dir[0] == 3 && dir[1] == 1 && dir[2] == 0 && dir[3] == 4
+        for i in 0..3 { assert vk[i] == dir[4 + i] }
+        let larga = nivel_original(tira(32769), true, true)
+        assert larga.len() == 32773 && larga[259] == 0xFF00FF00 && larga[32772] == 0
+    }
+}
+
+test "una lectura Blender compartida no crea pirámide ni mezcla sus texeles con los del GLB" {
+    let e = Escena.nueva()
+    let a = e.imagen(tira(17))
+    let b = motor.Textura { imagen: a.imagen, texeles: .Asociados, srgb_despues: true, separa_alfa: true }
+    let n = motor.Textura { imagen: a.imagen, texeles: .Originales }
+    let m = Material { mapa_base: b, mapa_emision: b, mapa_normal: n, mapa_metal_rugosidad: n }
+    let _ = e.material(m)
+    let p = plan_fotos(e, .Vulkan)?
+    assert p.lotes.len() == 1 && p.lotes[0].capas == 2 && p.lotes[0].solo_base
+    assert p.lotes[0].formato == motor.gpu.DATOS_RGB
+    assert p.imagenes[1].color == 0 && p.imagenes[1].datos == 0
+    assert dir_mapa(p.imagenes, b, true)? != dir_mapa(p.imagenes, n, false)?
+    assert !filtro_comun(m, p.imagenes) && ((marcas_lectura(m) >> 17) & 7) == 7
+    assert (funciones_de(m) & TEXELES_ORIGINALES) != 0
+    let generico = Material { mapa_base: a, mapa_normal: a }
+    let _ = e.material(generico)
+    let mezcla = plan_fotos(e, .Automatico)?
+    assert mezcla.lotes.len() == 3
+    assert (funciones_de(generico) & TEXELES_ORIGINALES) == 0 && marcas_lectura(generico) == 0
+    assert dir_mapa(mezcla.imagenes, a, false)? != dir_mapa(mezcla.imagenes, n, false)?
+}
+
+test "un nivel de 16 bits respeta su tamaño y no reserva la pirámide de glTF" {
+    let e = Escena.nueva()
+    let bytes: Vec<u8> = [2,0,0,0, 1,0,0,0, 1,0,0,0, 16,0,0,0, 1,2,3,4,5,6,7,8, 0,1,0,2,0,3,0,4]
+    let i = e.nivel_original(7, bytes.view_of())?
+    assert i == 1 && e.originales[0].datos.len() == 8
+    assert e.originales[0].datos[4] == 0x04030201 && e.originales[0].datos[7] == 0x04000300
+    let m = Material { mapa_base: Textura { imagen: i, texeles: .AltaPrecision } }
+    let _ = e.material(m)
+    let p = plan_fotos(e, .Automatico)?
+    assert p.lotes.len() == 0 && p.imagenes.len() == 2 && lectura_original(m.mapa_base) == 2
+    let mal = e.nivel_original(8, bytes.view_of()[0..28]) catch { _ => 0u32 }
+    assert mal == 0 && e.originales.len() == 1
+}

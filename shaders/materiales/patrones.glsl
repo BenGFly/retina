@@ -83,7 +83,7 @@ vec3 emision_fuente(uint mat, vec2 uv, vec3 nl, vec3 d) {
   }
   if (CON_EMISION_MAPA && CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
     Mapas t = mapas_de(mat);
-    if (t.emision != 0ul) E *= muestra(t.emision, t.bordes >> 12, uv, vec2(0.), true);
+    if (t.emision != 0ul) E *= emision_mapa(t, uv, vec2(0.));
   }
   return E;
 }

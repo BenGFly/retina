@@ -34,9 +34,14 @@ priv fn dir_mapa(imagenes: Vec<ImagenGpu>, t: Textura, color: bool) -> u64 fails
     let k = t.imagen.to_u64()
     if k == 0 { return 0 }
     if k < imagenes.len() {
-        let dir = if color { imagenes[k].color } else { imagenes[k].datos }
+        let dir = match t.texeles {
+            .AltaPrecision => imagenes[k].alta
+            .Piramide => if color { imagenes[k].color } else { imagenes[k].datos }
+            .Originales => imagenes[k].originales
+            .Asociados => imagenes[k].asociados
+        }
         if dir != 0 {
-            if imagenes[k].bordes != 16 && imagenes[k].bordes != bordes(t) {
+            if t.texeles != .AltaPrecision && imagenes[k].bordes != 16 && imagenes[k].bordes != bordes(t) {
                 fail motor.gpu.Error { donde: "cambiaron los bordes de la textura $k durante la toma. Usa filtro_imagenes: .Directo", codigo: 0 }
             }
             return dir
@@ -52,11 +57,33 @@ priv fn filtro_comun(m: Material, imagenes: Vec<ImagenGpu>) -> bool {
     let n = m.mapa_normal
     let d = m.mapa_metal_rugosidad
     if c.imagen == 0 || n.imagen == 0 || d.imagen == 0 { return false }
+    if c.texeles != .Piramide || n.texeles != .Piramide || d.texeles != .Piramide { return false }
     if bordes(c) != bordes(n) || bordes(c) != bordes(d) { return false }
     let color = imagenes[c.imagen.to_u64()]
     let normal = imagenes[n.imagen.to_u64()]
     let datos = imagenes[d.imagen.to_u64()]
     color.ancho == normal.ancho && color.ancho == datos.ancho && color.alto == normal.alto && color.alto == datos.alto
+}
+
+// Los tres bits de cada lectura indican nivel único, transferencia y división
+// por alfa, respectivamente. La clave del fotograma también incluye esta palabra.
+priv fn lectura_original(t: Textura) -> u32 {
+    if t.imagen == 0 || t.texeles == .Piramide { return 0 }
+    let divide = if t.separa_alfa { 4u32 } else { 0 }
+    // El código 2 reserva el formato y la transferencia en la cabecera del nivel.
+    if t.texeles == .AltaPrecision { return 2u32 | divide }
+    1u32 | (if t.srgb_despues { 2u32 } else { 0 }) | divide
+}
+
+priv fn marcas_lectura(m: Material) -> u32 {
+    let v = (lectura_original(m.mapa_base) << 17) | (lectura_original(m.mapa_metal_rugosidad) << 20) |
+            (lectura_original(m.mapa_normal) << 23) | (lectura_original(m.mapa_emision) << 26)
+    // El alfa visible solo sale del mapa base. La asociación distingue los
+    // texeles en la clave aun cuando no se pida dividir al final.
+    if m.mapa_base.ignora_alfa { v = v | (1u32 << 29) }
+    if m.mapa_base.texeles == .Asociados { v = v | (1u32 << 30) }
+    if m.mapa_emision.texeles == .Asociados { v = v | (1u32 << 31) }
+    v
 }
 
 priv fn escribe_mapas(mut z: motor.nativo.Zona, m: Material, imagenes: Vec<ImagenGpu>) needs { std.Unsafe } fails { motor.gpu.Error } {
@@ -67,7 +94,7 @@ priv fn escribe_mapas(mut z: motor.nativo.Zona, m: Material, imagenes: Vec<Image
     z.f32(m.escala_normal)
     // dir_mapa ya ha validado los índices. Los dieciséis bits bajos siguen siendo los bordes.
     let juntos = if filtro_comun(m, imagenes) { 0x10000u32 } else { 0 }
-    z.u32(bordes(m.mapa_base) | (bordes(m.mapa_metal_rugosidad) << 4) | (bordes(m.mapa_normal) << 8) | (bordes(m.mapa_emision) << 12) | juntos)
+    z.u32(bordes(m.mapa_base) | (bordes(m.mapa_metal_rugosidad) << 4) | (bordes(m.mapa_normal) << 8) | (bordes(m.mapa_emision) << 12) | juntos | marcas_lectura(m))
 }
 
 priv fn escribe_filas(mut z: motor.nativo.Zona, t: math.Transform) needs { std.Unsafe } {

@@ -54,6 +54,10 @@ priv fn claves_de(e: Escena, spv: Shaders, opciones: u32) -> Claves {
         h.par(foto.w, foto.h)
         h.bytes(foto.pixels.view_of())
     }
+    if e.originales.len() > 0 {
+        h.dato(e.originales.len())
+        for nivel in e.originales { h.enteros(nivel.datos.view_of()) }
+    }
     h.dato(e.mallas.len())
     for m in e.mallas {
         h.dato(if m.curvas { 1 } else { 0 })

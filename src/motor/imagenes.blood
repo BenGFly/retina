@@ -1,5 +1,5 @@
-// Preparación del material antes de subir las fotos. En ambos caminos se parte
-// de la misma pirámide. Cambian cómo se guarda y quién interpola las muestras.
+// Los dos filtros reciben los mismos niveles. Solo se suben las representaciones
+// que usa la escena, una vez por imagen y tipo de lectura.
 namespace motor
 
 @derive(Copy, Eq)
@@ -15,25 +15,25 @@ pub enum FiltroImagenes {
 // Un trazador anterior al filtro de Vulkan leería el par vista/capa como una
 // dirección. Comprueba su interfaz antes de abrir la gráfica. El módulo de
 // Retina solo declara un recurso en el conjunto 0, enlace 0.
-priv fn palabra_spv(b: [u8], i: u64) -> u32 {
+priv fn palabra_le(b: [u8], i: u64) -> u32 {
     b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24)
 }
 
 priv fn admite_capas(b: [u8]) -> bool {
-    if b.len() < 20 || b.len() % 4 != 0 || palabra_spv(b, 0) != 0x07230203 { return false }
+    if b.len() < 20 || b.len() % 4 != 0 || palabra_le(b, 0) != 0x07230203 { return false }
     let i: u64 = 20  // cinco palabras de cabecera
     let conjunto: u32 = 0
     let enlace: u32 = 0
     while i < b.len() {
-        let op = palabra_spv(b, i)
+        let op = palabra_le(b, i)
         let tam = (op >> 16).to_u64() * 4
         if tam == 0 || tam > b.len() - i { return false }
         let codigo = op & 65535
         if codigo == 54 { break } // OpFunction, ya pasaron las declaraciones
-        if codigo == 71 && tam == 16 && palabra_spv(b, i + 12) == 0 { // OpDecorate
-            let tipo = palabra_spv(b, i + 8)
-            if tipo == 34 { conjunto = palabra_spv(b, i + 4) } // DescriptorSet
-            if tipo == 33 { enlace = palabra_spv(b, i + 4) } // Binding
+        if codigo == 71 && tam == 16 && palabra_le(b, i + 12) == 0 { // OpDecorate
+            let tipo = palabra_le(b, i + 8)
+            if tipo == 34 { conjunto = palabra_le(b, i + 4) } // DescriptorSet
+            if tipo == 33 { enlace = palabra_le(b, i + 4) } // Binding
         }
         if codigo == 27 && tam == 12 && conjunto != 0 && conjunto == enlace { return true } // OpTypeSampledImage
         i += tam
@@ -48,6 +48,7 @@ priv struct LoteFoto {
     bordes: u32
     capas: u32 = 0
     formato: u32
+    solo_base: bool = false
 }
 
 priv struct PlanFotos {
@@ -59,6 +60,8 @@ priv struct PlanFotos {
 priv const COMO_COLOR: u32 = 1
 priv const COMO_MATERIAL: u32 = 2
 priv const COMO_NORMAL: u32 = 4
+priv const COMO_ORIGINAL: u32 = 8
+priv const COMO_ASOCIADA: u32 = 16
 // Mínimos portátiles de Vulkan 1.3. Fuera de ellos sigue disponible el filtro directo.
 priv const LADO_PORTATIL: u32 = 4096
 priv const CAPAS_PORTATILES: u32 = 256
@@ -75,15 +78,15 @@ priv fn formato_datos(foto: image.Image, uso: u32) -> u32 {
 
 // En los mismos 64 bits que antes contenían la dirección de la pirámide
 // caben el tamaño y el par (vista, capa). El cero siempre significa sin mapa.
-priv fn capa(mut lotes: Vec<LoteFoto>, d: ImagenGpu, formato: u32) -> u64 {
+priv fn capa(mut lotes: Vec<LoteFoto>, d: ImagenGpu, formato: u32, solo_base: bool) -> u64 {
     let i: u64 = 0
     while i < lotes.len() {
         let l = lotes[i]
-        if l.capas < CAPAS_PORTATILES && l.w == d.ancho && l.h == d.alto && l.bordes == d.bordes && l.formato == formato { break }
+        if l.capas < CAPAS_PORTATILES && l.w == d.ancho && l.h == d.alto && l.bordes == d.bordes && l.formato == formato && l.solo_base == solo_base { break }
         i += 1
     }
     if i == motor.gpu.MAX_VISTAS { return 0 }
-    if i == lotes.len() { lotes.push(LoteFoto { w: d.ancho, h: d.alto, formato, bordes: d.bordes }) }
+    if i == lotes.len() { lotes.push(LoteFoto { w: d.ancho, h: d.alto, formato, bordes: d.bordes, solo_base }) }
     let id = (d.ancho.to_u64() << 48) | (d.alto.to_u64() << 32) | (lotes[i].capas.to_u64() << 8) | i
     lotes[i].capas += 1
     id
@@ -91,7 +94,7 @@ priv fn capa(mut lotes: Vec<LoteFoto>, d: ImagenGpu, formato: u32) -> u64 {
 
 priv fn plan_fotos(e: Escena, modo: FiltroImagenes) -> PlanFotos fails { motor.gpu.Error } {
     let usos: Vec<u32> = Vec.filled(e.imagenes.len() + 1, 0)
-    let dirs: Vec<ImagenGpu> = Vec.filled(usos.len(), ImagenGpu {})
+    let dirs: Vec<ImagenGpu> = Vec.filled(std.num.max(usos.len(), e.originales.len() + 1), ImagenGpu {})
     let lotes: Vec<LoteFoto> = []
     let nativas = modo != .Directo
     let alguna = false
@@ -102,11 +105,21 @@ priv fn plan_fotos(e: Escena, modo: FiltroImagenes) -> PlanFotos fails { motor.g
         for j in 0..4 {
             let k = mapas[j].imagen.to_u64()
             if k == 0 { continue }
+            if mapas[j].texeles == .AltaPrecision {
+                if k > e.originales.len() { fail motor.gpu.Error { donde: "nivel de alta precisión $k fuera de la escena", codigo: 0 } }
+                continue
+            }
             if k >= usos.len() { fail motor.gpu.Error { donde: "imagen $k fuera de la escena", codigo: 0 } }
             let borde = bordes(mapas[j])
             if usos[k] != 0 && dirs[k].bordes != borde { nativas = false }
             dirs[k].bordes = borde
-            usos[k] = usos[k] | (if j < 2 { COMO_COLOR } else if j == 2 { COMO_MATERIAL } else { COMO_NORMAL })
+            let uso = match mapas[j].texeles {
+                .AltaPrecision => 0u32
+                .Originales => COMO_ORIGINAL
+                .Asociados => COMO_ASOCIADA
+                .Piramide => if j < 2 { COMO_COLOR } else if j == 2 { COMO_MATERIAL } else { COMO_NORMAL }
+            }
+            usos[k] = usos[k] | uso
         }
     }
     if !alguna { return PlanFotos { usos: [], imagenes: [], lotes: [] } }
@@ -121,12 +134,20 @@ priv fn plan_fotos(e: Escena, modo: FiltroImagenes) -> PlanFotos fails { motor.g
         dirs[i].alto = foto.h
         if foto.w > LADO_PORTATIL || foto.h > LADO_PORTATIL { nativas = false }
         if nativas && (usos[i] & COMO_COLOR) != 0 {
-            dirs[i].color = capa(mut lotes, dirs[i], motor.gpu.COLOR_SRGB)
+            dirs[i].color = capa(mut lotes, dirs[i], motor.gpu.COLOR_SRGB, false)
             if dirs[i].color == 0 { nativas = false }
         }
         if nativas && (usos[i] & (COMO_MATERIAL | COMO_NORMAL)) != 0 {
-            dirs[i].datos = capa(mut lotes, dirs[i], formato_datos(foto, usos[i]))
+            dirs[i].datos = capa(mut lotes, dirs[i], formato_datos(foto, usos[i]), false)
             if dirs[i].datos == 0 { nativas = false }
+        }
+        if nativas && (usos[i] & COMO_ORIGINAL) != 0 {
+            dirs[i].originales = capa(mut lotes, dirs[i], motor.gpu.DATOS_RGB, true)
+            if dirs[i].originales == 0 { nativas = false }
+        }
+        if nativas && (usos[i] & COMO_ASOCIADA) != 0 {
+            dirs[i].asociados = capa(mut lotes, dirs[i], motor.gpu.DATOS_RGB, true)
+            if dirs[i].asociados == 0 { nativas = false }
         }
     }
     if !nativas {
@@ -195,6 +216,47 @@ priv fn empaqueta_rg_nivel(src: [u32], mut dst: [u32]) {
     }
 }
 
+// Cycles guarda los texeles asociados en el propio tipo de la imagen.
+// La división entera trunca. Asociar tras interpolar cambiaría los contornos.
+priv fn texel_original(px: [u8], k: u64, asocia: bool) -> u32 {
+    let a = px[k + 3].to_u32()
+    let r = px[k].to_u32()
+    let g = px[k + 1].to_u32()
+    let b = px[k + 2].to_u32()
+    if asocia && a != 255 {
+        r = (r * a) / 255
+        g = (g * a) / 255
+        b = (b * a) / 255
+    }
+    r | (g << 8) | (b << 16) | (a << 24)
+}
+
+priv fn copia_original(px: [u8], asocia: bool, mut out: [u32]) needs { std.tasks.Tasks } {
+    let n = out.len()
+    if n >= 32_768 {
+        let bloque = std.num.max(1024u64, n / 32)
+        std.tasks.par_for_chunks_mut(mut out, bloque, { b_idx, mut dst =>
+            let base = b_idx * bloque
+            for i in 0..dst.len() { dst[i] = texel_original(px, (base + i) * 4, asocia) }
+        })
+    } else {
+        for i in 0..n { out[i] = texel_original(px, i * 4, asocia) }
+    }
+}
+
+priv fn nivel_original(foto: image.Image, asocia: bool, directo: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+    let n = foto.w.to_u64() * foto.h.to_u64()
+    let inicio: u64 = if directo { 4 } else { 0 }
+    let out: Vec<u32> = Vec.filled(inicio + n, 0)
+    if directo {
+        out[0] = foto.w
+        out[1] = foto.h
+        out[3] = 4
+    }
+    copia_original(foto.pixels.view_of(), asocia, mut out.items.slice_mut(inicio, inicio + n))
+    out
+}
+
 priv fn empaqueta_capa(foto: image.Image, formato: u32, srgb: Vec<u32>) -> Vec<u32> needs { std.tasks.Tasks } {
     let w0 = foto.w.to_u64()
     let h0 = foto.h.to_u64()
@@ -217,21 +279,7 @@ priv fn empaqueta_capa(foto: image.Image, formato: u32, srgb: Vec<u32>) -> Vec<u
 
     // Nivel 0 directo desde los píxeles RGBA8 (sin pirámide intermedia de 16 bits ni segunda copia).
     if es_color {
-        if n0 >= 32_768 {
-            let bloque = std.num.max(1024u64, n0 / 32)
-            std.tasks.par_for_chunks_mut(mut out.items.slice_mut(0, n0), bloque, { b_idx, mut dst =>
-                let base = b_idx * bloque
-                for i in 0..dst.len() {
-                    let k = (base + i) * 4
-                    dst[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16) | (px[k + 3].to_u32() << 24)
-                }
-            })
-        } else {
-            for i in 0..n0 {
-                let k = i * 4
-                out[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16) | (px[k + 3].to_u32() << 24)
-            }
-        }
+        copia_original(px, false, mut out.items.slice_mut(0, n0))
     } else if es_rg {
         let pares = n0 / 2
         if pares >= 16_384 {
@@ -308,6 +356,16 @@ priv fn sube_imagenes(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, e: Escena
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fails { motor.gpu.Error } {
     let plan = plan_fotos(e, modo)?
     let dirs = plan.imagenes
+    if dirs.len() != 0 && e.originales.len() > 0 {
+        let total: u64 = 0
+        for nivel in e.originales { total += nivel.datos.len() * 4 }
+        let sub = subidor_nuevo(mut g, total)?
+        defer g.suelta(sub.bufer)
+        for i in 0..e.originales.len() {
+            dirs[i + 1].alta = subidor_sube_u32(mut sub, mut g, mut al, e.originales[i].datos.view_of())?.dir
+        }
+        subidor_vacia(mut sub, mut g)?
+    }
     let vk = g.funciones_foto()?
     let vistas: Vec<motor.gpu.CapasFoto> = Vec.filled(motor.gpu.MAX_VISTAS, motor.gpu.CapasFoto {})
     if plan.lotes.len() == 0 {
@@ -317,6 +375,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fail
             let foto = e.imagenes[i - 1]
             let px = foto.w.to_u64() * foto.h.to_u64()
             if (plan.usos[i] & COMO_COLOR) != 0 { total_dir += px * 12 }
+            if (plan.usos[i] & COMO_ORIGINAL) != 0 { total_dir += px * 4 + 16 }
+            if (plan.usos[i] & COMO_ASOCIADA) != 0 { total_dir += px * 4 + 16 }
             if (plan.usos[i] & (COMO_MATERIAL | COMO_NORMAL)) != 0 { total_dir += px * 6 }
         }
         if total_dir > 0 {
@@ -325,6 +385,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fail
             for i in 1..plan.usos.len() {
                 if plan.usos[i] == 0 { continue }
                 let foto = e.imagenes[i - 1]
+                if (plan.usos[i] & COMO_ORIGINAL) != 0 {
+                    let p = nivel_original(foto, false, true)
+                    dirs[i].originales = subidor_sube_u32(mut sub, mut g, mut al, p.view_of())?.dir
+                }
+                if (plan.usos[i] & COMO_ASOCIADA) != 0 {
+                    let p = nivel_original(foto, true, true)
+                    dirs[i].asociados = subidor_sube_u32(mut sub, mut g, mut al, p.view_of())?.dir
+                }
                 if (plan.usos[i] & COMO_COLOR) != 0 {
                     let p = piramide(foto, true)
                     dirs[i].color = subidor_sube_u32(mut sub, mut g, mut al, p.view_of())?.dir
@@ -338,7 +406,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fail
         }
         // El conjunto se declara en el mismo SPV aunque la especialización
         // quite todas las lecturas. Una sola vista basta para cubrirlo.
-        let blanca = g.imagen(vk, 1, 1, 1, motor.gpu.DATOS_RGB, 0)?
+        let blanca = g.imagen(vk, 1, 1, 1, motor.gpu.DATOS_RGB, 0, true)?
         g.sube_capa(vk, blanca, 0, [0xFFFF_FFFFu32])?
         vistas[0] = blanca
         let banco = g.banco(vk, vistas)?
@@ -346,12 +414,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fail
     }
     for k in 0..plan.lotes.len() {
         let l = plan.lotes[k]
-        vistas[k] = g.imagen(vk, l.w, l.h, l.capas, l.formato, l.bordes)?
+        vistas[k] = g.imagen(vk, l.w, l.h, l.capas, l.formato, l.bordes, l.solo_base)?
     }
     let max_b: u64 = 0
     let total_b: u64 = 0
     for i in 1..dirs.len() {
-        for id in [dirs[i].color, dirs[i].datos] {
+        for id in [dirs[i].color, dirs[i].datos, dirs[i].originales, dirs[i].asociados] {
             if id == 0 { continue }
             let nb = mult(vistas[id & 255].bytes_capa(), 16)
             max_b = std.num.max(max_b, nb)
@@ -364,13 +432,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fail
     let uso: u64 = 0
     let abierto = false
     let n_lote: u64 = 0
-    let srgb = tabla_srgb()
+    let hay_srgb = false
+    for l in plan.lotes { if l.formato == motor.gpu.COLOR_SRGB { hay_srgb = true } }
+    let srgb: Vec<u32> = if hay_srgb { tabla_srgb() } else { [] }
     for i in 1..dirs.len() {
-        for id in [dirs[i].color, dirs[i].datos] {
+        for id in [dirs[i].color, dirs[i].datos, dirs[i].originales, dirs[i].asociados] {
             if id == 0 { continue }
             let k = id & 255
             let fila = ((id >> 8) & 255).to_u32()
-            let p = empaqueta_capa(e.imagenes[i - 1], plan.lotes[k].formato, srgb)
+            let p = if plan.lotes[k].solo_base {
+                nivel_original(e.imagenes[i - 1], id == dirs[i].asociados, false)
+            } else {
+                empaqueta_capa(e.imagenes[i - 1], plan.lotes[k].formato, srgb)
+            }
             let n = p.len() * 4
             if abierto && (uso + n > st.tam || n_lote >= 256) {
                 g.lanza()?

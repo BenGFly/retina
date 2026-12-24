@@ -78,6 +78,56 @@ vec3 muestra(uint64_t dir, uint bordes, vec2 uv, vec2 huella, bool color) {
   return mix(a, b, fract(nivel));
 }
 
+// Quien importa decide qué imágenes conserva Cycles en su espacio de
+// entrada (Textura.texeles). En estas lecturas «dir» apunta a un solo nivel RGBA sin convertir.
+const bool CON_ORIGINALES = (OPCIONES & 1073741824u) != 0u;
+
+vec4 original_directo(uint64_t dir, uint bordes, vec2 uv) {
+  Uints foto = Uints(dir);
+  Filtro q = vecinos(ivec2(foto.d[0], foto.d[1]), 0u, bordes, uv);
+  uvec4 k = 4u + uvec4(q.indices);
+  vec4 a = mix(unpackUnorm4x8(foto.d[k.x]), unpackUnorm4x8(foto.d[k.y]), q.f.x);
+  vec4 b = mix(unpackUnorm4x8(foto.d[k.z]), unpackUnorm4x8(foto.d[k.w]), q.f.x);
+  return mix(a, b, q.f.y);
+}
+
+// Las fuentes que el PNG del glTF no representa conservan su propio nivel.
+// La cabecera indica si cada texel ocupa dos enteros normalizados o cuatro reales.
+vec4 texel_alta(Uints foto, uint i, uint bits) {
+  if (bits == 16u) {
+    uint k = 4u + 2u * i;
+    return vec4(unpackUnorm2x16(foto.d[k]), unpackUnorm2x16(foto.d[k + 1u]));
+  }
+  uint k = 4u + 4u * i;
+  return uintBitsToFloat(uvec4(foto.d[k], foto.d[k + 1u], foto.d[k + 2u], foto.d[k + 3u]));
+}
+
+vec4 alta_precision(uint64_t dir, uint bordes, vec2 uv) {
+  Uints foto = Uints(dir);
+  Filtro q = vecinos(ivec2(foto.d[0], foto.d[1]), 0u, bordes, uv);
+  uvec4 k = uvec4(q.indices);
+  uint bits = foto.d[3];
+  vec4 a = mix(texel_alta(foto, k.x, bits), texel_alta(foto, k.y, bits), q.f.x);
+  vec4 b = mix(texel_alta(foto, k.z, bits), texel_alta(foto, k.w, bits), q.f.x);
+  return mix(a, b, q.f.y);
+}
+
+vec3 muestra_mapa(uint64_t dir, uint bordes, vec2 uv, vec2 h, bool color, uint modo) {
+  if (!CON_ORIGINALES || (modo & 7u) == 0u) return muestra(dir, bordes, uv, h, color);
+  bool alta = (modo & 1u) == 0u;
+  vec4 v = alta ? alta_precision(dir, bordes, uv) :
+           CON_IMAGENES_VK ? nativa(dir, uv, 0.) : original_directo(dir, bordes, uv);
+  if ((modo & 4u) != 0u && v.a != 0. && v.a != 1.) v.rgb /= v.a;
+  if (alta ? Uints(dir).d[2] == 0u : (modo & 2u) == 0u) return v.rgb;
+  vec3 c = max(v.rgb, vec3(0.));
+  return mix(pow((c + .055) * (1. / 1.055), vec3(2.4)),
+             c * (1. / 12.92), lessThan(c, vec3(.04045)));
+}
+
+vec3 emision_mapa(Mapas t, vec2 uv, vec2 h) {
+  return muestra_mapa(t.emision, t.bordes >> 12, uv, h, true, t.bordes >> 26);
+}
+
 // Los tres mapas suelen salir juntos del mismo horneado. Con las mismas dimensiones
 // y bordes, basta calcular los vecinos y los pesos una vez por nivel (escribe_mapas).
 bool filtro_comun(Mapas t) { return (t.bordes & 0x10000u) != 0u; }
@@ -148,6 +198,11 @@ float alfa_nivel(Uints foto, ivec2 tam, uint nivel, uint bordes, vec2 uv) {
 }
 
 float alfa_mapa(Mapas t, vec2 uv, vec2 huella) {
+  if (CON_ORIGINALES && (t.bordes & (7u << 17)) != 0u) {
+    if ((t.bordes & (1u << 29)) != 0u) return 1.;
+    if ((t.bordes & (1u << 17)) == 0u) return alta_precision(t.color, t.bordes, uv).a;
+    return CON_IMAGENES_VK ? nativa(t.color, uv, 0.).a : original_directo(t.color, t.bordes, uv).a;
+  }
   if (CON_IMAGENES_VK) return nativa(t.color, uv, nivel_nativo(t.color, huella)).a;
   Uints foto = Uints(t.color); ivec2 tam;
   float nivel = nivel_de(foto, huella, tam);
@@ -228,7 +283,7 @@ void prepara_textura(inout Golpe g, vec3 d) {
     g.rug_metal = m.rug_metal;
     if (t.escala_normal != 0.) g.ns = con_relieve(g.ns, g, m.normal, t.escala_normal);
   } else if (t.normal != 0ul && t.escala_normal != 0.) {
-    vec3 normal = muestra(t.normal, t.bordes >> 8, g.tex, g.huella_tex, false);
+    vec3 normal = muestra_mapa(t.normal, t.bordes >> 8, g.tex, g.huella_tex, false, t.bordes >> 23);
     g.ns = con_relieve(g.ns, g, normal, t.escala_normal);
   }
 }
@@ -240,12 +295,12 @@ void aplica_mapas(inout Sup s, Mapas t, Golpe g) {
     s.rug *= g.rug_metal.x;
     s.metal *= g.rug_metal.y;
   } else {
-    if (t.color != 0ul) s.base *= muestra(t.color, t.bordes, g.tex, h, true);
+    if (t.color != 0ul) s.base *= muestra_mapa(t.color, t.bordes, g.tex, h, true, t.bordes >> 17);
     if (t.metal_rugosidad != 0ul) {
-      vec3 datos = muestra(t.metal_rugosidad, t.bordes >> 4, g.tex, h, false);
+      vec3 datos = muestra_mapa(t.metal_rugosidad, t.bordes >> 4, g.tex, h, false, t.bordes >> 20);
       s.rug *= datos.g;
       s.metal *= datos.b;
     }
   }
-  if (t.emision != 0ul) s.emision *= muestra(t.emision, t.bordes >> 12, g.tex, h, true);
+  if (t.emision != 0ul) s.emision *= emision_mapa(t, g.tex, h);
 }
