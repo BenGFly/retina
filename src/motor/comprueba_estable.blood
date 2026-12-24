@@ -345,6 +345,79 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     if bien { 0 } else { 1 }
 }
 
+// Una brizna de tres píxeles pasa por delante de un fondo quieto. Con pocos rayos su borde sale distinto en cada fila: sobre un fondo liso
+// los vecinos tienen que quitar ese ruido. Sobre rayas, lo que deja atrás tiene que verse como si no hubiera pasado nada: ni la brizna de
+// antes ni la raya que tapaba. Despacio falla si no se mira qué asoma detrás; a dos píxeles por fotograma, si no se mira cuánto se desliza.
+priv fn pasa_brizna(s: f32, mut e: motor.Escena, paso: f32) {
+    e.objetos[0].t = math.Transform.from_translation(v3((24.0 * s - 5.25) * paso / 24.0 + 0.02, 0.0, 2.0))
+}
+
+// La diferencia media de cada columna y cuánto cambia cada fila respecto a ella.
+priv fn franja(d: [u8], x: u64) -> (f32, f32) {
+    let suma = 0.0f32
+    let cuadrado = 0.0f32
+    for y in 12u64..84 {
+        let v = d[4 * (192 * y + x)].to_f32()
+        suma += v
+        cuadrado += v * v
+    }
+    let media = suma / 72.0
+    (media, std.f32.max(cuadrado / 72.0 - media * media, 0.0))
+}
+
+priv fn prueba_borde(spv: motor.Shaders, rayas: bool, detalle: u32) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let mal: u8 = 0
+    let e = motor.Escena.nueva()
+    let cielo = math.Vec3.splat(0.30)
+    e.cielo = motor.Cielo { cenit: cielo, horizonte: cielo, suelo: cielo }
+    e.revelado = motor.Revelado { resplandor: 0.0, vineta: 0.0, grano: 0.0 }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let brizna = e.malla(motor.formas.caja(v3(0.13, 5.0, 0.001), 0.0, 1))
+    let oscura = e.material(motor.Material { base: math.Vec3.ZERO, emision: math.Vec3.splat(0.05), adorno: true })
+    let _ = e.objeto(brizna, oscura, math.Transform.IDENTITY)
+    let raya = e.malla(motor.formas.caja(v3(0.42, 9.0, 0.001), 0.0, 1))
+    let clara = e.material(motor.Material { base: math.Vec3.ZERO, emision: math.Vec3.splat(0.65), adorno: true })
+    if rayas {
+        for i in 0..17 { let _ = e.objeto(raya, clara, math.Transform.from_translation(v3((i.to_f32() - 8.0) * 0.93, 0.0, 0.0))) }
+    }
+    let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 4, detalle, rebotes: 0, obturador: 0.5, validar: true }
+    let real = motor.Render.nuevo(motor.Ajustes { muestras: 64, trozos: 32, ..a }, e, spv)?
+    defer real.cierra()
+    let sin = motor.Render.nuevo(motor.Ajustes { muestras: 1, ..a }, e, spv)?
+    defer sin.cierra()
+    for paso in [0.6f32, 2.0, 7.0] {
+        // Uno nuevo cada vez: guarda los fotogramas vecinos por su número y no sabe que la brizna ahora va a otro paso
+        let con = motor.Render.nuevo(motor.Ajustes { muestras: 1, estabiliza: 3, ..a }, e, spv)?
+        defer con.cierra()
+        let _ = real.fotograma(mut e, 5, { s, mut x => pasa_brizna(s, mut x, paso) })?
+        let _ = sin.fotograma(mut e, 5, { s, mut x => pasa_brizna(s, mut x, paso) })?
+        let _ = con.fotograma(mut e, 5, { s, mut x => pasa_brizna(s, mut x, paso) })?
+        // Lo que la brizna recorre en los tres fotogramas de cada lado
+        let ancho = (paso * 3.0).to_u64() + 6
+        let rastro = 0.0f32
+        let propio = 0.0f32
+        let antes = 0.0f32
+        let luego = 0.0f32
+        for x in 96 - ancho..96 + ancho {
+            let (r, _) = franja(real.imagen.view_of(), x)
+            let (m0, v0) = franja(sin.imagen.view_of(), x)
+            let (m1, v1) = franja(con.imagen.view_of(), x)
+            propio = std.f32.max(propio, std.f32.abs(m0 - r))
+            rastro = std.f32.max(rastro, std.f32.abs(m1 - r))
+            antes += v0
+            luego += v1
+        }
+        let queda = std.f32.sqrt(luego / std.f32.max(antes, 1.0e-3))
+        // Con rayas, o más deprisa, hay pocos vecinos que valgan: basta con no estropearlo. Con `detalle` 1 se juntan menos, para no ablandar.
+        let tope = if paso > 1.0 || rayas { 1.05f32 } else if detalle >= 2 { 0.85 } else { 0.95 }
+        let bien = rastro <= propio + 1.0 && antes > 1.0 && queda < tope
+        if !bien { mal += 1 }
+        std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} brizna ${if rayas { "sobre rayas" } else { "sobre liso" }} a $paso píxeles por fotograma, detalle $detalle: queda el ${100.0 * queda} % del ruido del borde; se aparta de la real $propio sin vecinos y $rastro con ellos, sobre 255\n")?
+    }
+    mal
+}
+
 // Trazar al doble y reducir tiene que dar la misma imagen, con el mismo resplandor, que trazar a tamaño final. Solo pueden
 // cambiar los bordes del panel. Con vecinos se comprueba además que el tamaño de dentro no se escapa a la salida.
 priv fn prueba_detalle(spv: motor.Shaders) -> u8
@@ -385,6 +458,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal += prueba_rayas(motor.Shaders.lee("shaders")?, 8)?
     mal += prueba_rayas(motor.Shaders.lee("shaders")?, 9)?
     mal += prueba_detalle(motor.Shaders.lee("shaders")?)?
+    for detalle in 1u32..3 {
+        mal += prueba_borde(motor.Shaders.lee("shaders")?, false, detalle)?
+        mal += prueba_borde(motor.Shaders.lee("shaders")?, true, detalle)?
+    }
     mal
 }
 

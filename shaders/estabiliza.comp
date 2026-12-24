@@ -22,6 +22,9 @@ layout(buffer_reference, scalar) buffer Palabras { uint d[]; };
 layout(constant_id = 0) const uint OPCIONES = 0u;
 const bool CON_PELO = (OPCIONES & 262144u) != 0u;   // solo con pelo fino (`detalle` 2 o más): en lo demás, lo de más abajo («lo desenfocado») cuesta tiempo y no quita temblor
 const bool HAY_PELO = (OPCIONES & 64u) != 0u;
+const bool EXACTO = (OPCIONES & 1048576u) != 0u;   // con muchas muestras queda poco ruido y manda no mover nada de sitio
+layout(constant_id = 1) const uint DETALLE = 1u;
+const bool DOBLE = DETALLE >= 2u;   // `detalle` 2 o más: cada píxel de la imagen junta varios de aquí, y lo que se ablande uno casi no se ve
 const float FONDO = .02;   // para poder separar la luz del color también en lo negro
 
 uint64_t N() { return uint64_t(pc.res.x) * uint64_t(pc.res.y); }
@@ -194,6 +197,11 @@ vec3 entero(uint64_t h, vec2 x) {
   return clamp(c, menor, mayor);
 }
 
+// Lo mismo, del píxel más cercano
+vec3 punto(uint64_t h, vec2 x) {
+  uvec2 v = uvec2(clamp(ivec2(floor(x)), ivec2(0), ivec2(pc.res) - 1)); uint k = v.y * pc.res.x + v.x; return lee_luz(h, k) * (lee_col(h, k) + FONDO);
+}
+
 // En la franja del fondo una raya quieta debe seguir siendo igual de estrecha.
 // Si la huella de la interpolación alcanza otra superficie quieta, se conserva el píxel.
 vec3 del_borde(uint64_t h, vec2 x, uint quien, inout bool raya) {
@@ -254,6 +262,35 @@ vec3 junta_cruda(ivec2 px, uint k) {
   return suma / peso;
 }
 
+// --- los bordes -----------------------------------------------------------------------------------------------------------
+// En un borde el píxel mezcla dos cosas que no se mueven igual, y seguir la que ve el rayo del centro solo vale para una. Cuánto entra de
+// cada una lo decide la silueta de la de delante: se sigue a esa, y el vecino se lee a la misma distancia de ella.
+// Devuelve el píxel de delante en el 3x3, y en `detras` uno de lo que asoma al otro lado. `hay` es falso si ahí no se ve ningún borde: si algo
+// rápido barre más ancho, no hay a quién seguir.
+ivec2 delante(uint64_t h, ivec2 px, out ivec2 detras, out bool hay) {
+  float z = profundidad_de(pasos(h).d[px.y * int(pc.res.x) + px.x].sitio), mejor = z * .95, peor = z * 1.05; ivec2 cual = px, lejano = px; hay = false;
+  for (int i = 0; i < 9; i++) {
+    ivec2 v = px + ivec2(i % 3, i / 3) - 1; if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.res)))) continue;
+    float q = profundidad_de(pasos(h).d[v.y * int(pc.res.x) + v.x].sitio);
+    if (q < mejor) { mejor = q; cual = v; }
+    if (q > peor) { peor = q; lejano = v; }
+    if (abs(q - z) > .05 * max(q, z)) hay = true;
+  }
+  detras = lejano != px ? lejano : 2 * px - cual;
+  return cual;
+}
+
+float hondo(uint64_t h, ivec2 v) { v = clamp(v, ivec2(0), ivec2(pc.res) - 1); return profundidad_de(pasos(h).d[v.y * int(pc.res.x) + v.x].sitio); }
+
+// Un hilo de un píxel tiene fondo a los dos lados. Leerlo entre píxeles lo ablanda siempre, y ahí no compensa juntar
+bool hilo(uint64_t h, ivec2 g) {
+  float z = 1.05 * hondo(h, g);
+  for (int i = 0; i < 4; i++) {
+    ivec2 d = i < 2 ? ivec2(1 - i, i) : ivec2(1, 2 * i - 5); if (hondo(h, g + d) > z && hondo(h, g - d) > z) return true;
+  }
+  return false;
+}
+
 void main() {
   uvec2 px = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(px, pc.res))) return;
   // Los píxeles que se trazaron juntos conservan el paso original
@@ -301,7 +338,20 @@ void main() {
   }
   Mezcla aqui; bool pelo = false, borroso = false;
   if (CON_PELO) { aqui = mezcla(yo, vec2(px) + .5); pelo = quien == PELO; borroso = aqui.nitido < .1 || (aqui.pelo && d0 > 0.); }   // el color de una hebra más fina que un píxel tiene tanto ruido como su luz: se juntan los dos
-  if (borroso || pelo) { tono[0] = m0 * c0; c0 = vec3(1.); }
+  // Aquí la luz no se puede separar del color: cada fotograma los mezcla a su manera, y junto a una lámpara saldría luz de donde no la hay
+  bool borde = false; ivec2 guia = ivec2(px), detras = guia; vec3 menor = vec3(1e9), mayor = vec3(-1e9); float brillo[9], suelta = 1.;
+  if (!EXACTO && !borroso && !pelo && d0 > 0. && d0 < 4.) guia = delante(yo, guia, detras, borde);
+  if (borde && !DOBLE && hilo(yo, guia) && circulo(pasos(yo).d[uint(guia.y) * pc.res.x + uint(guia.x)].sitio) < 1.) borde = false;
+  if (borroso || pelo || borde) { tono[0] = m0 * c0; c0 = vec3(1.); }
+  if (borde) for (int i = 0; i < 9; i++) {
+    uvec2 v = uvec2(clamp(ivec2(px) + ivec2(i % 3, i / 3) - 1, ivec2(0), ivec2(pc.res) - 1)); uint j = v.y * pc.res.x + v.x;
+    vec3 l = lee_luz(yo, j) * (lee_col(yo, j) + FONDO); menor = min(menor, l); mayor = max(mayor, l); brillo[i] = dot(l, vec3(.2126, .7152, .0722));
+  }
+  // Un borde limpio sigue igual en alguna dirección: ahí interpolar a los vecinos solo lo ablandaría. Un punto de ruido no sigue en ninguna
+  if (borde && !DOBLE) {
+    float raro = 1e9; for (int i = 0; i < 4; i++) raro = min(raro, abs(brillo[4] - .5 * (brillo[i] + brillo[8 - i])));
+    suelta = smoothstep(.01, .06, raro / (brillo[4] + pc.piso));
+  }
   vec3 visto[2 * MAX_RADIO]; float cuanto[2 * MAX_RADIO]; bool filo = d0 > 0. && !borroso;
   for (int i = 0; i < 2 * MAX_RADIO; i++) cuanto[i] = 0.;
   for (int lado = 0; lado < 2; lado++) {
@@ -318,7 +368,28 @@ void main() {
       v *= 1. - smoothstep(.04, .15, float(i) * max(z.reparto, aqui.reparto));   // cada cosa va por su lado
       visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v;
     }
-    for (int i = 1; !borroso && i <= pc.radio; i++) {
+    if (borde) {
+      kk = uint(guia.y) * pc.res.x + uint(guia.x); x = vec2(guia) + .5; Paso pg = pasos(yo).d[kk]; vec2 vg = ritmo(pg), resto = vec2(ivec2(px) - guia);
+      float ancho = smoothstep(.5, 2., circulo(pg.sitio)); vec2 asoma = !DOBLE && ancho < .5 ? vec2(detras - guia) : 2. * resto; vec3 fondo = punto(yo, vec2(guia) + .5 + asoma);
+      for (int i = 1; i <= pc.radio; i++) {
+        Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = profundidades_de(p.espera)[lado]; giro += lee_giro(p.giro, lado);
+        h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
+        if (h == 0ul || any(lessThan(min(x, x + resto), vec2(0.))) || any(greaterThanEqual(max(x, x + resto), vec2(pc.res)))) break;
+        int j = busca(h, x, pg.sitio >> 16, espera); if (j < 0) break;
+        kk = uint(j); vec3 l = entero(h, x + resto);
+        // Vale si cabe en lo que ya varía aquí alrededor. Un borde desenfocado mezcla más cosas que esas dos: ahí tiene que parecerse a lo
+        // propio, y más cuanto más se desliza
+        vec3 d = abs(l - tono[0]) / (mayor - menor + .02 * (mayor + menor) + pc.piso);
+        float v = 1. - mix(smoothstep(.05, .25, lejos(l, clamp(l, menor, mayor))), smoothstep(.3, .7, (1. + float(i) * d0) * max(d.x, max(d.y, d.z))), ancho);
+        v *= mix(suelta, 1., ancho) * (1. - smoothstep(1., 4., float(i) * d0));
+        // El borde lleva parte de lo que asoma detrás. Si ahí ya hay otra cosa, arrastrarlo dejaría un rastro
+        vec3 f = abs(punto(h, x + asoma) - fondo) / (mayor - menor + .02 * (mayor + menor) + pc.piso);
+        if (asoma != vec2(0.)) v *= 1. - smoothstep(DOBLE ? .1 : .07, DOBLE ? .3 : .22, max(f.x, max(f.y, f.z)));
+        v *= (1. - smoothstep(.12, .35, giro)) * (1. - smoothstep(1.5, 5., length(ritmo(pasos(h).d[kk]) - vg)));
+        visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v;
+      }
+    }
+    for (int i = 1; !borroso && !borde && i <= pc.radio; i++) {
       // Cuando el brillo se mueve, las posturas lejanas dejan de servir.
       if (i > 1 && movil >= 1.) break;
       Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = profundidades_de(p.espera)[lado]; giro += lee_giro(p.giro, lado);

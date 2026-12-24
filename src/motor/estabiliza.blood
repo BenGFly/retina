@@ -80,7 +80,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
     }
     let movimiento = if radio > 0 { g.tuberia_con_curvas(spv.movimiento, opciones, g.barridas)? } else { motor.gpu.Tuberia.vacia() }
-    let junta = if radio > 0 { g.tuberia_especializada(spv.estabiliza, opciones)? } else { motor.gpu.Tuberia.vacia() }
+    let junta = if radio > 0 { g.tuberia_especializada(spv.estabiliza, opciones, a.detalle)? } else { motor.gpu.Tuberia.vacia() }
     Estable {
         radio, previos, limpio, fases: Vec.filled(huecos.len(), 1), mapas_paso: Vec.filled(huecos.len(), 0)
         movimiento
