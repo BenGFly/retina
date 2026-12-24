@@ -7,6 +7,8 @@ priv struct Imagenes {
     muestreos: Vec<JMuestreo>
     /// La misma foto puede pedirse con más de un modo de repetición.
     cargadas: Vec<motor.Textura>
+    /// Imágenes pre-descodificadas en paralelo antes de recorrer los materiales.
+    predec: Vec<Option<Result<image.Image, Error>>>
 }
 
 priv fn borde(n: u64) -> motor.Borde fails { Error } {
@@ -47,6 +49,40 @@ priv fn lee_foto(d: Datos, foto: JImagen, i: u64) -> image.Image fails { Error }
     fail Error { que: "imagen $i: se necesita PNG o JPEG incrustado en el GLB" }
 }
 
+priv fn anota_foto(im: Imagenes, mapa: JMapa, mut vistas: Vec<bool>, mut lista: Vec<u64>) {
+    if (mapa.canal ?? 0) != 0 { return }
+    let k = mapa.index
+    if k >= im.texturas.len() { return }
+    if im.texturas[k].source is .Some(i) {
+        if i < im.fotos.len() && !vistas[i] {
+            vistas[i] = true
+            lista.push(i)
+        }
+    }
+}
+
+priv fn predescodifica_imagenes(d: Datos, jm: [JMaterial], mut im: Imagenes) needs { std.tasks.Tasks } {
+    if im.fotos.len() <= 1 { return }
+    let vistas: Vec<bool> = Vec.filled(im.fotos.len(), false)
+    let lista: Vec<u64> = []
+    for j in jm {
+        if j.pbr is .Some(p) {
+            if p.mapa_base is .Some(b) { anota_foto(im, b, mut vistas, mut lista) }
+            if p.mapa_metal_rugosidad is .Some(b) { anota_foto(im, b, mut vistas, mut lista) }
+        }
+        if j.mapa_emision is .Some(b) { anota_foto(im, b, mut vistas, mut lista) }
+        if j.mapa_normal is .Some(b) { anota_foto(im, b, mut vistas, mut lista) }
+    }
+    if lista.len() <= 1 { return }
+    let res = std.tasks.par_map_dynamic(lista.view_of(), 1, { idx => try lee_foto(d, im.fotos[idx], idx) })
+    let k = lista.len()
+    while k > 0 {
+        k -= 1
+        let item = res.pop() catch { NotFound { .. } => break }
+        im.predec[lista[k]] = .Some(move item)
+    }
+}
+
 priv fn lee_mapa(d: Datos, mut im: Imagenes, mut e: motor.Escena, mapa: JMapa) -> motor.Textura fails { Error } {
     if (mapa.canal ?? 0) != 0 { fail Error { que: "solo se admite TEXCOORD_0 en las texturas" } }
     let k = mapa.index
@@ -56,7 +92,15 @@ priv fn lee_mapa(d: Datos, mut im: Imagenes, mut e: motor.Escena, mapa: JMapa) -
         .None => fail Error { que: "textura $k sin imagen PNG o JPEG" }
     }
     if i >= im.fotos.len() { fail Error { que: "imagen $i inexistente en la textura $k" } }
-    if im.cargadas[i].imagen == 0 { im.cargadas[i] = e.imagen(lee_foto(d, im.fotos[i], i)?) }
+    if im.cargadas[i].imagen == 0 {
+        let previa = std.mem.replace(mut im.predec[i], .None)
+        let foto = match previa {
+            .Some(.Ok(f)) => move f
+            .Some(.Err(err)) => fail err
+            .None => lee_foto(d, im.fotos[i], i)?
+        }
+        im.cargadas[i] = e.imagen(move foto)
+    }
     let t = im.cargadas[i]
     if im.texturas[k].sampler is .Some(j) {
         if j >= im.muestreos.len() { fail Error { que: "sampler $j inexistente en la textura $k" } }

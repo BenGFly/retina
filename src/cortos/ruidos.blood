@@ -124,7 +124,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     pose(nombre, p, 0.0, mut e)
     std.sys.Fs.make_dir_all(carpeta)?
     let montaje = (std.perf.now_ns() - t0) / 1000000
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?

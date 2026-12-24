@@ -682,7 +682,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     e.cielo = motor.Cielo { cenit: v3(0.0045, 0.0075, 0.02), horizonte: v3(0.014, 0.022, 0.042), suelo: v3(0.004, 0.005, 0.008), curva: 0.45, sol: v3(-0.62, 0.55, -0.42), luz_sol: v3(0.17, 0.24, 0.40), radio_sol: 1.6, sol_en_cristal: 9.0 }
     pose(0.0, r, mut e)
     if !abierta { std.sys.Fs.make_dir_all(carpeta)? }
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let tri: u64 = 0

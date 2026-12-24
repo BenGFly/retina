@@ -40,7 +40,7 @@ priv struct Estable {
     revelados: Vec<Revelado>
 }
 
-priv fn prepara_estable(mut g: motor.gpu.Gpu, a: Ajustes, spv: Shaders, opciones: u32, mallas: Vec<MallaGpu>, objetos: Vec<ObjetoGpu>, e: Escena, n_huesos: u64, n_pesos: u64) -> Estable
+priv fn prepara_estable(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, a: Ajustes, spv: Shaders, opciones: u32, mallas: Vec<MallaGpu>, objetos: Vec<ObjetoGpu>, e: Escena, n_huesos: u64, n_pesos: u64) -> Estable
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let tras = if a.limpiar { std.num.min(a.estabiliza, MAX_ESTABLE).to_u64() } else { 0u64 }
     let previos = if tras > 0 && !a.archivar { std.num.min(a.previos.to_u64(), MAX_ESTABLE.to_u64() - tras) } else { 0u64 }
@@ -61,7 +61,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         for _ in 0..2 {
             for i in 0..objetos.len() {
                 let m = mallas[e.objetos[i].malla]
-                dobladas.push(if objetos[i].dobla { g.bufer(m.n.to_u64() * 32, .Grafica)?.dir } else { m.vertices.dir })
+                dobladas.push(if objetos[i].dobla { al.reserva(mut g, m.n.to_u64() * 32, 32)?.dir } else { m.vertices.dir })
             }
         }
         for _ in 0..2 * radio + 1 {

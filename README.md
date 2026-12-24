@@ -61,7 +61,7 @@ Added after that table, also at equal time:
 - **Fast objects no longer look like a row of copies.** Objects move in steps inside the shutter, and each step now fills its own stretch of the path. In the fast scene, error drops another 21 % and flicker another 23 %. Their outer edge now blends with the background too, and their shadow no longer runs ahead of them: another 9 % less error and 10 % less flicker. Fur that moves very fast still shows copies.
 - **Smoke** has 7 % less noise and 3 % less error.
 
-Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, opening a scene again went from 8-14 seconds to under one. On a PC where NVIDIA's driver already does this, it changes nothing.
+Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, opening a scene again went from 8-14 seconds to under one. On a PC where NVIDIA's driver already does this, it changes nothing. After that, loading itself got faster too: on that T4, opening Blender's Classroom again went from 2.7 to 0.5 seconds, and a chess set with 33 textures from 8.1 to 2.9.
 
 **New, and optional: caustics.** The bright patterns that glass and water throw were mostly missing. `causticas: 163840` sends that many photons per step from the lights through the glass. In the same time, error drops another 38 % on the water drops and 37 % on the glass. It is off by default because the drops flicker 6 % more, and the patterns are still softer than they should be.
 

@@ -46,7 +46,7 @@ priv fn cerca(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0e-4 }
 test "la consola conserva el color si falta una imagen y avisa por material y malla" {
     let texto = "{\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"name\":\"Vaso\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"material\":0},{\"attributes\":{\"POSITION\":0},\"mode\":0}]}],\"materials\":[{\"name\":\"Vidriado\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.3,1,1,1],\"baseColorTexture\":{\"index\":2}}}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":36,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":180}]}"
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.abre(archivo(texto), mut e)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(archivo(texto), mut e)? }
     assert g.avisos.len() == 2 && g.avisos[0].contains("Vidriado") && g.avisos[1].contains("Vaso")
     assert e.objetos.len() == 1 && cerca(e.materiales[g.primer_material.to_u64()].base.x, 0.3)
 }
@@ -54,7 +54,7 @@ test "la consola conserva el color si falta una imagen y avisa por material y ma
 test "cámara vertical con giro definido y eje sin degenerar" {
     let texto = "{\"cameras\":[{\"name\":\"Arriba\",\"type\":\"perspective\",\"perspective\":{\"yfov\":0.6}}],\"nodes\":[{\"camera\":0,\"matrix\":[1,0,0,0,0,0,-1,0,0,1,0,0,0,3,0,1]}]}"
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(glb(texto, []), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(texto, []), mut e, false)? }
     assert g.camara(mut e, "Arriba")
     let frente = e.camara.mira.sub(e.camara.ojo)
     let lado = motor.lado_camara(frente)
@@ -65,7 +65,7 @@ test "cámara vertical con giro definido y eje sin degenerar" {
 test "las luces puntuales heredan la pose y se miden en unidades de Blender" {
     let texto = "{\"asset\":{\"version\":\"2.0\"},\"extensions\":{\"KHR_lights_punctual\":{\"lights\":[{\"name\":\"f\",\"type\":\"spot\",\"intensity\":683,\"range\":50,\"color\":[0.5,0.65,0.7],\"spot\":{\"innerConeAngle\":0.1,\"outerConeAngle\":0.45}},{\"type\":\"point\",\"intensity\":1366},{\"type\":\"directional\",\"intensity\":2732}]}},\"cameras\":[{\"name\":\"Lente\",\"type\":\"perspective\",\"perspective\":{\"yfov\":0.65}}],\"nodes\":[{\"name\":\"Rama\",\"translation\":[1,2,3],\"children\":[1,2,3]},{\"name\":\"Foco\",\"camera\":0,\"translation\":[1,0,0],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},{\"name\":\"Punto\",\"extensions\":{\"KHR_lights_punctual\":{\"light\":1}}},{\"name\":\"Estrella\",\"extensions\":{\"KHR_lights_punctual\":{\"light\":2}}}]}"
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(glb(texto, []), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(texto, []), mut e, false)? }
     assert g.n_luces() == 3
     let l = g.luz(0)
     assert l.nombre == "Foco" && l.tipo == .Foco && cerca(l.intensidad.x, 0.5)
@@ -89,7 +89,7 @@ test "sin normales, tira y abanico conservan la orientación y las UV de cada es
     mete(mut b, [0.0f32,0.0, 1.0,0.0, 0.0,1.0, 1.0,1.0])
     mete_u32(mut b, 0x02030100)
     let e = motor.Escena.nueva()
-    let _ = motor.glb.Glb.lee(glb(std.text.replace(j, "'", "\""), b), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(std.text.replace(j, "'", "\""), b), mut e, false)? }
     assert e.mallas.len() == 2
     for parte in e.mallas {
         assert parte.n_vertices() == 4 && parte.n_triangulos() == 2 && parte.normales_planas()
@@ -110,7 +110,7 @@ test "sin normales, tira y abanico conservan la orientación y las UV de cada es
 
 test "lee la malla, el material y la forma" {
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo(JSON), mut e, false)? }
     assert e.mallas.len() == 1 && e.mallas[0].n_vertices() == 3 && e.mallas[0].n_triangulos() == 1
     assert e.mallas[0].n_formas == 1 && cerca(e.mallas[0].escala_formas, 0.5)
     // tercer número del primer vértice: +0,5 es el máximo; el del tercero, la mitad en negativo
@@ -131,7 +131,7 @@ test "las curvas cúbicas respetan las tangentes por segundo y normalizan los gi
     mete(mut bin, [0.0f32,0.0,0.0,0.0, 0.0,0.0,0.0,1.0, 0.0,0.0,0.0,0.0])
     mete(mut bin, [0.0f32,0.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,0.0])
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(glb(texto, bin), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(texto, bin), mut e, false)? }
     g.pose(mut e, 1.0)
     let p = g.sitio("Camino") ?? math.Transform.IDENTITY
     assert cerca(p.translation.x, 1.5) && cerca(p.x_axis.y, 1.0) && cerca(p.x_axis.length(), 1.0)
@@ -143,7 +143,7 @@ test "las curvas cúbicas respetan las tangentes por segundo y normalizan los gi
 test "una curva sin sus tangentes se descarta con el nombre del nodo" {
     let texto = std.text.replace(JSON, "{\"input\":3,\"output\":4}", "{\"input\":3,\"output\":4,\"interpolation\":\"CUBICSPLINE\"}")
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.abre(archivo(texto), mut e)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(archivo(texto), mut e)? }
     assert g.avisos.len() == 1 && g.avisos[0].contains("hijo")
     g.pose(mut e, 0.5)
     assert cerca(e.objetos[0].pesos_formas[0], 0.5)
@@ -151,7 +151,7 @@ test "una curva sin sus tangentes se descarta con el nombre del nodo" {
 
 test "a mitad de la animación todo está a medio camino" {
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo(JSON), mut e, false)? }
     g.pose(mut e, 0.5)
     // el padre está en x=10 girado 45 grados sobre Z y el hijo ha avanzado 2 en su Z
     let p = e.objetos[0].t.transform_point3(math.Vec3.new(1.0, 0.0, 0.0))
@@ -164,7 +164,7 @@ test "a mitad de la animación todo está a medio camino" {
 
 test "ve cambia todas las primitivas por nombre o por el del padre y pose lo conserva" {
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo(JSON), mut e, false)? }
     assert !g.ve(mut e, "nadie", false) && e.objetos[0].visible
     assert g.ve(mut e, "padre", false)
     g.pose(mut e, 0.5)
@@ -175,11 +175,11 @@ test "ve cambia todas las primitivas por nombre o por el del padre y pose lo con
 test "un archivo que no es GLB o está cortado se rechaza" {
     let e = motor.Escena.nueva()
     let basura: Vec<u8> = Vec.filled(64, 7)
-    let malo = try { let _ = motor.glb.Glb.lee(basura, mut e, false)?; false } catch { motor.glb.Error { .. } => true }
+    let malo = provide { std.tasks.PoolTasks } { try { let _ = motor.glb.Glb.lee(basura, mut e, false)?; false } catch { motor.glb.Error { .. } => true } }
     let entero = archivo(JSON)
     let corto: Vec<u8> = []
     for i in 0..entero.len() - 40 { corto.push(entero[i]) }
-    let cortado = try { let _ = motor.glb.Glb.lee(corto, mut e, false)?; false } catch { motor.glb.Error { .. } => true }
+    let cortado = provide { std.tasks.PoolTasks } { try { let _ = motor.glb.Glb.lee(corto, mut e, false)?; false } catch { motor.glb.Error { .. } => true } }
     assert malo && cortado
 }
 
@@ -214,7 +214,7 @@ test "GLB con PNG y JPEG incrustados: cuatro mapas, muestreos, factores, color y
     let e = motor.Escena.nueva()
     let _ = e.imagen(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })
     let _ = e.material(motor.Material {})
-    let g = motor.glb.Glb.lee(con_fotos("tejido", "tejido"), mut e, true)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(con_fotos("tejido", "tejido"), mut e, true)? }
     assert e.imagenes.len() == 3 && e.imagenes[1].w == 2 && e.imagenes[1].pixels[0] == 128
     assert e.imagenes[2].w == 1 && e.imagenes[2].pixels[2] >= 253
     assert (g.material("tejido") ?? 9) == 1 && e.objetos[0].material == 1
@@ -237,7 +237,7 @@ test "el alfa del factor y del vértice solo es opacidad en MASK y BLEND" {
         for rug in [false, true] {
             let e = motor.Escena.nueva()
             let nuevo = "'name':'tejido','alphaMode':'$modo','alphaCutoff':0.3125,'pbrMetallicRoughness':{'baseColorFactor':[0.5,0.2,0.3,0.6]"
-            let _ = motor.glb.Glb.lee(con_fotos(inicio, nuevo)?, mut e, rug)?
+            let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(con_fotos(inicio, nuevo)?, mut e, rug)? }
             let m = e.materiales[0]
             assert cerca(m.rugosidad, 0.6)
             let a = e.mallas[0].vertices[7]
@@ -257,20 +257,20 @@ test "el alfa del factor y del vértice solo es opacidad en MASK y BLEND" {
 test "GLB aplica el corte por defecto y rechaza modos y cortes desconocidos" {
     let e = motor.Escena.nueva()
     let nombre = "'name':'tejido'"
-    let _ = motor.glb.Glb.lee(con_fotos(nombre, "$nombre,'alphaMode':'MASK'"), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(con_fotos(nombre, "$nombre,'alphaMode':'MASK'"), mut e, false)? }
     assert e.materiales[0].alfa == .Recorte && e.materiales[0].corte == 0.5
     for caso in ["'alphaMode':'raro'", "'alphaMode':'MASK','alphaCutoff':-0.1"] {
         let b = con_fotos(nombre, "$nombre,$caso")?
-        let fallo = try { let _ = motor.glb.Glb.lee(b, mut e, false)?; false } catch {
+        let fallo = provide { std.tasks.PoolTasks } { try { let _ = motor.glb.Glb.lee(b, mut e, false)?; false } catch {
             motor.glb.Error { que } => std.text.contains(que, "tejido") && (std.text.contains(que, "alphaMode raro") || std.text.contains(que, "alphaCutoff"))
-        }
+        } }
         assert fallo
     }
 }
 
 test "GLB sin color usa la pareja que ya cabe en el vértice" {
     let e = motor.Escena.nueva()
-    let _ = motor.glb.Glb.lee(con_fotos("'COLOR_0':2,", ""), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(con_fotos("'COLOR_0':2,", ""), mut e, false)? }
     assert e.mallas[0].uv.len() == 0 && e.materiales[0].patron == .Liso
     assert e.mallas[0].vertices[11] == 1.0 && cerca(e.mallas[0].vertices[15], 128.0 / 255.0)
 }
@@ -293,9 +293,9 @@ test "GLB rechaza fotos rotas y referencias de textura inválidas con una explic
         let (a, b, motivo) = caso
         let e = motor.Escena.nueva()
         let archivo_malo = con_fotos(a, b)?
-        let bien = try { let _ = motor.glb.Glb.lee(archivo_malo, mut e, false)?; false } catch {
+        let bien = provide { std.tasks.PoolTasks } { try { let _ = motor.glb.Glb.lee(archivo_malo, mut e, false)?; false } catch {
             motor.glb.Error { que } => std.text.contains(que, motivo)
-        }
+        } }
         assert bien
     }
 }
@@ -303,7 +303,7 @@ test "GLB rechaza fotos rotas y referencias de textura inválidas con una explic
 test "GLB comparte material entre primitivas con y sin COLOR_0" {
     let e = motor.Escena.nueva()
     let dos = con_fotos("'primitives':[", "'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'TEXCOORD_0':3},'material':0},")?
-    let g = motor.glb.Glb.lee(dos, mut e, true)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(dos, mut e, true)? }
     assert e.mallas.len() == 2 && e.objetos[0].material == e.objetos[1].material
     assert g.ve(mut e, "lazo", false) && !e.objetos[0].visible && !e.objetos[1].visible
     assert e.mallas[0].vertices[3] == 16777215.0 && e.mallas[0].vertices[7] == -1.0
@@ -315,7 +315,7 @@ test "GLB sin mapas: la pieza que no trae color va en blanco" {
     let e = motor.Escena.nueva()
     let entera = "'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'COLOR_0':2,'TEXCOORD_0':3},'material':0}]"
     let dos = con_fotos(entera, "'primitives':[{'attributes':{'POSITION':0,'NORMAL':1,'COLOR_0':2}},{'attributes':{'POSITION':0,'NORMAL':1}}]")?
-    let _ = motor.glb.Glb.lee(dos, mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(dos, mut e, false)? }
     assert e.objetos[0].material == e.objetos[1].material && e.mallas[0].vertices[3] == 255.0
     assert e.mallas[1].vertices[3] == 16777215.0 && e.mallas[1].vertices[7] == -1.0
 }
@@ -323,14 +323,14 @@ test "GLB sin mapas: la pieza que no trae color va en blanco" {
 test "GLB lee la pelusa de las telas" {
     let e = motor.Escena.nueva()
     let tela = "'materials':[{'extensions':{'KHR_materials_sheen':{'sheenColorFactor':[0.3,0.2,0.1],'sheenRoughnessFactor':0.4}},"
-    let _ = motor.glb.Glb.lee(con_fotos("'materials':[{", tela)?, mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(con_fotos("'materials':[{", tela)?, mut e, false)? }
     let m = e.materiales[e.objetos[0].material.to_u64()]
     assert cerca(m.tela.x, 0.3) && cerca(m.tela.z, 0.1) && cerca(m.tela_rugosidad, 0.4)
 }
 
 test "GLB con color y sin mapas no añade un búfer de UV" {
     let e = motor.Escena.nueva()
-    let _ = motor.glb.Glb.lee(con_fotos(",'material':0", ""), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(con_fotos(",'material':0", ""), mut e, false)? }
     assert e.mallas[0].uv.len() == 0 && e.mallas[0].vertices[3] == 255.0
     assert e.mallas[0].vertices[7] == -1.0 && !e.materiales[e.objetos[0].material.to_u64()].con_texturas()
 }
@@ -340,7 +340,7 @@ test "GLB acepta también un PNG incrustado como URI de datos" {
     let png = image.png.encode(image.Image { w: 1, h: 1, pixels: [42, 17, 91, 255] })?
     let codificado = std.enc.base64_str(png, .Standard)
     let archivo_png = con_fotos("'mimeType':'image/png','bufferView':2", "'uri':'data:image/png;base64,$codificado'")?
-    let _ = motor.glb.Glb.lee(archivo_png, mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo_png, mut e, false)? }
     assert e.imagenes[0].w == 1 && e.imagenes[0].pixels[0] == 42 && e.imagenes[0].pixels[2] == 91
 }
 
@@ -348,11 +348,11 @@ test "TEXCOORD_0 admite enteros de 16 bits normalizados y decimales" {
     let antes = "'bufferView':1,'byteOffset':4,'componentType':5121,'normalized':true"
     let e = motor.Escena.nueva()
     let dos = con_fotos(antes, "'bufferView':1,'byteOffset':4,'componentType':5123,'normalized':true")?
-    let _ = motor.glb.Glb.lee(dos, mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(dos, mut e, false)? }
     assert cerca(e.mallas[0].uv[0], 65280.0 / 65535.0) && cerca(e.mallas[0].uv[2], 33023.0 / 65535.0)
     // Las seis primeras coordenadas de la vista de posiciones sirven de tres pares f32.
     let cuatro = con_fotos(antes, "'bufferView':0,'componentType':5126")?
-    let _ = motor.glb.Glb.lee(cuatro, mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(cuatro, mut e, false)? }
     assert e.mallas[1].uv.len() == 6 && cerca(e.mallas[1].uv[2], 0.0) && cerca(e.mallas[1].uv[3], 1.0)
     assert e.materiales[2].mapa_base.imagen == 3 && e.materiales[2].mapa_normal.imagen == 4
 }
@@ -381,7 +381,7 @@ priv fn disperso(antes: str, despues: str) -> Vec<u8> {
 
 test "GLB sparse sustituye filas con y sin base y KHR_mesh_quantization conserva signos y relleno" {
     let e = motor.Escena.nueva()
-    let _ = motor.glb.Glb.lee(disperso("nada", ""), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(disperso("nada", ""), mut e, false)? }
     let m = e.mallas[0]
     assert m.vertices[0] == -128.0 && m.vertices[8] == 7.0 && m.vertices[17] == 1.0
     assert m.vertices[3] == -128.0 && m.vertices[11] == 3.0 && m.vertices[23] == 1.0
@@ -392,9 +392,9 @@ test "GLB sparse sustituye filas con y sin base y KHR_mesh_quantization conserva
 
 test "GLB conserva el extremo negativo de BYTE normalizado y las bases de ceros sin cambios" {
     let e = motor.Escena.nueva()
-    let _ = motor.glb.Glb.lee(disperso("'componentType':5120", "'componentType':5120,'normalized':true"), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(disperso("'componentType':5120", "'componentType':5120,'normalized':true"), mut e, false)? }
     assert e.mallas[0].vertices[0] == -1.0 && cerca(e.mallas[0].vertices[8], 7.0 / 127.0)
-    let _ = motor.glb.Glb.lee(disperso("'bufferView':1,'componentType':5122", "'componentType':5122"), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(disperso("'bufferView':1,'componentType':5122", "'componentType':5122"), mut e, false)? }
     assert e.mallas[1].vertices[4] == 0.0 && e.mallas[1].vertices[13] == 0.0
 }
 
@@ -416,9 +416,9 @@ test "GLB rechaza índices sparse repetidos, fuera de orden o de rango, y vistas
     for caso in casos {
         let (antes, despues) = caso
         let e = motor.Escena.nueva()
-        let fallo = try { let _ = motor.glb.Glb.lee(disperso(antes, despues), mut e, false)?; false } catch {
+        let fallo = provide { std.tasks.PoolTasks } { try { let _ = motor.glb.Glb.lee(disperso(antes, despues), mut e, false)?; false } catch {
             motor.glb.Error { .. } => true
-        }
+        } }
         assert fallo
     }
 }
@@ -430,7 +430,7 @@ test "lee LINES con _RADIO y conserva las puntas de dos hebras" {
     mete(mut b, [0.4f32, 0.2, 0.3, 0.1])
     for i in 0u32..4 { mete_u32(mut b, i) }
     let e = motor.Escena.nueva()
-    let _ = motor.glb.Glb.lee(glb(texto, b), mut e, false)?
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(texto, b), mut e, false)? }
     let m = e.mallas[0]
     assert m.curvas && m.n_tramos() == 2 && m.indices[1] == 2
     assert m.vertices[7] == 0.0 && m.vertices[15] == -1.0 && m.vertices[23] == 0.0 && m.vertices[31] == -1.0
@@ -440,7 +440,7 @@ test "lee LINES con _RADIO y conserva las puntas de dos hebras" {
 test "matriz fija de cámara, emisión intensa y pared fina en GLB" {
     let texto = "{\"nodes\":[{\"name\":\"vista\",\"camera\":0,\"matrix\":[0,0,-1,0,0,1,0,0,1,0,0,0,2,3,4,1]}],\"cameras\":[{\"perspective\":{\"yfov\":0.5}}],\"materials\":[{\"emissiveFactor\":[0.5,0.2,0.1],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":15},\"KHR_materials_transmission\":{\"transmissionFactor\":1}}}]}"
     let e = motor.Escena.nueva()
-    let g = motor.glb.Glb.lee(glb(texto, []), mut e, false)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(texto, []), mut e, false)? }
     assert g.camara(mut e, "vista")
     assert cerca(e.camara.ojo.x, 2.0) && cerca(e.camara.ojo.z, 4.0) && cerca(e.camara.mira.x, 1.0)
     assert e.materiales[0].fino && cerca(e.materiales[0].emision.y, 3.0)

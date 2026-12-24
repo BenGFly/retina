@@ -97,6 +97,7 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
         m.indices = enteros(d, k)?
         for i in m.indices { if i.to_u64() >= n { fail Error { que: "índice de vértice fuera de la malla" } } }
     } else {
+        m.indices = Vec.with_capacity(n)
         for i in 0..n { m.indices.push(i.to_u32()) }
     }
     let modo = p.mode ?? 4
@@ -121,6 +122,7 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
         }
         m.n_formas = todas.len().to_u32()
         m.escala_formas = mayor
+        m.formas = Vec.with_capacity(todas.len() * n * 3)
         for k in 0..todas.len() {
             for i in 0..n {
                 let a = i * 3
@@ -137,9 +139,53 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
 priv fn lee_huesos(d: Datos, p: JParte, n: u64, mut m: motor.Malla) fails { Error } {
     if p.attributes.j is .Some(kj) {
         if p.attributes.w is .Some(kw) {
+            let aj = if kj < d.accesos.len() { d.accesos[kj] } else { fail Error { que: "acceso $kj inexistente" } }
+            let aw = if kw < d.accesos.len() { d.accesos[kw] } else { fail Error { que: "acceso $kw inexistente" } }
+            // Camino directo sin reservar vectores intermedios cuando no hay sparse (ahorra ~32 B/vértice).
+            if aj.sparse is .None && aw.sparse is .None {
+                let (dj, pj) = sitio(d, kj)?
+                let (dw, pw) = sitio(d, kw)?
+                let nj = componentes(aj.forma)
+                let nw = componentes(aw.forma)
+                if (aj.numero != 5125 && aj.numero != 5123 && aj.numero != 5121) || (aj.normalized ?? false) {
+                    fail Error { que: "se necesitan enteros sin signo en el acceso $kj" }
+                }
+                if aw.numero != 5126 && (aw.numero < 5120 || aw.numero > 5123) {
+                    fail Error { que: "tipo de número no soportado en el acceso $kw" }
+                }
+                if aj.count * nj != n * 4 || aw.count * nw != n * 4 {
+                    fail Error { que: "pesos o huesos incompatibles con las posiciones" }
+                }
+                let bv = d.b.view_of()
+                let aj_ancho = bytes_de(aj.numero)
+                let aw_ancho = bytes_de(aw.numero)
+                let aw_norm = aw.normalized ?? false
+                m.huesos = Vec.with_capacity(n)
+                m.pesos = Vec.with_capacity(n)
+                if pj != 0 && pw != 0 && nj == 4 && nw == 4 {
+                    for i in 0..n {
+                        let base_j = dj + pj * i
+                        let base_w = dw + pw * i
+                        let h: u32 = 0
+                        let q: u32 = 0
+                        for x in 0..4u64 {
+                            let jv = sin_signo(bv, base_j + x * aj_ancho, aj_ancho)
+                            if jv > 255 { fail Error { que: "más de 256 huesos en una piel" } }
+                            let wv = decimal_en(bv, base_w + x * aw_ancho, aw.numero, aw_norm)
+                            h = h | (jv << (x * 8).to_u32())
+                            q = q | ((wv * 255.0 + 0.5).to_u32() << (x * 8).to_u32())
+                        }
+                        m.huesos.push(h)
+                        m.pesos.push(q)
+                    }
+                    return
+                }
+            }
             let j = enteros(d, kj)?
             let w = decimales(d, kw)?
             if j.len() != n * 4 || w.len() != n * 4 { fail Error { que: "pesos o huesos incompatibles con las posiciones" } }
+            m.huesos = Vec.with_capacity(n)
+            m.pesos = Vec.with_capacity(n)
             for i in 0..n {
                 let h: u32 = 0
                 let q: u32 = 0
@@ -163,21 +209,48 @@ priv fn lee_hebras(d: Datos, p: JParte) -> motor.Malla fails { Error } {
     let .Some(ii) = p.indices else { fail Error { que: "hebras sin índices" } }
     let pos = decimales(d, ip)?
     let radio = decimales(d, ir)?
-    let pares = enteros(d, ii)?
     let n = radio.len()
-    if d.accesos[ip].forma != "VEC3" || d.accesos[ir].forma != "SCALAR" || d.accesos[ii].forma != "SCALAR" || n < 2 || pos.len() != 3 * n || pares.len() % 2 != 0 { fail Error { que: "posiciones, radios e índices de las hebras incompatibles" } }
-    // Qué puntos siguen a otro: el que no sigue a nadie es una raíz
+    if d.accesos[ip].forma != "VEC3" || d.accesos[ir].forma != "SCALAR" || ii >= d.accesos.len() || d.accesos[ii].forma != "SCALAR" || n < 2 || pos.len() != 3 * n {
+        fail Error { que: "posiciones, radios e índices de las hebras incompatibles" }
+    }
     let sigue: Vec<u8> = Vec.filled(n, 0)
-    for k in 0..pares.len() / 2 {
-        let a = pares[2 * k].to_u64()
-        if a + 1 >= n || pares[2 * k + 1].to_u64() != a + 1 { fail Error { que: "los puntos de cada hebra tienen que ir seguidos" } }
-        if sigue[a + 1] == 1 { fail Error { que: "tramo de hebra repetido" } }
-        sigue[a + 1] = 1
+    let n_tramos: u64 = 0
+    let ai = d.accesos[ii]
+    if ai.sparse is .None {
+        let (di, pi) = sitio(d, ii)?
+        if (ai.numero != 5125 && ai.numero != 5123 && ai.numero != 5121) || (ai.normalized ?? false) {
+            fail Error { que: "se necesitan enteros sin signo en el acceso $ii" }
+        }
+        if ai.count % 2 != 0 { fail Error { que: "posiciones, radios e índices de las hebras incompatibles" } }
+        n_tramos = ai.count / 2
+        let bv = d.b.view_of()
+        let ancho = bytes_de(ai.numero)
+        if pi != 0 {
+            for k in 0..n_tramos {
+                let a = sin_signo(bv, di + (2 * k) * pi, ancho).to_u64()
+                let b_idx = sin_signo(bv, di + (2 * k + 1) * pi, ancho).to_u64()
+                if a + 1 >= n || b_idx != a + 1 { fail Error { que: "los puntos de cada hebra tienen que ir seguidos" } }
+                if sigue[a + 1] == 1 { fail Error { que: "tramo de hebra repetido" } }
+                sigue[a + 1] = 1
+            }
+        } else if n_tramos > 0 {
+            fail Error { que: "los puntos de cada hebra tienen que ir seguidos" }
+        }
+    } else {
+        let pares = enteros(d, ii)?
+        if pares.len() % 2 != 0 { fail Error { que: "posiciones, radios e índices de las hebras incompatibles" } }
+        n_tramos = pares.len() / 2
+        for k in 0..n_tramos {
+            let a = pares[2 * k].to_u64()
+            if a + 1 >= n || pares[2 * k + 1].to_u64() != a + 1 { fail Error { que: "los puntos de cada hebra tienen que ir seguidos" } }
+            if sigue[a + 1] == 1 { fail Error { que: "tramo de hebra repetido" } }
+            sigue[a + 1] = 1
+        }
     }
     let m = motor.Malla.vacia()
     m.curvas = true
     m.vertices = Vec.with_capacity(8 * n)
-    m.indices = Vec.with_capacity(pares.len() / 2)
+    m.indices = Vec.with_capacity(n_tramos)
     let orden: u64 = 0
     for i in 0..n {
         orden = if sigue[i] == 1 { orden + 1 } else { 0 }

@@ -3,8 +3,8 @@ namespace motor.glb
 
 priv struct Datos { cuantiza: bool, b: Vec<u8>, bin: u64, largo: u64, accesos: Vec<JAcceso>, vistas: Vec<JVista> }
 
-priv fn u16_en(b: Vec<u8>, i: u64) -> u32 { b[i].to_u32() | (b[i + 1].to_u32() << 8) }
-priv fn u32_en(b: Vec<u8>, i: u64) -> u32 { u16_en(b, i) | (u16_en(b, i + 2) << 16) }
+priv fn u16_en(b: [u8], i: u64) -> u32 { b[i].to_u32() | (b[i + 1].to_u32() << 8) }
+priv fn u32_en(b: [u8], i: u64) -> u32 { u16_en(b, i) | (u16_en(b, i + 2) << 16) }
 
 priv fn componentes(forma: str) -> u64 {
     if forma == "SCALAR" { 1 } else if forma == "VEC2" { 2 } else if forma == "VEC3" { 3 } else if forma == "VEC4" { 4 } else if forma == "MAT4" { 16 } else { 0 }
@@ -56,7 +56,7 @@ priv fn tramo_disperso(d: Datos, v: u64, salto: u64, largo: u64, alineacion: u64
     inicio + salto
 }
 
-priv fn sin_signo(b: Vec<u8>, p: u64, ancho: u64) -> u32 {
+priv fn sin_signo(b: [u8], p: u64, ancho: u64) -> u32 {
     if ancho == 4 { u32_en(b, p) } else if ancho == 2 { u16_en(b, p) } else { b[p].to_u32() }
 }
 
@@ -72,9 +72,10 @@ priv fn cambios(d: Datos, k: u64, s: JDisperso) -> (Vec<u32>, u64) fails { Error
     let n = bytes_de(a.numero)
     let p = tramo_disperso(d, s.indices.vista, s.indices.salto ?? 0, s.count * ancho, ancho)?
     let q = tramo_disperso(d, s.values.vista, s.values.salto ?? 0, s.count * componentes(a.forma) * n, n)?
+    let bv = d.b.view_of()
     let filas: Vec<u32> = Vec.with_capacity(s.count)
     for i in 0..s.count {
-        let fila = sin_signo(d.b, p + i * ancho, ancho)
+        let fila = sin_signo(bv, p + i * ancho, ancho)
         if fila.to_u64() >= a.count || (i > 0 && fila <= filas[i - 1]) {
             fail Error { que: "índices sparse desordenados o fuera del acceso $k" }
         }
@@ -85,7 +86,7 @@ priv fn cambios(d: Datos, k: u64, s: JDisperso) -> (Vec<u32>, u64) fails { Error
 
 /// KHR_mesh_quantization admite también enteros con signo. El más negativo y
 /// el siguiente representan ambos -1 al normalizar.
-priv fn decimal_en(b: Vec<u8>, p: u64, num: u64, normalizado: bool) -> f32 {
+priv fn decimal_en(b: [u8], p: u64, num: u64, normalizado: bool) -> f32 {
     if num == 5126 { return std.f32.from_bits(u32_en(b, p)) }
     let bruto = if num <= 5121 { b[p].to_f32() } else { u16_en(b, p).to_f32() }
     if num == 5120 || num == 5122 {
@@ -105,17 +106,32 @@ priv fn decimales(d: Datos, k: u64) -> Vec<f32> fails { Error } {
     if num != 5126 && (num < 5120 || num > 5123) { fail Error { que: "tipo de número no soportado en el acceso $k" } }
     let ancho = bytes_de(num)
     let norm = a.normalized ?? false
-    let sal: Vec<f32> = if paso == 0 { Vec.filled(a.count * n, 0.0) } else { Vec.with_capacity(a.count * n) }
+    let bv = d.b.view_of()
+    let total = a.count * n
+    let sal: Vec<f32> = if paso == 0 { Vec.filled(total, 0.0) } else { Vec.with_capacity(total) }
     if paso != 0 {
-        for i in 0..a.count {
-            let p = desde + paso * i
-            for q in 0..n { sal.push(decimal_en(d.b, p + q * ancho, num, norm)) }
+        if num == 5126 && paso == n * 4 {
+            let p = desde
+            for _ in 0..total {
+                sal.push(std.f32.from_bits(u32_en(bv, p)))
+                p += 4
+            }
+        } else if num == 5126 {
+            for i in 0..a.count {
+                let p = desde + paso * i
+                for q in 0..n { sal.push(std.f32.from_bits(u32_en(bv, p + q * 4))) }
+            }
+        } else {
+            for i in 0..a.count {
+                let p = desde + paso * i
+                for q in 0..n { sal.push(decimal_en(bv, p + q * ancho, num, norm)) }
+            }
         }
     }
     if a.sparse is .Some(s) {
         let (filas, p) = cambios(d, k, s)?
         for i in 0..filas.len() {
-            for q in 0..n { sal[filas[i].to_u64() * n + q] = decimal_en(d.b, p + (i * n + q) * ancho, num, norm) }
+            for q in 0..n { sal[filas[i].to_u64() * n + q] = decimal_en(bv, p + (i * n + q) * ancho, num, norm) }
         }
     }
     sal
@@ -130,17 +146,30 @@ priv fn enteros(d: Datos, k: u64) -> Vec<u32> fails { Error } {
         fail Error { que: "se necesitan enteros sin signo en el acceso $k" }
     }
     let ancho = bytes_de(num)
-    let sal: Vec<u32> = if paso == 0 { Vec.filled(a.count * n, 0) } else { Vec.with_capacity(a.count * n) }
+    let bv = d.b.view_of()
+    let total = a.count * n
+    let sal: Vec<u32> = if paso == 0 { Vec.filled(total, 0) } else { Vec.with_capacity(total) }
     if paso != 0 {
-        for i in 0..a.count {
-            let p = desde + paso * i
-            for q in 0..n { sal.push(sin_signo(d.b, p + q * ancho, ancho)) }
+        if num == 5125 && paso == n * 4 {
+            let p = desde
+            for _ in 0..total { sal.push(u32_en(bv, p)); p += 4 }
+        } else if num == 5123 && paso == n * 2 {
+            let p = desde
+            for _ in 0..total { sal.push(u16_en(bv, p)); p += 2 }
+        } else if num == 5121 && paso == n {
+            let p = desde
+            for _ in 0..total { sal.push(bv[p].to_u32()); p += 1 }
+        } else {
+            for i in 0..a.count {
+                let p = desde + paso * i
+                for q in 0..n { sal.push(sin_signo(bv, p + q * ancho, ancho)) }
+            }
         }
     }
     if a.sparse is .Some(s) {
         let (filas, p) = cambios(d, k, s)?
         for i in 0..filas.len() {
-            for q in 0..n { sal[filas[i].to_u64() * n + q] = sin_signo(d.b, p + (i * n + q) * ancho, ancho) }
+            for q in 0..n { sal[filas[i].to_u64() * n + q] = sin_signo(bv, p + (i * n + q) * ancho, ancho) }
         }
     }
     sal

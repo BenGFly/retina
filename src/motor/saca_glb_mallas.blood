@@ -159,7 +159,7 @@ priv fn escribe_malla_glb(mut w: std.json.Writer, mut b: BinGlb, e: Escena, g: G
     w.end_object()
 }
 
-priv fn mallas_glb(mut w: std.json.Writer, mut b: BinGlb, e: Escena, a: AjustesGlb, mut avisos: Vec<str>) -> PlanoGlb fails { ErrorGlb } {
+priv fn mallas_glb(mut w: std.json.Writer, mut b: BinGlb, e: Escena, a: AjustesGlb, mut avisos: Vec<str>) -> PlanoGlb needs { std.tasks.Tasks } fails { ErrorGlb } {
     let plano = PlanoGlb {}
     let geometria: Vec<GeometriaGlb> = []
     let usos: Vec<UsoGlb> = []

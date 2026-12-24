@@ -444,7 +444,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     e.cielo = cielo()
     pose(0.0, r, mut e)
     if !abierta { std.sys.Fs.make_dir_all(carpeta)? }
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let tri: u64 = 0

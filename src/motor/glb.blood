@@ -49,30 +49,32 @@ pub struct Glb {
 
 /// Con `alfa_rugosidad`, el cuarto canal del color de los vértices se lee como rugosidad
 /// en materiales opacos. Con MASK y BLEND siempre es opacidad.
-pub fn Glb.lee(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool) -> Glb fails { Error } {
+pub fn Glb.lee(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool) -> Glb needs { std.tasks.Tasks } fails { Error } {
     importa(move archivo, mut e, alfa_rugosidad, false)?
 }
 
 /// Para el programa de consola. Conserva las piezas sanas y da un aviso por cada omisión.
 /// Si la estructura está dañada no es seguro seguir leyendo y se devuelve un error.
-pub fn Glb.abre(move archivo: Vec<u8>, mut e: motor.Escena) -> Glb fails { Error } {
+pub fn Glb.abre(move archivo: Vec<u8>, mut e: motor.Escena) -> Glb needs { std.tasks.Tasks } fails { Error } {
     importa(move archivo, mut e, false, true)?
 }
 
 priv struct Lectura { tolerante: bool, avisos: Vec<str> = [] }
 
-priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool, tolerante: bool) -> Glb fails { Error } {
+@derive(Copy)
+priv struct TareaParte { malla: u64, parte: u64, mat_k: u64, mat: u32 }
+
+priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool, tolerante: bool) -> Glb needs { std.tasks.Tasks } fails { Error } {
     let l = Lectura { tolerante }
     let b = archivo
-    if b.len() < 28 || u32_en(b, 0) != 0x4654_6C67 || u32_en(b, 4) != 2 { fail Error { que: "no es un GLB versión 2" } }
-    let nj = u32_en(b, 12).to_u64()
+    let bv = b.view_of()
+    if b.len() < 28 || u32_en(bv, 0) != 0x4654_6C67 || u32_en(bv, 4) != 2 { fail Error { que: "no es un GLB versión 2" } }
+    let nj = u32_en(bv, 12).to_u64()
     if 28 + nj > b.len() { fail Error { que: "archivo cortado" } }
-    let texto: Vec<u8> = Vec.with_capacity(nj)
-    for i in 20..20 + nj { texto.push(b[i]) }
-    let s = std.bytes.Bytes.from_vec(texto).into_str() catch { _ => fail Error { que: "el JSON no es UTF-8" } }
+    let s = std.text.from_utf8_slice(bv[20..20 + nj]) catch { _ => fail Error { que: "el JSON no es UTF-8" } }
     let j: JTodo = std.json.decode<JTodo>(s) catch { _ => fail Error { que: "JSON del GLB no válido" } }
-    let largo = u32_en(b, 20 + nj).to_u64()
-    if u32_en(b, 16) != 0x4E4F_534A || u32_en(b, 24 + nj) != 0x004E_4942 || 28 + nj + largo > b.len() {
+    let largo = u32_en(bv, 20 + nj).to_u64()
+    if u32_en(bv, 16) != 0x4E4F_534A || u32_en(bv, 24 + nj) != 0x004E_4942 || 28 + nj + largo > b.len() {
         fail Error { que: "bloques JSON o BIN del GLB dañados" }
     }
     let cuantiza = false
@@ -90,11 +92,14 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
     let d = Datos { cuantiza, b, bin: 28 + nj, largo, accesos: j.accessors ?? [], vistas: j.vistas ?? [] }
     let fotos: Vec<JImagen> = j.images ?? []
     let cargadas: Vec<motor.Textura> = Vec.filled(fotos.len(), motor.Textura {})
-    let im = Imagenes { fotos, cargadas, texturas: j.textures ?? [], muestreos: j.samplers ?? [] }
+    let predec: Vec<Option<Result<image.Image, Error>>> = []
+    for _ in 0..fotos.len() { predec.push(.None) }
+    let im = Imagenes { fotos, cargadas, texturas: j.textures ?? [], muestreos: j.samplers ?? [], predec }
 
     let primer_material = e.materiales.len().to_u32()
     let materiales: Vec<str> = []
     let jm: Vec<JMaterial> = j.materials ?? []
+    predescodifica_imagenes(d, jm.view_of(), mut im)
     for m in jm {
         let nombre = m.name.clone() ?? ""
         let _ = e.nombra_material(nombre, e.materiales.len().to_u32())
@@ -191,13 +196,16 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
         }
     }
     let sitios: Vec<Vec<(u64, u32)>> = []
-    for m in jmallas {
-        let partes: Vec<(u64, u32)> = []
-        for p in m.primitives {
+    let tareas: Vec<TareaParte> = []
+    for mi in 0..jmallas.len() {
+        sitios.push([])
+        let m = jmallas[mi]
+        for pi in 0..m.primitives.len() {
+            let p = m.primitives[pi]
             let hebras = (p.mode ?? 4) == 1 && (p.attributes.radio is .Some(_))
             if !triangulable(p.mode ?? 4) && !hebras {
                 if tolerante {
-                    let nombre = m.name.clone() ?? "(sin nombre)"
+                    let nombre = match m.name { .Some(s) => s, .None => "(sin nombre)" }
                     let modo = p.mode ?? 4
                     l.avisos.push("Malla $nombre: se omite la primitiva de modo $modo")
                 }
@@ -205,18 +213,42 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
             }
             let k = p.material ?? (materiales.len() - 1)
             let mat = primer_material + k.to_u32()
-            let malla = lee_parte(d, p, e.materiales[mat.to_u64()], alfa_rugosidad) catch {
-                Error { que } => {
-                    let nombre = m.name.clone() ?? "(sin nombre)"
-                    let motivo = "$que (malla $nombre, material ${materiales[k]})"
+            tareas.push(TareaParte { malla: mi, parte: pi, mat_k: k, mat })
+        }
+    }
+    if tareas.len() > 1 {
+        let bloque = if tareas.len() > 512 { std.num.max(1u64, tareas.len() / 64) } else { 1 }
+        let hechas = std.tasks.par_map_dynamic(tareas.view_of(), bloque, { t =>
+            try lee_parte(d, jmallas[t.malla].primitives[t.parte], e.materiales[t.mat.to_u64()], alfa_rugosidad)
+        })
+        for ti in 0..tareas.len() {
+            let t = tareas[ti]
+            let item = std.mem.replace(mut hechas[ti], .Err(Error { que: "" }))
+            match move item {
+                .Ok(malla) => {
+                    sitios[t.malla].push((e.malla(move malla), t.mat))
+                }
+                .Err(Error { que }) => {
+                    let nombre = jmallas[t.malla].name.clone() ?? "(sin nombre)"
+                    let motivo = "$que (malla $nombre, material ${materiales[t.mat_k]})"
                     if !tolerante { fail Error { que: motivo } }
                     l.avisos.push("Se omite una primitiva: $motivo")
-                    continue
                 }
             }
-            partes.push((e.malla(malla), mat))
         }
-        sitios.push(partes)
+    } else if tareas.len() == 1 {
+        let t = tareas[0]
+        let p = jmallas[t.malla].primitives[t.parte]
+        let res = try lee_parte(d, p, e.materiales[t.mat.to_u64()], alfa_rugosidad)
+        match res {
+            .Ok(malla) => { sitios[t.malla].push((e.malla(move malla), t.mat)) }
+            .Err(Error { que }) => {
+                let nombre = jmallas[t.malla].name.clone() ?? "(sin nombre)"
+                let motivo = "$que (malla $nombre, material ${materiales[t.mat_k]})"
+                if !tolerante { fail Error { que: motivo } }
+                l.avisos.push("Se omite una primitiva: $motivo")
+            }
+        }
     }
     let piezas: Vec<Pieza> = []
     let camaras: Vec<CamaraGlb> = []

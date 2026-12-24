@@ -128,7 +128,39 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     a
 }
 
-priv const SIN_BUFER: Bufer = Bufer { id: 0, mem: 0, dir: 0, mapa: 0, tam: 0, reserva: 0, local: false }
+priv fn crea_acel_almacen(mut g: Gpu, mut al: Almacen, base: Acel) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let a = base
+    g.z.vacia()
+    let p = peticion(mut g.z, a, false, 0)
+    let cuenta = g.z.alinea(4)
+    g.z.u32(a.n)
+    let t = g.z.ceros(motor.vk.TAM_AccelerationStructureBuildSizesInfoKHR)
+    std.ffi.MutPtr.from_raw<u32>(t).write(motor.vk.ST_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR)
+    let _ = motor.nativo.Llama.a5(g.f.mide_as, g.disp, motor.vk.ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR.to_u64(), p, cuenta, t)
+    let tam = motor.nativo.lee_u64(t + 16)
+    a.taller_ajustar = motor.nativo.lee_u64(t + 24)
+    a.taller_construir = motor.nativo.lee_u64(t + 32)
+    let tr = al.reserva(mut g, tam, 256)?
+    a.bufer = tr.bufer
+    let sal = g.z.ceros(8)
+    let c = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, 0)
+    g.z.u32(0)
+    g.z.u64(a.bufer.id)
+    g.z.u64(tr.inicio)
+    g.z.u64(tam)
+    g.z.u32(if a.superior { motor.vk.ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR } else { motor.vk.ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR })
+    g.z.u64(0)
+    assert g.z.alinea(8) - c == motor.vk.TAM_AccelerationStructureCreateInfoKHR
+    mira("vkCreateAccelerationStructureKHR", motor.nativo.Llama.a4(g.f.crea_as, g.disp, c, 0, sal))?
+    a.id = motor.nativo.lee_u64(sal)
+    let d = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, 0)
+    g.z.u64(a.id)
+    a.dir = motor.nativo.Llama.r2(g.f.direccion_as, g.disp, d)
+    a
+}
+
+pub const SIN_ACEL: Acel = Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices: 0, paso: 0, n_vertices: 0, indices: 0, n: 0, superior: false, movil: false, barridas: false, taller_construir: 0, taller_ajustar: 0 }
 
 /// Índice de una malla. `paso` son los bytes entre un vértice y el siguiente.
 pub fn Gpu.acel_malla(mut g: Gpu, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_triangulos: u32, movil: bool) -> Acel
@@ -136,11 +168,22 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_triangulos, superior: false, movil, taller_construir: 0, taller_ajustar: 0 })?
 }
 
+pub fn Gpu.acel_malla_en(mut g: Gpu, mut al: Almacen, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_triangulos: u32, movil: bool) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    crea_acel_almacen(mut g, mut al, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_triangulos, superior: false, movil, taller_construir: 0, taller_ajustar: 0 })?
+}
+
 /// Tramos de esferas barridas con radio distinto en cada extremo.
 pub fn Gpu.acel_curvas(mut g: Gpu, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_tramos: u32, movil: bool) -> Acel
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     if !g.barridas { fail Error { donde: "no hay soporte para esferas barridas", codigo: 0 } }
     crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_tramos, superior: false, movil, barridas: true, taller_construir: 0, taller_ajustar: 0 })?
+}
+
+pub fn Gpu.acel_curvas_en(mut g: Gpu, mut al: Almacen, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_tramos: u32, movil: bool) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    if !g.barridas { fail Error { donde: "no hay soporte para esferas barridas", codigo: 0 } }
+    crea_acel_almacen(mut g, mut al, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_tramos, superior: false, movil, barridas: true, taller_construir: 0, taller_ajustar: 0 })?
 }
 
 /// Índice de la escena: hasta `n` objetos descritos en `lista`.

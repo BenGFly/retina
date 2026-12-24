@@ -137,7 +137,7 @@ priv fn monta_glb(json: [u8], bin: [u8]) -> Vec<u8> fails { ErrorGlb } {
 }
 
 /// La escena ya debe estar colocada en el instante elegido. No abre la gráfica.
-pub fn Escena.glb(e: Escena, a: AjustesGlb) -> ArchivoGlb fails { ErrorGlb, image.Error } {
+pub fn Escena.glb(e: Escena, a: AjustesGlb) -> ArchivoGlb needs { std.tasks.Tasks } fails { ErrorGlb, image.Error } {
     if !std.f32.is_finite(a.metros) || a.metros <= 0.0 || a.ancho == 0 || a.alto == 0 ||
        !std.f32.is_finite(a.fps) || a.fps <= 0.0 || !std.f32.is_finite(a.obturador) || a.obturador < 0.0 {
         fail ErrorGlb { que: "revisa la escala, el tamaño, los fotogramas por segundo y el obturador del GLB" }

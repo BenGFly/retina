@@ -56,7 +56,7 @@ fn bola_de_luz(farol: bool, sitio: math.Vec3, radio: f32, foco: f32) -> motor.Es
 const NEGRO: motor.Cielo = motor.Cielo { cenit: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, horizonte: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, suelo: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
 
 fn mide_en(mut e: motor.Escena, rebotes: u32, x: u32, y: u32, lado: u32) -> f32
-needs { std.sys.Fs, std.sys.Env, std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error, std.sys.IoError } {
+needs { std.sys.Fs, std.sys.Env, std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fails { motor.gpu.Error, std.sys.IoError } {
     let a = motor.Ajustes { ancho: 128, alto: 128, trozos: 4, muestras: 128, rebotes, tope: 1.0e9, limpiar: false }
     let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
     let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
@@ -64,12 +64,12 @@ needs { std.sys.Fs, std.sys.Env, std.Unsafe, motor.nativo.Win, motor.nativo.Llam
 }
 
 fn mide(mut e: motor.Escena, rebotes: u32) -> f32
-needs { std.sys.Fs, std.sys.Env, std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error, std.sys.IoError } {
+needs { std.sys.Fs, std.sys.Env, std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fails { motor.gpu.Error, std.sys.IoError } {
     mide_en(mut e, rebotes, 44, 44, 40)?
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let casos: Vec<Caso> = []

@@ -329,9 +329,8 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
             fail motor.gpu.Error { donde: "la postura de la hebra ha cambiado de tamaño", codigo: 0 }
         }
         zv.u32((if pelo && !r.g.barridas { 0u32 } else if transparente { 9u32 } else { 1u32 }) << 24)
-        // Con máscara cero la pieza no se ve. Su malla en reposo siempre tiene
-        // una aceleración construida, incluso si aún no se ha doblado ni una vez.
-        zv.u64(if mascara == 0 { malla.acel.dir } else { g.acel.dir })
+        // Con máscara cero la pieza no se ve: una referencia 0 marca la instancia como inactiva en Vulkan.
+        zv.u64(if mascara == 0 { 0u64 } else { g.acel.dir })
         zi.u64(if g.dobla { g.doblada } else { malla.vertices.dir })
         zi.u64(malla.vertices.dir)
         zi.u64(malla.indices.dir)

@@ -35,7 +35,7 @@ test "el tubo comparte el centro, los pesos y las expresiones de cada anillo" {
     m.n_formas = 1
     m.formas = [1, 0, 0, 2, 0, 0, 3, 0, 0]
     comprueba_hebras(m)?
-    let t = tubos(m)
+    let t = provide { std.tasks.PoolTasks } { tubos(m) }
     let s = LADOS_PELO.to_u64()
     assert t.n_vertices() == 3 * (s + 1) && t.n_triangulos() == 6 * s
     assert t.huesos.len() == t.n_vertices() && t.formas.len() == 3 * t.n_vertices()
@@ -138,4 +138,42 @@ test "las hebras rechazan huesos ausentes y materiales de triángulo" {
     assert try { comprueba_fibra(Material {}, true)?; false } catch { gpu.Error { .. } => true }
     f.opacidad = 0.4
     assert try { comprueba_fibra(f, true)?; false } catch { gpu.Error { .. } => true }
+}
+
+test "los tubos paralelos coinciden bit a bit con el tramo en serie al cruzar bloques" {
+    let m = Malla.vacia()
+    // 700 hebras de 7 puntos = 4900 vértices (>= 4096), cruza el corte de bloque a mitad de hebra
+    for s in 0..700u32 {
+        let a = s.to_f32() * 0.1
+        let pts: Vec<math.Vec3> = []
+        for k in 0..7u32 {
+            let t = k.to_f32() * 0.15
+            pts.push(math.Vec3.new(a + std.f32.sin(t + a) * 0.2, t, std.f32.cos(t * 2.0 + a) * 0.2))
+        }
+        let _ = m.hebra(pts, 0.02, 0.005)
+    }
+    let nv = m.n_vertices()
+    m.huesos = Vec.with_capacity(nv)
+    m.pesos = Vec.with_capacity(nv)
+    for i in 0..nv { m.huesos.push((i & 7).to_u32()); m.pesos.push(255) }
+    comprueba_hebras(m)?
+    let par = provide { std.tasks.PoolTasks } { tubos(m) }
+    let cs: [f32; 6] = [
+        std.f32.cos(0.0), std.f32.cos(6.2831853 * 1.0 / 6.0), std.f32.cos(6.2831853 * 2.0 / 6.0),
+        std.f32.cos(6.2831853 * 3.0 / 6.0), std.f32.cos(6.2831853 * 4.0 / 6.0), std.f32.cos(6.2831853 * 5.0 / 6.0)
+    ]
+    let sn: [f32; 6] = [
+        std.f32.sin(0.0), std.f32.sin(6.2831853 * 1.0 / 6.0), std.f32.sin(6.2831853 * 2.0 / 6.0),
+        std.f32.sin(6.2831853 * 3.0 / 6.0), std.f32.sin(6.2831853 * 4.0 / 6.0), std.f32.sin(6.2831853 * 5.0 / 6.0)
+    ]
+    let serie_v: Vec<f32> = Vec.filled(nv * 7 * 8, 0.0)
+    tubos_vertices_tramo(m.vertices.view_of(), 0, nv, cs, sn, mut serie_v)
+    assert par.vertices.len() == serie_v.len()
+    for i in 0..serie_v.len() { assert std.f32.to_bits(par.vertices[i]) == std.f32.to_bits(serie_v[i]) }
+    assert par.huesos.len() == nv * 7 && par.pesos.len() == nv * 7
+    for i in 0..nv {
+        for j in 0..7u64 {
+            assert par.huesos[i * 7 + j] == m.huesos[i] && par.pesos[i * 7 + j] == m.pesos[i]
+        }
+    }
 }

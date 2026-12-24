@@ -110,7 +110,7 @@ priv fn escena(nativas: bool) -> motor.Escena {
 // Una fuente con color de vértice además del mapa. La luz que llega al suelo debe ser
 // la misma si sustituimos el mapa por el color del único texel que cubren las UV.
 priv fn luz_directa(modo: motor.FiltroImagenes) -> bool
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = motor.Escena.nueva()
     let suelo = e.malla(motor.formas.suelo(20.0, 20.0))
     let mate = e.material(motor.Material { base: math.Vec3.ONE, ior: 1.0 })
@@ -143,7 +143,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 // Compara toda la carta, incluidas las costuras, con el mismo muestreo y
 // revelado. Las pruebas numéricas posteriores comprueban además la luz en crudo.
 priv fn mismos_pixeles(r: motor.Render, mut e: motor.Escena, camino: motor.gpu.Camino) -> bool
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let a = motor.Ajustes { camino, ..r.a }
     let otro = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
     assert otro.g.camino == camino
@@ -177,7 +177,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         math.Vec3.Y, math.Vec3.X, math.Vec3.Y, math.Vec3.Z, v3(0.5, 0.5, 0.0), medio, ultimo, v3(0.21586, 0.0, 1.0),
         math.Vec3.ONE, inv, inv, plano, math.Vec3.splat(0.95928), plano, v3(0.172688, 0.0, 0.0), math.Vec3.ZERO
     ]
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let a = motor.Ajustes { filtro_imagenes: modo, ancho: 512, alto: 128, trozos: 1, muestras: 4, rebotes: 0, limpiar: false, validar: true }

@@ -12,36 +12,40 @@ priv fn tira(n: u32) -> image.Image {
 }
 
 test "el filtro conserva los 256 códigos sRGB y el alfa del primer nivel" {
-    let srgb = tabla_srgb()
-    for i in 0..256 {
-        let q = (lineal(i.to_u8()) * 65535.0 + 0.5).to_u64()
-        assert srgb[q] == i.to_u32()
-    }
-    let d = empaqueta_capa(tira(256), motor.gpu.COLOR_SRGB, srgb)
-    assert d.len() == 511
-    for i in 0..256u32 {
-        assert d[i.to_u64()] == ((i << 8) | ((255 - i) << 16) | (i << 24))
+    provide { std.tasks.PoolTasks } {
+        let srgb = tabla_srgb()
+        for i in 0..256 {
+            let q = (lineal(i.to_u8()) * 65535.0 + 0.5).to_u64()
+            assert srgb[q] == i.to_u32()
+        }
+        let d = empaqueta_capa(tira(256), motor.gpu.COLOR_SRGB, srgb)
+        assert d.len() == 511
+        for i in 0..256u32 {
+            assert d[i.to_u64()] == ((i << 8) | ((255 - i) << 16) | (i << 24))
+        }
     }
 }
 
 test "las capas de datos impares alinean el principio de cada nivel" {
-    let foto = tira(5)
-    let ref = piramide(foto, false)
-    let corto = empaqueta_capa(foto, motor.gpu.RUG_METAL, [])
-    let normal = empaqueta_capa(foto, motor.gpu.DATOS_RGB, [])
-    assert corto.len() == 5 && normal.len() == 8
-    let j: u64 = 0
-    let k: u64 = 0
-    let ancho: u64 = 5
-    for nivel in 0..3 {
-        for x in 0..ancho {
-            let gb = (corto[j + x / 2] >> ((x % 2).to_u32() * 16)) & 65535
-            let rgb = ref[ref[3 + nivel].to_u64() + x]
-            assert gb << 8 == rgb && normal[k + x] == rgb
+    provide { std.tasks.PoolTasks } {
+        let foto = tira(5)
+        let ref = piramide(foto, false)
+        let corto = empaqueta_capa(foto, motor.gpu.RUG_METAL, [])
+        let normal = empaqueta_capa(foto, motor.gpu.DATOS_RGB, [])
+        assert corto.len() == 5 && normal.len() == 8
+        let j: u64 = 0
+        let k: u64 = 0
+        let ancho: u64 = 5
+        for nivel in 0..3 {
+            for x in 0..ancho {
+                let gb = (corto[j + x / 2] >> ((x % 2).to_u32() * 16)) & 65535
+                let rgb = ref[ref[3 + nivel].to_u64() + x]
+                assert gb << 8 == rgb && normal[k + x] == rgb
+            }
+            j += (ancho + 1) / 2
+            k += ancho
+            ancho = std.num.max(1, ancho / 2)
         }
-        j += (ancho + 1) / 2
-        k += ancho
-        ancho = std.num.max(1, ancho / 2)
     }
 }
 

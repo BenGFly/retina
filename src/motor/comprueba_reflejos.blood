@@ -40,7 +40,7 @@ priv fn mueve(s: f32, mut e: motor.Escena) {
 // Se comprueban las palabras que ha escrito la gráfica, sin duplicar la regla
 // que decide cuándo usar vecinos. La marca va en el signo de la profundidad actual y solo en exacto.
 priv fn prueba(exacto: bool) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = escena()
     let a = motor.Ajustes {
         ancho: 192, alto: 96, detalle: 2, trozos: 8, muestras: 2, rebotes: 2, obturador: 0.5,
@@ -80,14 +80,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 }
 
 priv fn pruebas() -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let exacto = prueba(true)?
     let normal = prueba(false)?
     if exacto == 0 && normal == 0 { 0 } else { 1 }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             pruebas() catch {
                 motor.gpu.Error { donde, codigo } => {

@@ -25,6 +25,8 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 ### Changed
 
 - With `exacto: true`, Retina gives neighbouring frames less weight when a glossy surface moves or turns. This reduces smearing on highlights. It misses motion confined to the reflected object and skips shadow-casting glass with transmission above 0.5. Normal mode keeps the previous weights.
+- Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.7 to 0.5 seconds, and a chess set with 33 textures from 8.1 to 2.9. The pictures are identical. Compiled programs are 16 to 32 % larger.
+- **Breaks films written in code:** `Render.nuevo`, `Glb.lee` and `Glb.abre` now need `std.tasks.Tasks`. In your `main`, change `provide { std.Unsafe }` to `provide { std.Unsafe, std.tasks.PoolTasks }`.
 - Fast objects no longer look like a row of copies: each step inside the shutter fills its own stretch of the path. Their outer edges and shadows are clean too. Fur that moves very fast still shows copies.
 - The limit for bright bounced light goes from 12 to 100, and bounces from 6 to 12. Reflections and light through glass are brighter, with some more grain of their own.
 - Better choice of lamps when there are many.

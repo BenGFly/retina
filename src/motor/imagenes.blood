@@ -155,52 +155,186 @@ priv fn tabla_srgb() -> Vec<u32> {
     srgb
 }
 
-priv fn empaqueta_capa(foto: image.Image, formato: u32, srgb: Vec<u32>) -> Vec<u32> {
-    let a = piramide(foto, formato == motor.gpu.COLOR_SRGB)
-    let inicio = a[3].to_u64()
-    let b: Vec<u32> = Vec.with_capacity(if formato == motor.gpu.DATOS_RGB { a.len() } else { a.len() / 2 + 32 })
-    if formato == motor.gpu.COLOR_SRGB {
-        let i = inicio
-        while i < a.len() {
-            let rg = a[i]
-            let ba = a[i + 1]
+priv fn empaqueta_srgb_nivel(src: [u32], srgb: [u32], mut dst: [u32]) needs { std.tasks.Tasks } {
+    let n = dst.len()
+    if n >= 32_768 {
+        let bloque = std.num.max(1024u64, n / 32)
+        std.tasks.par_for_chunks_mut(mut dst, bloque, { b_idx, mut trozo =>
+            let base = b_idx * bloque
+            for i in 0..trozo.len() {
+                let rg = src[(base + i) * 2]
+                let ba = src[(base + i) * 2 + 1]
+                let r = srgb[(rg & 65535).to_u64()]
+                let g = srgb[(rg >> 16).to_u64()]
+                let azul = srgb[(ba & 65535).to_u64()]
+                let alfa = ((ba >> 16) + 128) / 257
+                trozo[i] = r | (g << 8) | (azul << 16) | (alfa << 24)
+            }
+        })
+    } else {
+        for i in 0..n {
+            let rg = src[i * 2]
+            let ba = src[i * 2 + 1]
             let r = srgb[(rg & 65535).to_u64()]
             let g = srgb[(rg >> 16).to_u64()]
             let azul = srgb[(ba & 65535).to_u64()]
             let alfa = ((ba >> 16) + 128) / 257
-            b.push(r | (g << 8) | (azul << 16) | (alfa << 24))
-            i += 2
+            dst[i] = r | (g << 8) | (azul << 16) | (alfa << 24)
         }
-    } else if formato == motor.gpu.RUG_METAL {
-        // Cada nivel de RG8 empieza alineado a cuatro bytes, también si es impar.
-        for nivel in 0..inicio - 3 {
-            let i = a[3 + nivel].to_u64()
-            let fin = if 4 + nivel < inicio { a[4 + nivel].to_u64() } else { a.len() }
-            while i < fin {
-                let segundo = if i + 1 < fin { a[i + 1] } else { 0 }
-                b.push((a[i] >> 8) | (segundo << 8))
-                i += 2
-            }
-        }
-    } else {
-        for i in inicio..a.len() { b.push(a[i]) }
     }
-    b
 }
 
-priv fn sube_imagenes(mut g: motor.gpu.Gpu, e: Escena, modo: FiltroImagenes) -> (Vec<ImagenGpu>, motor.gpu.BancoFoto, bool)
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+priv fn empaqueta_rg_nivel(src: [u32], mut dst: [u32]) {
+    let n = src.len()
+    let pares = n / 2
+    for i in 0..pares {
+        dst[i] = (src[i * 2] >> 8) | (src[i * 2 + 1] << 8)
+    }
+    if (n & 1) != 0 {
+        dst[pares] = src[n - 1] >> 8
+    }
+}
+
+priv fn empaqueta_capa(foto: image.Image, formato: u32, srgb: Vec<u32>) -> Vec<u32> needs { std.tasks.Tasks } {
+    let w0 = foto.w.to_u64()
+    let h0 = foto.h.to_u64()
+    let es_color = formato == motor.gpu.COLOR_SRGB
+    let es_rg = formato == motor.gpu.RUG_METAL
+    let w = w0
+    let h = h0
+    let niveles: u64 = 1
+    let total_palabras: u64 = if es_rg { (w * h + 1) / 2 } else { w * h }
+    while w > 1 || h > 1 {
+        w = std.num.max(w / 2, 1)
+        h = std.num.max(h / 2, 1)
+        niveles += 1
+        total_palabras += if es_rg { (w * h + 1) / 2 } else { w * h }
+    }
+    let out: Vec<u32> = Vec.filled(total_palabras, 0)
+    let px = foto.pixels.view_of()
+    let n0 = w0 * h0
+    let palabras0 = if es_rg { (n0 + 1) / 2 } else { n0 }
+
+    // Nivel 0 directo desde los píxeles RGBA8 (sin pirámide intermedia de 16 bits ni segunda copia).
+    if es_color {
+        if n0 >= 32_768 {
+            let bloque = std.num.max(1024u64, n0 / 32)
+            std.tasks.par_for_chunks_mut(mut out.items.slice_mut(0, n0), bloque, { b_idx, mut dst =>
+                let base = b_idx * bloque
+                for i in 0..dst.len() {
+                    let k = (base + i) * 4
+                    dst[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16) | (px[k + 3].to_u32() << 24)
+                }
+            })
+        } else {
+            for i in 0..n0 {
+                let k = i * 4
+                out[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16) | (px[k + 3].to_u32() << 24)
+            }
+        }
+    } else if es_rg {
+        let pares = n0 / 2
+        if pares >= 16_384 {
+            let bloque = std.num.max(1024u64, pares / 32)
+            std.tasks.par_for_chunks_mut(mut out.items.slice_mut(0, pares), bloque, { b_idx, mut dst =>
+                let base = b_idx * bloque
+                for i in 0..dst.len() {
+                    let k = (base + i) * 8
+                    dst[i] = px[k + 1].to_u32() | (px[k + 2].to_u32() << 8) | (px[k + 5].to_u32() << 16) | (px[k + 6].to_u32() << 24)
+                }
+            })
+        } else {
+            for i in 0..pares {
+                let k = i * 8
+                out[i] = px[k + 1].to_u32() | (px[k + 2].to_u32() << 8) | (px[k + 5].to_u32() << 16) | (px[k + 6].to_u32() << 24)
+            }
+        }
+        if (n0 & 1) != 0 {
+            let k = (n0 - 1) * 4
+            out[pares] = px[k + 1].to_u32() | (px[k + 2].to_u32() << 8)
+        }
+    } else {
+        if n0 >= 32_768 {
+            let bloque = std.num.max(1024u64, n0 / 32)
+            std.tasks.par_for_chunks_mut(mut out.items.slice_mut(0, n0), bloque, { b_idx, mut dst =>
+                let base = b_idx * bloque
+                for i in 0..dst.len() {
+                    let k = (base + i) * 4
+                    dst[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16)
+                }
+            })
+        } else {
+            for i in 0..n0 {
+                let k = i * 4
+                out[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16)
+            }
+        }
+    }
+
+    if niveles == 1 { return out }
+    let tabla = if es_color { tabla_lineal() } else { [] }
+    let tab = tabla.view_of()
+    let srgb_v = srgb.view_of()
+    let pos = palabras0
+    w = w0
+    h = h0
+    let actual: Vec<u32> = []
+    for i in 1..niveles {
+        let nw = std.num.max(w / 2, 1)
+        let nh = std.num.max(h / 2, 1)
+        let sig = if i == 1 {
+            reduce_desde_rgba(px, tab, w, h, nw, nh, es_color)
+        } else {
+            reduce_nivel(actual.view_of(), w, h, nw, nh, es_color)
+        }
+        let np = nw * nh
+        let pal = if es_rg { (np + 1) / 2 } else { np }
+        if es_color {
+            empaqueta_srgb_nivel(sig.view_of(), srgb_v, mut out.items.slice_mut(pos, pos + pal))
+        } else if es_rg {
+            empaqueta_rg_nivel(sig.view_of(), mut out.items.slice_mut(pos, pos + pal))
+        } else {
+            for k in 0..np { out[pos + k] = sig[k] }
+        }
+        pos += pal
+        actual = move sig
+        w = nw
+        h = nh
+    }
+    out
+}
+
+priv fn sube_imagenes(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, e: Escena, modo: FiltroImagenes) -> (Vec<ImagenGpu>, motor.gpu.BancoFoto, bool)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fails { motor.gpu.Error } {
     let plan = plan_fotos(e, modo)?
     let dirs = plan.imagenes
     let vk = g.funciones_foto()?
     let vistas: Vec<motor.gpu.CapasFoto> = Vec.filled(motor.gpu.MAX_VISTAS, motor.gpu.CapasFoto {})
     if plan.lotes.len() == 0 {
-        let vacio: Vec<f32> = []
+        let total_dir: u64 = 0
         for i in 1..plan.usos.len() {
             if plan.usos[i] == 0 { continue }
             let foto = e.imagenes[i - 1]
-            if (plan.usos[i] & COMO_COLOR) != 0 { dirs[i].color = sube(mut g, vacio, piramide(foto, true))?.dir }
-            if (plan.usos[i] & (COMO_MATERIAL | COMO_NORMAL)) != 0 { dirs[i].datos = sube(mut g, vacio, piramide(foto, false))?.dir }
+            let px = foto.w.to_u64() * foto.h.to_u64()
+            if (plan.usos[i] & COMO_COLOR) != 0 { total_dir += px * 12 }
+            if (plan.usos[i] & (COMO_MATERIAL | COMO_NORMAL)) != 0 { total_dir += px * 6 }
+        }
+        if total_dir > 0 {
+            let sub = subidor_nuevo(mut g, total_dir)?
+            defer g.suelta(sub.bufer)
+            for i in 1..plan.usos.len() {
+                if plan.usos[i] == 0 { continue }
+                let foto = e.imagenes[i - 1]
+                if (plan.usos[i] & COMO_COLOR) != 0 {
+                    let p = piramide(foto, true)
+                    dirs[i].color = subidor_sube_u32(mut sub, mut g, mut al, p.view_of())?.dir
+                }
+                if (plan.usos[i] & (COMO_MATERIAL | COMO_NORMAL)) != 0 {
+                    let p = piramide(foto, false)
+                    dirs[i].datos = subidor_sube_u32(mut sub, mut g, mut al, p.view_of())?.dir
+                }
+            }
+            subidor_vacia(mut sub, mut g)?
         }
         // El conjunto se declara en el mismo SPV aunque la especialización
         // quite todas las lecturas. Una sola vista basta para cubrirlo.
@@ -214,6 +348,22 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         let l = plan.lotes[k]
         vistas[k] = g.imagen(vk, l.w, l.h, l.capas, l.formato, l.bordes)?
     }
+    let max_b: u64 = 0
+    let total_b: u64 = 0
+    for i in 1..dirs.len() {
+        for id in [dirs[i].color, dirs[i].datos] {
+            if id == 0 { continue }
+            let nb = mult(vistas[id & 255].bytes_capa(), 16)
+            max_b = std.num.max(max_b, nb)
+            total_b += nb
+        }
+    }
+    let tam_st = std.num.max(max_b, std.num.min(total_b, TAM_SUBIDA))
+    let st = g.bufer(tam_st, .Subida)?
+    defer g.suelta(st)
+    let uso: u64 = 0
+    let abierto = false
+    let n_lote: u64 = 0
     let srgb = tabla_srgb()
     for i in 1..dirs.len() {
         for id in [dirs[i].color, dirs[i].datos] {
@@ -221,8 +371,27 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             let k = id & 255
             let fila = ((id >> 8) & 255).to_u32()
             let p = empaqueta_capa(e.imagenes[i - 1], plan.lotes[k].formato, srgb)
-            g.sube_capa(vk, vistas[k], fila, p)?
+            let n = p.len() * 4
+            if abierto && (uso + n > st.tam || n_lote >= 256) {
+                g.lanza()?
+                let _ = g.espera()?
+                uso = 0
+                abierto = false
+                n_lote = 0
+            }
+            if !abierto {
+                g.empieza()?
+                abierto = true
+            }
+            let _ = motor.nativo.Win.copia_u32(st.mapa + uso, p, n)
+            g.apunta_capa(vk, vistas[k], fila, st, uso, n)
+            uso = mult(uso + n, 16)
+            n_lote += 1
         }
+    }
+    if abierto {
+        g.lanza()?
+        let _ = g.espera()?
     }
     let banco = g.banco(vk, vistas)?
     (dirs, banco, true)

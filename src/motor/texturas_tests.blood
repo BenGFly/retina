@@ -10,35 +10,41 @@ test "sRGB: tramo lineal, cambio de curva y gris medio" {
 }
 
 test "los niveles de color se promedian tras pasar a lineal y los de datos conservan los canales" {
-    let foto = image.Image { w: 2, h: 1, pixels: [0, 128, 255, 0, 255, 128, 0, 255] }
-    let c = piramide(foto, true)
-    assert c[0] == 2 && c[1] == 1 && c[2] == 1 && c[3] == 5 && c[4] == 9
-    assert (c[5] >> 16) == 14146 && c[6] == 65535
-    assert (c[9] & 65535) == 32768 && (c[9] >> 16) == 14146 && (c[10] & 65535) == 32768
-    assert (c[6] >> 16) == 0 && (c[8] >> 16) == 65535 && (c[10] >> 16) == 32768
-    let gris = piramide(image.Image { w: 1, h: 1, pixels: [128, 128, 128, 128] }, true)
-    assert (gris[5] & 65535) == 14146 && (gris[5] >> 16) == 32896
-    let d = piramide(foto, false)
-    assert d[3] == 5 && d[4] == 7 && d[5] == 0xFF8000 && d[6] == 0x0080FF
-    assert d[7] == 0x808080
+    provide { std.tasks.PoolTasks } {
+        let foto = image.Image { w: 2, h: 1, pixels: [0, 128, 255, 0, 255, 128, 0, 255] }
+        let c = piramide(foto, true)
+        assert c[0] == 2 && c[1] == 1 && c[2] == 1 && c[3] == 5 && c[4] == 9
+        assert (c[5] >> 16) == 14146 && c[6] == 65535
+        assert (c[9] & 65535) == 32768 && (c[9] >> 16) == 14146 && (c[10] & 65535) == 32768
+        assert (c[6] >> 16) == 0 && (c[8] >> 16) == 65535 && (c[10] >> 16) == 32768
+        let gris = piramide(image.Image { w: 1, h: 1, pixels: [128, 128, 128, 128] }, true)
+        assert (gris[5] & 65535) == 14146 && (gris[5] >> 16) == 32896
+        let d = piramide(foto, false)
+        assert d[3] == 5 && d[4] == 7 && d[5] == 0xFF8000 && d[6] == 0x0080FF
+        assert d[7] == 0x808080
+    }
 }
 
 test "mipmaps de 5 por 3 y de 1 por 5: cuenta también el último píxel" {
-    let foto = image.Image { w: 5, h: 3, pixels: Vec.filled(60, 0) }
-    foto.pixels[56] = 255
-    let d = piramide(foto, false)
-    assert d[2] == 2 && d[3] == 6 && d[4] == 21 && d[5] == 23
-    assert d[21] == 0 && d[22] == 34 && d[23] == 17
-    let columna = image.Image { w: 1, h: 5, pixels: Vec.filled(20, 0) }
-    columna.pixels[17] = 255
-    let c = piramide(columna, true)
-    assert c[2] == 2 && c[4] == 16 && c[5] == 20 && c.len() == 22
-    assert (c[20] >> 16) == 13107
+    provide { std.tasks.PoolTasks } {
+        let foto = image.Image { w: 5, h: 3, pixels: Vec.filled(60, 0) }
+        foto.pixels[56] = 255
+        let d = piramide(foto, false)
+        assert d[2] == 2 && d[3] == 6 && d[4] == 21 && d[5] == 23
+        assert d[21] == 0 && d[22] == 34 && d[23] == 17
+        let columna = image.Image { w: 1, h: 5, pixels: Vec.filled(20, 0) }
+        columna.pixels[17] = 255
+        let c = piramide(columna, true)
+        assert c[2] == 2 && c[4] == 16 && c[5] == 20 && c.len() == 22
+        assert (c[20] >> 16) == 13107
+    }
 }
 
 test "mapa de un píxel y bordes por eje independientes" {
-    let d = piramide(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 255] }, false)
-    assert d.len() == 5 && d[2] == 0 && d[3] == 4 && d[4] == 0x030201
+    provide { std.tasks.PoolTasks } {
+        let d = piramide(image.Image { w: 1, h: 1, pixels: [1, 2, 3, 255] }, false)
+        assert d.len() == 5 && d[2] == 0 && d[3] == 4 && d[4] == 0x030201
+    }
     let normal = Textura {}
     let uv = Textura { u: .Sujeta, v: .Espejo }
     let vu = Textura { u: .Espejo, v: .Sujeta }
@@ -109,4 +115,42 @@ test "asignar un mapa nuevo o cambiarlo de color a datos exige prepararlo primer
     let mal_uso = try { let _ = dir_mapa(tabla, t, false)?; false } catch { motor.gpu.Error { .. } => true }
     let falta = try { let _ = dir_mapa(tabla, Textura { imagen: 2 }, true)?; false } catch { motor.gpu.Error { .. } => true }
     assert mal_uso && falta
+}
+
+test "la pirámide y el empaquetado paralelo coinciden bit a bit en imágenes grandes" {
+    provide { std.tasks.PoolTasks } {
+        let w: u32 = 256
+        let h: u32 = 256
+        let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+        for y in 0..h {
+            for x in 0..w {
+                px.push(((x * 7 + y * 13) & 255).to_u8())
+                px.push(((x * 3 + y * 17) & 255).to_u8())
+                px.push(((x * 11 + y * 5) & 255).to_u8())
+                px.push(((x + y) & 255).to_u8())
+            }
+        }
+        let foto = image.Image { w, h, pixels: px }
+        let srgb = tabla_srgb()
+        let ref_c = piramide(foto, true)
+        let capa_c = empaqueta_capa(foto, motor.gpu.COLOR_SRGB, srgb)
+        // Nivel 0 exacto y nivel 1 coincidente con la pirámide sRGB
+        for i in 0..(w.to_u64() * h.to_u64()) {
+            let k = i * 4
+            let esperado = foto.pixels[k].to_u32() | (foto.pixels[k + 1].to_u32() << 8) | (foto.pixels[k + 2].to_u32() << 16) | (foto.pixels[k + 3].to_u32() << 24)
+            assert capa_c[i] == esperado
+        }
+        let n1_off = ref_c[4].to_u64()
+        let out_n1 = w.to_u64() * h.to_u64()
+        for i in 0..(128u64 * 128) {
+            let rg = ref_c[n1_off + i * 2]
+            let ba = ref_c[n1_off + i * 2 + 1]
+            let esp = srgb[(rg & 65535).to_u64()] | (srgb[(rg >> 16).to_u64()] << 8) | (srgb[(ba & 65535).to_u64()] << 16) | (((ba >> 16) + 128) / 257 << 24)
+            assert capa_c[out_n1 + i] == esp
+        }
+        let ref_d = piramide(foto, false)
+        let capa_d = empaqueta_capa(foto, motor.gpu.DATOS_RGB, [])
+        let off_d = ref_d[4].to_u64()
+        for i in 0..(128u64 * 128) { assert capa_d[out_n1 + i] == ref_d[off_d + i] }
+    }
 }

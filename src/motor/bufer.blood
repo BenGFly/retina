@@ -28,6 +28,55 @@ pub struct Bufer {
     local: bool
 }
 
+pub const SIN_BUFER: Bufer = Bufer { id: 0, mem: 0, dir: 0, mapa: 0, tam: 0, reserva: 0, local: false }
+
+/// Trozo dentro de un búfer grande de la gráfica: agrupa muchas reservas pequeñas.
+@derive(Copy)
+pub struct Trozo {
+    pub bufer: Bufer
+    pub inicio: u64
+    pub dir: u64
+    pub tam: u64
+}
+
+pub struct Almacen {
+    bloques: Vec<Bufer> = []
+    actual: Bufer = SIN_BUFER
+    uso: u64 = 0
+}
+
+pub fn Almacen.reserva(mut a: Almacen, mut g: Gpu, tam: u64, alinea: u64) -> Trozo
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let bytes = (std.num.max(tam, 16) + 15) / 16 * 16
+    let al = std.num.max(alinea, 16)
+    if bytes >= 2 * 1048576 {
+        let b = g.bufer(bytes, .Grafica)?
+        a.bloques.push(b)
+        return Trozo { bufer: b, inicio: 0, dir: b.dir, tam: bytes }
+    }
+    if a.actual.id != 0 {
+        let ini = (a.uso + al - 1) / al * al
+        if ini + bytes <= a.actual.tam {
+            a.uso = ini + bytes
+            return Trozo { bufer: a.actual, inicio: ini, dir: a.actual.dir + ini, tam: bytes }
+        }
+    }
+    let n = a.bloques.len()
+    let cap: u64 = if n == 0 { 262_144 } else if n == 1 { 1048576 } else if n == 2 { 2 * 1048576 } else { 4 * 1048576 }
+    let b = g.bufer(std.num.max(bytes, cap), .Grafica)?
+    a.bloques.push(b)
+    a.actual = b
+    a.uso = bytes
+    Trozo { bufer: b, inicio: 0, dir: b.dir, tam: bytes }
+}
+
+pub fn Almacen.suelta(mut a: Almacen, mut g: Gpu) needs { std.Unsafe, motor.nativo.Llama } {
+    for b in a.bloques { g.suelta(b) }
+    a.bloques.clear()
+    a.actual = SIN_BUFER
+    a.uso = 0
+}
+
 // Para prestar memoria al limpiador de ruido, Windows da un asa y Linux un descriptor de archivo.
 priv const WINDOWS: bool = std.os.target() is .Windows
 priv const TIPO_ASA: u32 = if WINDOWS { motor.vk.EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT } else { 1 }

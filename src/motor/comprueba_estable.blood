@@ -78,7 +78,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 }
 
 priv fn prueba(ancho: u32, alto: u32, previos: u32) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     std.sys.Stdio.write_out("Resolución ${ancho}×$alto, $previos vecinos antes de limpiar, validación de Vulkan activa\n")?
     let e = escena(ancho, alto)
     let spv = motor.Shaders.lee("shaders")?
@@ -152,7 +152,7 @@ priv fn panel_blanco() -> motor.Escena {
 }
 
 priv fn prueba_lente(spv: motor.Shaders) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = panel_blanco()
     e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: 90.0, foco: 4.0, lente: 0.5 }
     ante_lente(0.0, mut e)
@@ -194,7 +194,7 @@ priv fn contraste_raya(d: [u8]) -> f32 {
 }
 
 priv fn prueba_paso(spv: motor.Shaders) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal: u8 = 0
     for camara in [false, true] {
         let e = panel_blanco()
@@ -231,7 +231,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 // Trazar al doble y reducir tiene que dar la misma imagen, con el mismo resplandor, que trazar a tamaño final. Solo pueden
 // cambiar los bordes del panel. Con vecinos se comprueba además que el tamaño de dentro no se escapa a la salida.
 priv fn prueba_detalle(spv: motor.Shaders) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal: u8 = 0
     for resplandor in [0.0f32, 0.3] {
         let e = escena(256, 128)
@@ -254,7 +254,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 }
 
 priv fn pruebas() -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal = prueba(128, 64, 0)?
     // Un número impar de píxeles deja al descubierto fallos de alineación entre planos.
     mal += prueba(128, 64, 1)?
@@ -267,7 +267,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             pruebas() catch {
                 motor.gpu.Error { donde, codigo } => {

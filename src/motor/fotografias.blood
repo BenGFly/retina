@@ -183,13 +183,23 @@ priv fn cambia_imagen(mut g: Gpu, im: CapasFoto, capa: u32, antes: bool) needs {
     let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, de, a, 0, 0, 0, 0, 0, 1, b)
 }
 
-pub fn Gpu.sube_capa(mut g: Gpu, f: FuncionesFoto, im: CapasFoto, capa: u32, d: Vec<u32>)
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    let n = 4 * d.len()
-    let b = g.bufer(n, .Subida)?
-    let _ = motor.nativo.Win.copia_u32(b.mapa, d, n)
-    g.empieza()?
-    assert capa < im.capas
+pub fn CapasFoto.bytes_capa(im: CapasFoto) -> u64 {
+    let w = im.ancho
+    let h = im.alto
+    let bytes: u64 = if im.formato == RUG_METAL { 2 } else { 4 }
+    let sitio: u64 = 0
+    for _ in 0..im.niveles {
+        sitio += (w.to_u64() * h.to_u64() * bytes + 3) / 4 * 4
+        w = std.num.max(1, w / 2)
+        h = std.num.max(1, h / 2)
+    }
+    sitio
+}
+
+/// Apunta la copia de una capa desde un búfer de subida ya abierto en la lista de órdenes actual.
+pub fn Gpu.apunta_capa(mut g: Gpu, f: FuncionesFoto, im: CapasFoto, capa: u32, b: Bufer, inicio: u64, n: u64)
+needs { std.Unsafe, motor.nativo.Llama } {
+    assert capa < im.capas && inicio <= b.tam && n <= b.tam - inicio
     cambia_imagen(mut g, im, capa, true)
     let p = g.z.alinea(8)
     let w = im.ancho
@@ -197,7 +207,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let bytes: u64 = if im.formato == RUG_METAL { 2 } else { 4 }
     let sitio: u64 = 0
     for i in 0..im.niveles {
-        g.z.u64(sitio)
+        g.z.u64(inicio + sitio)
         g.z.u32(0)
         g.z.u32(0)
         g.z.u32(COLOR)
@@ -215,6 +225,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - p == 56 * im.niveles.to_u64() && sitio == n
     let _ = motor.nativo.Llama.a6(f.copia, g.orden, b.id, im.id, DESTINO_COPIA.to_u64(), im.niveles.to_u64(), p)
     cambia_imagen(mut g, im, capa, false)
+}
+
+pub fn Gpu.sube_capa(mut g: Gpu, f: FuncionesFoto, im: CapasFoto, capa: u32, d: Vec<u32>)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let n = 4 * d.len()
+    let b = g.bufer(n, .Subida)?
+    let _ = motor.nativo.Win.copia_u32(b.mapa, d, n)
+    g.empieza()?
+    g.apunta_capa(f, im, capa, b, 0, n)
     g.lanza()?
     let _ = g.espera()?
     g.suelta(b)

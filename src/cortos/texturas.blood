@@ -258,7 +258,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         }
         _ => ?
     }
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let a = motor.Ajustes { ancho: 960, alto: 540, trozos: 1, muestras, validar: true }

@@ -62,7 +62,7 @@ priv fn compara_malla_glb(mut r: ComprobacionGlb, o: Objeto, m: Malla, copia: Es
 }
 
 /// Compara contra la pose original. Pasar los mismos ajustes que a Escena.glb.
-pub fn Escena.comprueba_glb(e: Escena, a: AjustesGlb, move bytes: Vec<u8>) -> ComprobacionGlb fails { ErrorGlb } {
+pub fn Escena.comprueba_glb(e: Escena, a: AjustesGlb, move bytes: Vec<u8>) -> ComprobacionGlb needs { std.tasks.Tasks } fails { ErrorGlb } {
     let copia = Escena.nueva()
     let g = motor.glb.Glb.lee(bytes, mut copia, false) catch {
         motor.glb.Error { que } => fail ErrorGlb { que: "al releer el archivo con Glb.lee, $que" }

@@ -3,8 +3,8 @@ namespace motor
 
 @derive(Copy)
 priv struct MallaGpu {
-    vertices: motor.gpu.Bufer
-    indices: motor.gpu.Bufer
+    vertices: motor.gpu.Trozo
+    indices: motor.gpu.Trozo
     uv: u64
     mats: u64
     pesos: u64
@@ -61,6 +61,119 @@ priv const TAM_CASILLA: u64 = 36
 
 priv fn mult(n: u64, m: u64) -> u64 { (n + m - 1) / m * m }
 
+priv const TAM_SUBIDA: u64 = 64 * 1048576
+priv const MAX_COPIAS_LOTE: u64 = 16_000
+priv const MAX_BLAS_LOTE: u64 = 2048
+
+/// Reutiliza un único búfer de subida (hasta 64 MiB) y agrupa copias en un solo envío.
+priv struct Subidor {
+    bufer: motor.gpu.Bufer
+    uso: u64 = 0
+    abierto: bool = false
+    copias: u64 = 0
+}
+
+priv fn subidor_nuevo(mut g: motor.gpu.Gpu, esperado: u64) -> Subidor
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let tam = std.num.min(TAM_SUBIDA, std.num.max(65536u64, mult(esperado, 16)))
+    Subidor { bufer: g.bufer(tam, .Subida)? }
+}
+
+priv fn subidor_vacia(mut s: Subidor, mut g: motor.gpu.Gpu)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if !s.abierto { return }
+    g.lanza()?
+    let _ = g.espera()?
+    s.uso = 0
+    s.abierto = false
+    s.copias = 0
+}
+
+priv fn subidor_sube_f32(mut s: Subidor, mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, datos: [f32]) -> motor.gpu.Trozo
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let bytes = datos.len() * 4
+    let tr = al.reserva(mut g, bytes, 32)?
+    if bytes == 0 { return tr }
+    if bytes <= s.bufer.tam {
+        if s.abierto && (s.uso + bytes > s.bufer.tam || s.copias >= MAX_COPIAS_LOTE) { subidor_vacia(mut s, mut g)? }
+        if !s.abierto { g.empieza()?; s.abierto = true }
+        let _ = motor.nativo.Win.copia_f32(s.bufer.mapa + s.uso, datos, bytes)
+        g.copia_entre(s.bufer, s.uso, tr.bufer, tr.inicio, bytes)
+        s.uso = mult(s.uso + bytes, 16)
+        s.copias += 1
+        return tr
+    }
+    subidor_vacia(mut s, mut g)?
+    let paso = s.bufer.tam / 4
+    let pos: u64 = 0
+    while pos < datos.len() {
+        let cnt = std.num.min(paso, datos.len() - pos)
+        let nb = cnt * 4
+        let _ = motor.nativo.Win.copia_f32(s.bufer.mapa, datos[pos..pos + cnt], nb)
+        g.empieza()?
+        g.copia_entre(s.bufer, 0, tr.bufer, tr.inicio + pos * 4, nb)
+        g.lanza()?
+        let _ = g.espera()?
+        pos += cnt
+    }
+    tr
+}
+
+priv fn subidor_sube_u32_en(mut s: Subidor, mut g: motor.gpu.Gpu, dst: motor.gpu.Bufer, dst_ini: u64, datos: [u32])
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let bytes = datos.len() * 4
+    if bytes == 0 { return }
+    if bytes <= s.bufer.tam {
+        if s.abierto && (s.uso + bytes > s.bufer.tam || s.copias >= MAX_COPIAS_LOTE) { subidor_vacia(mut s, mut g)? }
+        if !s.abierto { g.empieza()?; s.abierto = true }
+        let _ = motor.nativo.Win.copia_u32(s.bufer.mapa + s.uso, datos, bytes)
+        g.copia_entre(s.bufer, s.uso, dst, dst_ini, bytes)
+        s.uso = mult(s.uso + bytes, 16)
+        s.copias += 1
+        return
+    }
+    subidor_vacia(mut s, mut g)?
+    let paso = s.bufer.tam / 4
+    let pos: u64 = 0
+    while pos < datos.len() {
+        let cnt = std.num.min(paso, datos.len() - pos)
+        let nb = cnt * 4
+        let _ = motor.nativo.Win.copia_u32(s.bufer.mapa, datos[pos..pos + cnt], nb)
+        g.empieza()?
+        g.copia_entre(s.bufer, 0, dst, dst_ini + pos * 4, nb)
+        g.lanza()?
+        let _ = g.espera()?
+        pos += cnt
+    }
+}
+
+priv fn subidor_sube_u32(mut s: Subidor, mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, datos: [u32]) -> motor.gpu.Trozo
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let bytes = datos.len() * 4
+    let tr = al.reserva(mut g, bytes, 32)?
+    subidor_sube_u32_en(mut s, mut g, tr.bufer, tr.inicio, datos)?
+    tr
+}
+
+priv fn subidor_sube_pares_u32(mut s: Subidor, mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, a: [u32], b: [u32]) -> motor.gpu.Trozo
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let n = a.len()
+    let tr = al.reserva(mut g, n * 8, 32)?
+    let bloque = std.num.min(n, 16_384u64)
+    let tmp: Vec<u32> = Vec.filled(bloque * 2, 0)
+    let pos: u64 = 0
+    while pos < n {
+        let cnt = std.num.min(bloque, n - pos)
+        for k in 0..cnt {
+            tmp[k * 2] = a[pos + k]
+            tmp[k * 2 + 1] = b[pos + k]
+        }
+        subidor_sube_u32_en(mut s, mut g, tr.bufer, tr.inicio + pos * 8, tmp.view_of()[0..cnt * 2])?
+        pos += cnt
+    }
+    tr
+}
+
 /// Manda datos a un búfer nuevo que vive solo en la gráfica.
 priv fn sube(mut g: motor.gpu.Gpu, datos_f: Vec<f32>, datos_u: Vec<u32>) -> motor.gpu.Bufer
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
@@ -87,7 +200,7 @@ priv fn comprueba_uv(mat: Material, uv_aparte: bool) fails { motor.gpu.Error } {
 }
 
 pub fn Render.nuevo(pide: Ajustes, e: Escena, spv: Shaders) -> Render
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env } fails { motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { motor.gpu.Error } {
     // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
     let detalle = std.num.clamp(pide.detalle, 1, 4)
     let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, previos: previos_de(pide), ..pide }
@@ -123,7 +236,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         }
         opciones = opciones | TUBOS
     }
-    let (imagenes, banco, nativas) = sube_imagenes(mut g, e, a.filtro_imagenes)?
+    let almacen = motor.gpu.Almacen {}
+    let (imagenes, banco, nativas) = sube_imagenes(mut g, mut almacen, e, a.filtro_imagenes)?
     if nativas { opciones = opciones | IMAGENES_VK }
     let cielo_buscado = if a.busca_cielo { tabla_del_cielo(e.panorama) } else { [] }
     if cielo_buscado.len() > 0 { opciones = opciones | BUSCA_CIELO }
@@ -157,15 +271,67 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         cola_paso = mult(16 + nb * 4, 64)
     }
     let nada_f: Vec<f32> = []
-    let mallas: Vec<MallaGpu> = []
-    let mayor: u64 = 1024
+    let total_subida: u64 = 0
     for m in e.mallas {
-        let mg = if m.curvas && !g.barridas { sube_malla(mut g, tubos(m), imagenes.len() > 0)? }
-                 else { sube_malla(mut g, m, imagenes.len() > 0)? }
-        mayor = std.num.max(mayor, mg.acel.taller_construir)
-        mallas.push(mg)
+        let mult_tubos: u64 = if m.curvas && !g.barridas { 7 } else { 1 }
+        total_subida += m.vertices.len() * 4 * mult_tubos
+        total_subida += m.indices.len() * 4 * (if mult_tubos > 1 { 48 } else { 1 })
+        if imagenes.len() > 0 { total_subida += m.uv.len() * 4 }
+        total_subida += m.mats.len() * 4 + m.huesos.len() * 8 * mult_tubos + m.formas.len() * 4 * mult_tubos
     }
-    let objetos: Vec<ObjetoGpu> = []
+    let mallas: Vec<MallaGpu> = Vec.with_capacity(e.mallas.len())
+    let mayor_est: u64 = 0
+    let suma_estatico: u64 = 0
+    {
+        let sub = subidor_nuevo(mut g, total_subida)?
+        defer g.suelta(sub.bufer)
+        for m in e.mallas {
+            let mg = if m.curvas && !g.barridas { sube_malla(mut g, mut almacen, mut sub, tubos(m), imagenes.len() > 0)? }
+                     else { sube_malla(mut g, mut almacen, mut sub, m, imagenes.len() > 0)? }
+            if mg.acel.id != 0 {
+                mayor_est = std.num.max(mayor_est, mg.acel.taller_construir)
+                suma_estatico += mult(mg.acel.taller_construir, 256)
+            }
+            mallas.push(mg)
+        }
+        subidor_vacia(mut sub, mut g)?
+    }
+    // Índices de las mallas que no se doblan: se construyen en lotes antes de reservar los planos para no subir el pico de VRAM.
+    if suma_estatico > 0 {
+        let pide_est = std.num.max(mayor_est, std.num.min(suma_estatico, 16 * 1048576))
+        let taller_est = g.bufer(pide_est + 256, .Grafica)?
+        defer g.suelta(taller_est)
+        let base_t = mult(taller_est.dir, 256)
+        let cap_t = taller_est.dir + taller_est.tam - base_t
+        let acels: Vec<motor.gpu.Acel> = []
+        let ajustar: Vec<bool> = []
+        let talleres: Vec<u64> = []
+        let pos: u64 = 0
+        for m in mallas {
+            if m.acel.id == 0 { continue }
+            let pide_b = mult(m.acel.taller_construir, 256)
+            if acels.len() > 0 && (pos + pide_b > cap_t || acels.len() >= MAX_BLAS_LOTE) {
+                g.empieza()?
+                g.construye_lote(acels, ajustar, talleres)
+                g.lanza()?
+                let _ = g.espera()?
+                acels.clear(); ajustar.clear(); talleres.clear()
+                pos = 0
+            }
+            acels.push(m.acel)
+            ajustar.push(false)
+            talleres.push(base_t + pos)
+            pos += pide_b
+        }
+        if acels.len() > 0 {
+            g.empieza()?
+            g.construye_lote(acels, ajustar, talleres)
+            g.lanza()?
+            let _ = g.espera()?
+        }
+    }
+    let mayor: u64 = 1024
+    let objetos: Vec<ObjetoGpu> = Vec.with_capacity(e.objetos.len())
     let n_huesos: u32 = 0
     let n_pesos: u32 = 0
     let suma_taller: u64 = 0
@@ -181,10 +347,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
             if e.materiales[k.to_u64()].translucido > 0.0 { trans = true }
         }
         if e.mallas[o.malla].cambia() {
-            let d = g.bufer(m.n.to_u64() * 32, .Grafica)?
+            let d = almacen.reserva(mut g, m.n.to_u64() * 32, 32)?
             let acel = if e.mallas[o.malla].curvas && g.barridas {
-                g.acel_curvas(d.dir, 32, m.n, m.indices.dir, m.primitivas, true)?
-            } else { g.acel_malla(d.dir, 32, m.n, m.indices.dir, m.primitivas, true)? }
+                g.acel_curvas_en(mut almacen, d.dir, 32, m.n, m.indices.dir, m.primitivas, true)?
+            } else { g.acel_malla_en(mut almacen, d.dir, 32, m.n, m.indices.dir, m.primitivas, true)? }
             let pide = std.num.max(acel.taller_construir, acel.taller_ajustar)
             mayor = std.num.max(mayor, pide)
             suma_taller += mult(pide, 256)
@@ -245,20 +411,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         .Some(Causticas { programa: t, mapa: b })
     } else { .None }
     let cola_reparto = g.bufer(if cola_paso > 0 { cola_paso * 2 } else { 16 }, .Grafica)?
-
-    // Índices de las mallas que no se doblan: se construyen una vez
-    for m in mallas {
-        g.empieza()?
-        g.construye(m.acel, false, mult(taller.dir, 256))
-        g.lanza()?
-        let _ = g.espera()?
-    }
     let limpiador: Option<motor.limpia.Limpiador> = .None
     if a.limpiar { limpiador = .Some(motor.limpia.Limpiador.abre(mut g, planos, a.ancho, a.alto)?) }
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
-    let estable = prepara_estable(mut g, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
+    let estable = prepara_estable(mut g, mut almacen, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
     guarda_cache_disco(mut g, mut cache_tub)
-    let render = Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
+    let render = Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, almacen, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
     if a.archivar {
         render.claves = .Some(claves_de(e, render.spv, opciones))
         let cuantos = 2 * render.estable.radio.to_u32() + 1
@@ -267,31 +425,22 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     render
 }
 
-priv fn sube_malla(mut g: motor.gpu.Gpu, m: Malla, imagenes: bool) -> MallaGpu
+priv fn sube_malla(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, mut sub: Subidor, m: Malla, imagenes: bool) -> MallaGpu
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    let nada_f: Vec<f32> = []
-    let nada_u: Vec<u32> = []
-    let v = sube(mut g, m.vertices, nada_u)?
-    let i = sube(mut g, nada_f, m.indices)?
+    let v = subidor_sube_f32(mut sub, mut g, mut al, m.vertices.view_of())?
+    let i = subidor_sube_u32(mut sub, mut g, mut al, m.indices.view_of())?
     let uv: u64 = 0
     if imagenes && m.uv.len() != 0 {
         if m.uv.len() != m.n_vertices() * 2 { fail motor.gpu.Error { donde: "faltan coordenadas de textura en la malla", codigo: 0 } }
-        uv = sube(mut g, m.uv, nada_u)?.dir
+        uv = subidor_sube_f32(mut sub, mut g, mut al, m.uv.view_of())?.dir
     }
-    let mats = if m.mats.len() > 0 { sube(mut g, nada_f, m.mats)?.dir } else { 0 }
-    let pesos: u64 = 0
-    if m.con_huesos() {
-        let junto: Vec<u32> = Vec.with_capacity(m.huesos.len() * 2)
-        for k in 0..m.huesos.len() {
-            junto.push(m.huesos[k])
-            junto.push(m.pesos[k])
-        }
-        pesos = sube(mut g, nada_f, junto)?.dir
-    }
-    let formas: u64 = if m.n_formas > 0 { sube(mut g, nada_f, m.formas)?.dir } else { 0 }
+    let mats = if m.mats.len() > 0 { subidor_sube_u32(mut sub, mut g, mut al, m.mats.view_of())?.dir } else { 0 }
+    let pesos: u64 = if m.con_huesos() { subidor_sube_pares_u32(mut sub, mut g, mut al, m.huesos.view_of(), m.pesos.view_of())?.dir } else { 0 }
+    let formas: u64 = if m.n_formas > 0 { subidor_sube_u32(mut sub, mut g, mut al, m.formas.view_of())?.dir } else { 0 }
     let n = m.n_vertices().to_u32()
     let primitivas = if m.curvas { m.n_tramos().to_u32() } else { m.n_triangulos().to_u32() }
-    let acel = if m.curvas { g.acel_curvas(v.dir, 32, n, i.dir, primitivas, false)? }
-               else { g.acel_malla(v.dir, 32, n, i.dir, primitivas, false)? }
+    let acel = if m.cambia() { motor.gpu.SIN_ACEL }
+               else if m.curvas { g.acel_curvas_en(mut al, v.dir, 32, n, i.dir, primitivas, false)? }
+               else { g.acel_malla_en(mut al, v.dir, 32, n, i.dir, primitivas, false)? }
     MallaGpu { vertices: v, indices: i, uv, mats, pesos, formas, n_formas: m.n_formas, escala_formas: m.escala_formas, acel, n, primitivas }
 }

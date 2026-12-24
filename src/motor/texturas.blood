@@ -47,14 +47,72 @@ priv fn lineal(c: u8) -> f32 {
     if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
 }
 
-// Cada píxel de destino cubre w/nw por h/nh píxeles del anterior. Medimos el solape
-// en unidades de 1/nw y 1/nh para no perder la última fila ni la columna en tamaños impares.
-priv fn reduce(mut d: Vec<u32>, inicio: u64, w: u64, h: u64, nw: u64, nh: u64, color: bool) {
-    let area = w * h
+priv fn tabla_lineal() -> Vec<u32> {
+    let tabla: Vec<u32> = Vec.with_capacity(256)
+    for i in 0..256 { tabla.push((lineal(i.to_u8()) * 65535.0 + 0.5).to_u32()) }
+    tabla
+}
+
+// Reduce filas [y_ini..y_fin) de `src` (w×h) en `dst` ((y_fin-y_ini)×nw).
+priv fn reduce_filas(src: [u32], w: u64, h: u64, nw: u64, nh: u64, color: bool, y_ini: u64, mut dst: [u32]) {
     let paso: u64 = if color { 2 } else { 1 }
-    for y in 0..nh {
+    let fila_dst = nw * paso
+    let n_filas = dst.len() / fila_dst
+    if w == nw * 2 && h == nh * 2 {
+        let fila_src = w * paso
+        if color {
+            for ly in 0..n_filas {
+                let y = y_ini + ly
+                let f0 = (y * 2) * fila_src
+                let f1 = f0 + fila_src
+                let out = ly * fila_dst
+                for x in 0..nw {
+                    let k0 = f0 + x * 4
+                    let k1 = f1 + x * 4
+                    let p00 = src[k0]
+                    let q00 = src[k0 + 1]
+                    let p01 = src[k0 + 2]
+                    let q01 = src[k0 + 3]
+                    let p10 = src[k1]
+                    let q10 = src[k1 + 1]
+                    let p11 = src[k1 + 2]
+                    let q11 = src[k1 + 3]
+                    let r = ((p00 & 65535) + (p01 & 65535) + (p10 & 65535) + (p11 & 65535) + 2) >> 2
+                    let g = ((p00 >> 16) + (p01 >> 16) + (p10 >> 16) + (p11 >> 16) + 2) >> 2
+                    let b = ((q00 & 65535) + (q01 & 65535) + (q10 & 65535) + (q11 & 65535) + 2) >> 2
+                    let a = ((q00 >> 16) + (q01 >> 16) + (q10 >> 16) + (q11 >> 16) + 2) >> 2
+                    dst[out + x * 2] = r | (g << 16)
+                    dst[out + x * 2 + 1] = b | (a << 16)
+                }
+            }
+        } else {
+            for ly in 0..n_filas {
+                let y = y_ini + ly
+                let f0 = (y * 2) * fila_src
+                let f1 = f0 + fila_src
+                let out = ly * fila_dst
+                for x in 0..nw {
+                    let k0 = f0 + x * 2
+                    let k1 = f1 + x * 2
+                    let p00 = src[k0]
+                    let p01 = src[k0 + 1]
+                    let p10 = src[k1]
+                    let p11 = src[k1 + 1]
+                    let r = ((p00 & 255) + (p01 & 255) + (p10 & 255) + (p11 & 255) + 2) >> 2
+                    let g = (((p00 >> 8) & 255) + ((p01 >> 8) & 255) + ((p10 >> 8) & 255) + ((p11 >> 8) & 255) + 2) >> 2
+                    let b = (((p00 >> 16) & 255) + ((p01 >> 16) & 255) + ((p10 >> 16) & 255) + ((p11 >> 16) & 255) + 2) >> 2
+                    dst[out + x] = r | (g << 8) | (b << 16)
+                }
+            }
+        }
+        return
+    }
+    let area = w * h
+    for ly in 0..n_filas {
+        let y = y_ini + ly
         let y0 = y * h
         let y1 = y0 + h
+        let out = ly * fila_dst
         for x in 0..nw {
             let x0 = x * w
             let x1 = x0 + w
@@ -67,18 +125,18 @@ priv fn reduce(mut d: Vec<u32>, inicio: u64, w: u64, h: u64, nw: u64, nh: u64, c
                 for i in (x0 / nw)..((x1 + nw - 1) / nw) {
                     let dx = std.num.min(x1, (i + 1) * nw) - std.num.max(x0, i * nw)
                     let peso = dx * dy
-                    let k = inicio + (j * w + i) * paso
-                    let p = d[k]
+                    let k = (j * w + i) * paso
+                    let p = src[k]
                     if color {
                         r += (p & 65535).to_u64() * peso
                         g += (p >> 16).to_u64() * peso
-                        let ba = d[k + 1]
+                        let ba = src[k + 1]
                         b += (ba & 65535).to_u64() * peso
                         a += (ba >> 16).to_u64() * peso
                     } else {
                         r += (p & 255).to_u64() * peso
                         g += ((p >> 8) & 255).to_u64() * peso
-                        b += (p >> 16).to_u64() * peso
+                        b += ((p >> 16) & 255).to_u64() * peso
                     }
                 }
             }
@@ -86,19 +144,139 @@ priv fn reduce(mut d: Vec<u32>, inicio: u64, w: u64, h: u64, nw: u64, nh: u64, c
             let verde = ((g + area / 2) / area).to_u32()
             let azul = ((b + area / 2) / area).to_u32()
             if color {
-                d.push(rojo | (verde << 16))
-                d.push(azul | (((a + area / 2) / area).to_u32() << 16))
+                dst[out + x * 2] = rojo | (verde << 16)
+                dst[out + x * 2 + 1] = azul | (((a + area / 2) / area).to_u32() << 16)
             } else {
-                d.push(rojo | (verde << 8) | (azul << 16))
+                dst[out + x] = rojo | (verde << 8) | (azul << 16)
             }
         }
     }
 }
 
+priv fn reduce_nivel(src: [u32], w: u64, h: u64, nw: u64, nh: u64, color: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+    let paso: u64 = if color { 2 } else { 1 }
+    let fila = nw * paso
+    let dst: Vec<u32> = Vec.filled(nw * nh * paso, 0)
+    if nw * nh >= 16_384 && nh >= 8 {
+        let filas_bloque = std.num.max(1u64, nh / 32)
+        std.tasks.par_for_chunks_mut(mut dst, filas_bloque * fila, { bloque, mut trozo =>
+            reduce_filas(src, w, h, nw, nh, color, bloque * filas_bloque, mut trozo)
+        })
+    } else {
+        reduce_filas(src, w, h, nw, nh, color, 0, mut dst)
+    }
+    dst
+}
+
+// Reduce directamente desde píxeles RGBA8 al primer nivel reducido (nw×nh) sin construir el nivel 0 completo en 16 bits.
+priv fn reduce_desde_rgba_filas(px: [u8], tabla: [u32], w: u64, h: u64, nw: u64, nh: u64, color: bool, y_ini: u64, mut dst: [u32]) {
+    let paso: u64 = if color { 2 } else { 1 }
+    let fila_dst = nw * paso
+    let n_filas = dst.len() / fila_dst
+    if w == nw * 2 && h == nh * 2 {
+        let fila_src = w * 4
+        if color {
+            for ly in 0..n_filas {
+                let y = y_ini + ly
+                let f0 = (y * 2) * fila_src
+                let f1 = f0 + fila_src
+                let out = ly * fila_dst
+                for x in 0..nw {
+                    let k00 = f0 + x * 8
+                    let k01 = k00 + 4
+                    let k10 = f1 + x * 8
+                    let k11 = k10 + 4
+                    let r = (tabla[px[k00].to_u64()] + tabla[px[k01].to_u64()] + tabla[px[k10].to_u64()] + tabla[px[k11].to_u64()] + 2) >> 2
+                    let g = (tabla[px[k00 + 1].to_u64()] + tabla[px[k01 + 1].to_u64()] + tabla[px[k10 + 1].to_u64()] + tabla[px[k11 + 1].to_u64()] + 2) >> 2
+                    let b = (tabla[px[k00 + 2].to_u64()] + tabla[px[k01 + 2].to_u64()] + tabla[px[k10 + 2].to_u64()] + tabla[px[k11 + 2].to_u64()] + 2) >> 2
+                    let a = ((px[k00 + 3].to_u32() + px[k01 + 3].to_u32() + px[k10 + 3].to_u32() + px[k11 + 3].to_u32()) * 257 + 2) >> 2
+                    dst[out + x * 2] = r | (g << 16)
+                    dst[out + x * 2 + 1] = b | (a << 16)
+                }
+            }
+        } else {
+            for ly in 0..n_filas {
+                let y = y_ini + ly
+                let f0 = (y * 2) * fila_src
+                let f1 = f0 + fila_src
+                let out = ly * fila_dst
+                for x in 0..nw {
+                    let k00 = f0 + x * 8
+                    let k01 = k00 + 4
+                    let k10 = f1 + x * 8
+                    let k11 = k10 + 4
+                    let r = (px[k00].to_u32() + px[k01].to_u32() + px[k10].to_u32() + px[k11].to_u32() + 2) >> 2
+                    let g = (px[k00 + 1].to_u32() + px[k01 + 1].to_u32() + px[k10 + 1].to_u32() + px[k11 + 1].to_u32() + 2) >> 2
+                    let b = (px[k00 + 2].to_u32() + px[k01 + 2].to_u32() + px[k10 + 2].to_u32() + px[k11 + 2].to_u32() + 2) >> 2
+                    dst[out + x] = r | (g << 8) | (b << 16)
+                }
+            }
+        }
+        return
+    }
+    let area = w * h
+    for ly in 0..n_filas {
+        let y = y_ini + ly
+        let y0 = y * h
+        let y1 = y0 + h
+        let out = ly * fila_dst
+        for x in 0..nw {
+            let x0 = x * w
+            let x1 = x0 + w
+            let r: u64 = 0
+            let g: u64 = 0
+            let b: u64 = 0
+            let a: u64 = 0
+            for j in (y0 / nh)..((y1 + nh - 1) / nh) {
+                let dy = std.num.min(y1, (j + 1) * nh) - std.num.max(y0, j * nh)
+                for i in (x0 / nw)..((x1 + nw - 1) / nw) {
+                    let dx = std.num.min(x1, (i + 1) * nw) - std.num.max(x0, i * nw)
+                    let peso = dx * dy
+                    let k = (j * w + i) * 4
+                    if color {
+                        r += tabla[px[k].to_u64()].to_u64() * peso
+                        g += tabla[px[k + 1].to_u64()].to_u64() * peso
+                        b += tabla[px[k + 2].to_u64()].to_u64() * peso
+                        a += (px[k + 3].to_u64() * 257) * peso
+                    } else {
+                        r += px[k].to_u64() * peso
+                        g += px[k + 1].to_u64() * peso
+                        b += px[k + 2].to_u64() * peso
+                    }
+                }
+            }
+            let rojo = ((r + area / 2) / area).to_u32()
+            let verde = ((g + area / 2) / area).to_u32()
+            let azul = ((b + area / 2) / area).to_u32()
+            if color {
+                dst[out + x * 2] = rojo | (verde << 16)
+                dst[out + x * 2 + 1] = azul | (((a + area / 2) / area).to_u32() << 16)
+            } else {
+                dst[out + x] = rojo | (verde << 8) | (azul << 16)
+            }
+        }
+    }
+}
+
+priv fn reduce_desde_rgba(px: [u8], tabla: [u32], w: u64, h: u64, nw: u64, nh: u64, color: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+    let paso: u64 = if color { 2 } else { 1 }
+    let fila = nw * paso
+    let dst: Vec<u32> = Vec.filled(nw * nh * paso, 0)
+    if nw * nh >= 16_384 && nh >= 8 {
+        let filas_bloque = std.num.max(1u64, nh / 32)
+        std.tasks.par_for_chunks_mut(mut dst, filas_bloque * fila, { bloque, mut trozo =>
+            reduce_desde_rgba_filas(px, tabla, w, h, nw, nh, color, bloque * filas_bloque, mut trozo)
+        })
+    } else {
+        reduce_desde_rgba_filas(px, tabla, w, h, nw, nh, color, 0, mut dst)
+    }
+    dst
+}
+
 /// Cabecera: ancho, alto, índice del último nivel y posición de cada nivel en palabras de 32 bits.
 /// Color en RGBA de 16 bits lineales. El alfa ocupa los bits libres junto al azul y
 /// no pasa por la curva sRGB. Los mapas de datos se guardan en RGB de 8 bits.
-priv fn piramide(foto: image.Image, color: bool) -> Vec<u32> {
+priv fn piramide(foto: image.Image, color: bool) -> Vec<u32> needs { std.tasks.Tasks } {
     let w = foto.w.to_u64()
     let h = foto.h.to_u64()
     let niveles: u64 = 1
@@ -110,36 +288,61 @@ priv fn piramide(foto: image.Image, color: bool) -> Vec<u32> {
         n += w * h
     }
     let paso: u64 = if color { 2 } else { 1 }
-    let d: Vec<u32> = Vec.with_capacity(3 + niveles + n * paso)
-    d.push(foto.w)
-    d.push(foto.h)
-    d.push((niveles - 1).to_u32())
-    for _ in 0..niveles { d.push(0) }
+    let cab = 3 + niveles
+    let d: Vec<u32> = Vec.filled(cab + n * paso, 0)
+    d[0] = foto.w
+    d[1] = foto.h
+    d[2] = (niveles - 1).to_u32()
     w = foto.w.to_u64()
     h = foto.h.to_u64()
-    d[3] = d.len().to_u32()
-    let tabla: Vec<u32> = []
-    if color {
-        for i in 0..256 { tabla.push((lineal(i.to_u8()) * 65535.0 + 0.5).to_u32()) }
-    }
-    for i in 0..w * h {
-        let r = foto.pixels[i * 4]
-        let g = foto.pixels[i * 4 + 1]
-        let b = foto.pixels[i * 4 + 2]
-        if color {
-            d.push(tabla[r.to_u64()] | (tabla[g.to_u64()] << 16))
-            let alfa = foto.pixels[i * 4 + 3].to_u32() * 257
-            d.push(tabla[b.to_u64()] | (alfa << 16))
-        } else {
-            d.push(r.to_u32() | (g.to_u32() << 8) | (b.to_u32() << 16))
+    d[3] = cab.to_u32()
+    let tabla = if color { tabla_lineal() } else { [] }
+    let px = foto.pixels.view_of()
+    let tab = tabla.view_of()
+    let n0 = w * h
+    if n0 >= 32_768 {
+        let trozo_px = std.num.max(1024u64, n0 / 32)
+        std.tasks.par_for_chunks_mut(mut d.items.slice_mut(cab, cab + n0 * paso), trozo_px * paso, { bloque, mut dst =>
+            let base_px = bloque * trozo_px
+            let cuantos = dst.len() / paso
+            if color {
+                for i in 0..cuantos {
+                    let k = (base_px + i) * 4
+                    dst[i * 2] = tab[px[k].to_u64()] | (tab[px[k + 1].to_u64()] << 16)
+                    dst[i * 2 + 1] = tab[px[k + 2].to_u64()] | ((px[k + 3].to_u32() * 257) << 16)
+                }
+            } else {
+                for i in 0..cuantos {
+                    let k = (base_px + i) * 4
+                    dst[i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16)
+                }
+            }
+        })
+    } else {
+        for i in 0..n0 {
+            let k = i * 4
+            if color {
+                d[cab + i * 2] = tab[px[k].to_u64()] | (tab[px[k + 1].to_u64()] << 16)
+                d[cab + i * 2 + 1] = tab[px[k + 2].to_u64()] | ((px[k + 3].to_u32() * 257) << 16)
+            } else {
+                d[cab + i] = px[k].to_u32() | (px[k + 1].to_u32() << 8) | (px[k + 2].to_u32() << 16)
+            }
         }
     }
+    let pos = cab + n0 * paso
+    let actual: Vec<u32> = []
     for i in 1..niveles {
         let nw = std.num.max(w / 2, 1)
         let nh = std.num.max(h / 2, 1)
-        let anterior = d[2 + i].to_u64()
-        d[3 + i] = d.len().to_u32()
-        reduce(mut d, anterior, w, h, nw, nh, color)
+        d[3 + i] = pos.to_u32()
+        let sig = if i == 1 {
+            reduce_desde_rgba(px, tab, w, h, nw, nh, color)
+        } else {
+            reduce_nivel(actual.view_of(), w, h, nw, nh, color)
+        }
+        for k in 0..sig.len() { d[pos + k] = sig[k] }
+        pos += sig.len()
+        actual = move sig
         w = nw
         h = nh
     }

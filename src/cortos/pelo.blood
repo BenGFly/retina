@@ -165,7 +165,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     let ids = escena(mut e)
     let tramos: u64 = 0
     for m in e.mallas { tramos += m.n_tramos() }
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let a = motor.Ajustes { ancho, alto: ancho * 9 / 16, trozos, muestras, hebras, validar: true }

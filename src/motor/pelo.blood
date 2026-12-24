@@ -147,55 +147,144 @@ priv fn comprueba_postura(m: Malla, o: Objeto) fails { motor.gpu.Error } {
 // doblarse. En el shader se recupera directamente, sin deducirlo de la normal.
 priv const LADOS_PELO: u32 = 6
 
-priv fn tubos(m: Malla) -> Malla {
-    let n = LADOS_PELO
-    let a = Malla.vacia()
-    let total = m.n_vertices() * (n + 1).to_u64()
-    a.vertices = Vec.with_capacity(total * 8)
-    a.indices = Vec.with_capacity(total * 6)
+priv fn tubos_vertices_tramo(mv: [f32], ini: u64, fin: u64, cs: [f32; 6], sn: [f32; 6], mut v_dst: [f32]) {
+    let n = LADOS_PELO.to_u64()
     let x = math.Vec3.X
-    for i in 0..m.n_vertices() {
-        let p = m.punto(i)
-        let r = m.vertices[8 * i + 3]
-        let eje = math.Vec3.new(m.vertices[8 * i + 4], m.vertices[8 * i + 5], m.vertices[8 * i + 6])
-        let t = m.vertices[8 * i + 7]
+    if ini > 0 && mv[8 * ini + 7] != 0.0 {
+        let raiz = ini
+        while raiz > 0 && mv[8 * raiz + 7] != 0.0 { raiz -= 1 }
+        for i in raiz..ini {
+            let base = 8 * i
+            let eje = math.Vec3.new(mv[base + 4], mv[base + 5], mv[base + 6])
+            if mv[base + 7] == 0.0 { x = if std.f32.abs(eje.x) < 0.8 { math.Vec3.X } else { math.Vec3.Z } }
+            let referencia = if std.f32.abs(eje.y) < 0.8 { math.Vec3.Y } else { math.Vec3.Z }
+            x = x.sub(eje.scale(eje.dot(x))).try_normalize() ?? eje.cross(referencia).normalize_or_zero()
+        }
+    }
+    let out_v: u64 = 0
+    for i in ini..fin {
+        let base = 8 * i
+        let p = math.Vec3.new(mv[base], mv[base + 1], mv[base + 2])
+        let r = mv[base + 3]
+        let eje = math.Vec3.new(mv[base + 4], mv[base + 5], mv[base + 6])
+        let t = mv[base + 7]
         if t == 0.0 { x = if std.f32.abs(eje.x) < 0.8 { math.Vec3.X } else { math.Vec3.Z } }
         let referencia = if std.f32.abs(eje.y) < 0.8 { math.Vec3.Y } else { math.Vec3.Z }
         x = x.sub(eje.scale(eje.dot(x))).try_normalize() ?? eje.cross(referencia).normalize_or_zero()
         let y = eje.cross(x)
-        formas.vertice(mut a, p, eje, r, t)
+        v_dst[out_v] = p.x; v_dst[out_v + 1] = p.y; v_dst[out_v + 2] = p.z; v_dst[out_v + 3] = r
+        v_dst[out_v + 4] = eje.x; v_dst[out_v + 5] = eje.y; v_dst[out_v + 6] = eje.z; v_dst[out_v + 7] = t
+        out_v += 8
         for j in 0..n {
-            let ang = 6.2831853 * j.to_f32() / n.to_f32()
-            let normal = x.scale(std.f32.cos(ang)).add(y.scale(std.f32.sin(ang)))
-            formas.vertice(mut a, p.add(normal.scale(r)), normal, r, t)
+            let normal = x.scale(cs[j]).add(y.scale(sn[j]))
+            let q = p.add(normal.scale(r))
+            v_dst[out_v] = q.x; v_dst[out_v + 1] = q.y; v_dst[out_v + 2] = q.z; v_dst[out_v + 3] = r
+            v_dst[out_v + 4] = normal.x; v_dst[out_v + 5] = normal.y; v_dst[out_v + 6] = normal.z; v_dst[out_v + 7] = t
+            out_v += 8
         }
-        if m.con_huesos() {
-            for _ in 0..=n {
-                a.huesos.push(m.huesos[i])
-                a.pesos.push(m.pesos[i])
+    }
+}
+
+priv fn tubos(m: Malla) -> Malla needs { std.tasks.Tasks } {
+    let n = LADOS_PELO
+    let n1 = (n + 1).to_u64()
+    let nv = m.n_vertices()
+    let a = Malla.vacia()
+    let total = nv * n1
+    let cs: [f32; 6] = [
+        std.f32.cos(0.0),
+        std.f32.cos(6.2831853 * 1.0 / 6.0),
+        std.f32.cos(6.2831853 * 2.0 / 6.0),
+        std.f32.cos(6.2831853 * 3.0 / 6.0),
+        std.f32.cos(6.2831853 * 4.0 / 6.0),
+        std.f32.cos(6.2831853 * 5.0 / 6.0)
+    ]
+    let sn: [f32; 6] = [
+        std.f32.sin(0.0),
+        std.f32.sin(6.2831853 * 1.0 / 6.0),
+        std.f32.sin(6.2831853 * 2.0 / 6.0),
+        std.f32.sin(6.2831853 * 3.0 / 6.0),
+        std.f32.sin(6.2831853 * 4.0 / 6.0),
+        std.f32.sin(6.2831853 * 5.0 / 6.0)
+    ]
+    let mv = m.vertices.view_of()
+    let con_h = m.con_huesos()
+    a.vertices = Vec.filled(total * 8, 0.0)
+    if nv >= 4096 {
+        let paso = std.num.max(1024u64, nv / 64)
+        let floats_por_v = n1 * 8
+        std.tasks.par_for_chunks_mut(mut a.vertices, paso * floats_por_v, { ci, mut trozo =>
+            let ini = ci * paso
+            let fin = ini + trozo.len() / floats_por_v
+            tubos_vertices_tramo(mv, ini, fin, cs, sn, mut trozo)
+        })
+    } else {
+        tubos_vertices_tramo(mv, 0, nv, cs, sn, mut a.vertices)
+    }
+    if con_h {
+        a.huesos = Vec.filled(total, 0)
+        a.pesos = Vec.filled(total, 0)
+        let mh = m.huesos.view_of()
+        let mp = m.pesos.view_of()
+        if nv >= 8192 {
+            let paso = std.num.max(2048u64, nv / 64)
+            std.tasks.par_for_chunks_mut(mut a.huesos, paso * n1, { ci, mut trozo =>
+                let ini = ci * paso
+                let cnt = trozo.len() / n1
+                let o: u64 = 0
+                for k in 0..cnt {
+                    let hv = mh[ini + k]
+                    for _ in 0..n1 { trozo[o] = hv; o += 1 }
+                }
+            })
+            std.tasks.par_for_chunks_mut(mut a.pesos, paso * n1, { ci, mut trozo =>
+                let ini = ci * paso
+                let cnt = trozo.len() / n1
+                let o: u64 = 0
+                for k in 0..cnt {
+                    let wv = mp[ini + k]
+                    for _ in 0..n1 { trozo[o] = wv; o += 1 }
+                }
+            })
+        } else {
+            let o: u64 = 0
+            for i in 0..nv {
+                let hv = mh[i]
+                let wv = mp[i]
+                for _ in 0..n1 { a.huesos[o] = hv; a.pesos[o] = wv; o += 1 }
             }
         }
     }
+    // Cuenta exacta de índices (6*6 por tramo + 6*3 por raíz + 6*3 por punta)
+    let cap_idx = m.indices.len() * 48
+    a.indices = Vec.with_capacity(cap_idx)
     for k in m.indices {
         let ini = k * (n + 1)
         let fin = ini + n + 1
-        let raiz = m.vertices[8 * k.to_u64() + 7] == 0.0
-        let punta = m.vertices[8 * (k.to_u64() + 1) + 7] < 0.0
+        let raiz = mv[8 * k.to_u64() + 7] == 0.0
+        let punta = mv[8 * (k.to_u64() + 1) + 7] < 0.0
         for j in 0..n {
             let u = 1 + j
             let v = 1 + (j + 1) % n
-            for z in [ini + u, ini + v, fin + u, ini + v, fin + v, fin + u] { a.indices.push(z) }
-            if raiz { for z in [ini, ini + v, ini + u] { a.indices.push(z) } }
-            if punta { for z in [fin, fin + u, fin + v] { a.indices.push(z) } }
+            a.indices.push(ini + u); a.indices.push(ini + v); a.indices.push(fin + u)
+            a.indices.push(ini + v); a.indices.push(fin + v); a.indices.push(fin + u)
+            if raiz { a.indices.push(ini); a.indices.push(ini + v); a.indices.push(ini + u) }
+            if punta { a.indices.push(fin); a.indices.push(fin + u); a.indices.push(fin + v) }
         }
     }
     a.n_formas = m.n_formas
     a.escala_formas = m.escala_formas
-    for k in 0..m.formas.len() / 3 {
-        for _ in 0..=n {
-            a.formas.push(m.formas[3 * k])
-            a.formas.push(m.formas[3 * k + 1])
-            a.formas.push(m.formas[3 * k + 2])
+    if m.formas.len() > 0 {
+        a.formas = Vec.with_capacity(m.formas.len() * n1)
+        for k in 0..m.formas.len() / 3 {
+            let f0 = m.formas[3 * k]
+            let f1 = m.formas[3 * k + 1]
+            let f2 = m.formas[3 * k + 2]
+            for _ in 0..=n {
+                a.formas.push(f0)
+                a.formas.push(f1)
+                a.formas.push(f2)
+            }
         }
     }
     a

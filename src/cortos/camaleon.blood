@@ -236,10 +236,10 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     e.cielo.radio_sol = 0.2722
     e.revelado = motor.Revelado { exposicion: 0.08, contraste: 1.4, saturacion: 0.95, resplandor: 0.02, vineta: 0.32, grano: 0.0 }
     let archivo = std.sys.Fs.read(a[0])?
-    let g = motor.glb.Glb.lee(archivo, mut e, true) catch { motor.glb.Error { que } => {
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo, mut e, true) catch { motor.glb.Error { que } => {
         std.sys.Stdio.eprintln("GLB: $que")
         return 1
-    } }
+    } } }
     let cuales: Vec<u32> = []
     for x in a[3].split(",") { cuales.push((std.num.parse_f32(x) ?? 0.0).to_u32()) }
     if cuales.len() == 1 { for n in cuales[0] + 1..numero(a, 4, 0.0).to_u32() + 1 { cuales.push(n) } }
@@ -298,7 +298,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         e.revelado.resplandor = 0.0
         e.revelado.vineta = 0.0
     }
-    provide { std.Unsafe } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
