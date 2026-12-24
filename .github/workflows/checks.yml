@@ -1,0 +1,86 @@
+# Compiles the GPU programs and the engine, and runs the tests that need no graphics card.
+#
+# GitHub's machines have no graphics card, so nothing here renders and a green check says nothing about the picture.
+# That part is done by hand on a real card: see CONTRIBUTING.md.
+#
+# Only Linux: Blood 0.0.19 was not published for Windows. The work is in .github/checks.sh, to run it at home too.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # GitHub drops a cache nobody uses for a week. This keeps the tools at hand, and notices a broken download
+    # before a pull request does.
+    - cron: "17 5 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  part:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: GPU programs, run: shaders, needs: vulkan }
+          - { name: Tests, run: tests, needs: blood }
+          # Every main in src, in three parts so that nobody waits long.
+          - { name: Programs 1/3, run: programs 1 3, needs: blood }
+          - { name: Programs 2/3, run: programs 2 3, needs: blood }
+          - { name: Programs 3/3, run: programs 3 3, needs: blood }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Which version
+        id: tool
+        run: echo "key=$(bash .github/checks.sh key ${{ matrix.needs }})" >> "$GITHUB_OUTPUT"
+
+      # A cache that fails only costs a download.
+      - name: Tools from the cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            .tools/linux
+            ~/.cache/blood/pkgs
+          key: ${{ steps.tool.outputs.key }}
+
+      - name: Tools
+        run: bash .github/checks.sh get_${{ matrix.needs }}
+
+      - name: Keep the tools in the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            .tools/linux
+            ~/.cache/blood/pkgs
+          key: ${{ steps.tool.outputs.key }}
+
+      - name: ${{ matrix.name }}
+        run: bash .github/checks.sh ${{ matrix.run }}
+
+  # One name to require in the rules of main, whatever the parts above are called.
+  all:
+    name: Checks
+    needs: part
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.part.result }}" = success

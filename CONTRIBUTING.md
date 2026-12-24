@@ -20,6 +20,14 @@ If it is about noise, also render the scenes of `cortos.ruidos` it affects, with
 
 Quality and compatibility come first. An improvement is less error **at the same time**, or less time for the same error. A shortcut that changes the picture has to be optional and off by default.
 
+## Branches, checks and versions
+
+`main` only changes through pull requests. Work on a branch, in your fork if you cannot push here, and open one. It is merged after a review and when the checks pass.
+
+The checks compile the GPU programs and the engine and run `blood test`, on Linux. You can run the same thing with `bash .github/checks.sh`. GitHub's machines have no graphics card, so nothing there looks at the picture: `./pruebas.ps1` and the measurements are still up to you. Say which card you used.
+
+Versions follow [Semantic Versioning](https://semver.org/). While they start with 0, a minor version (0.1 to 0.2) can break scenes, settings or files. If your change does, write it in the [changelog](CHANGELOG.md).
+
 ## Where things are
 
 | Folder | What |

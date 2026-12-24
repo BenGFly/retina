@@ -19,10 +19,10 @@ from PIL import Image
 
 AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAIZ = AQUI
-while not os.path.isdir(os.path.join(RAIZ, '.tools')):
+while not os.path.isdir(os.path.join(RAIZ, '.tools', 'blood')):
     RAIZ, antes = os.path.dirname(RAIZ), RAIZ
     if RAIZ == antes:
-        sys.exit('No encuentro la carpeta de Retina (.tools)')
+        sys.exit('No encuentro la carpeta de Retina (.tools/blood)')
 DEV = os.path.join(RAIZ, 'salida', 'dev')
 FOTOS = os.path.join(DEV, 'banco')
 WIN = os.name == 'nt'
