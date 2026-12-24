@@ -115,6 +115,9 @@ priv struct MuestraPaso {
 // Los puntos en reposo son los mismos en todos los fotogramas. Guardamos
 // la muestra al primer movimiento, junto con el radio para las copias rígidas.
 priv fn prepara_muestra(m: Malla) -> MuestraPaso {
+    let nv = m.n_vertices()
+    if m.huesos.len() != m.pesos.len() || (m.con_huesos() && m.huesos.len() != nv)
+        || m.formas.len() != 3 * nv * m.n_formas.to_u64() { return MuestraPaso {} }
     let indices = [0u64; 256]
     let n = muestra_del_paso(m, mut indices)
     let puntos: Vec<VerticePaso> = Vec.with_capacity(n)
@@ -127,6 +130,7 @@ priv fn prepara_muestra(m: Malla) -> MuestraPaso {
         menor = menor.min(p); mayor = mayor.max(p)
         let huesos = if m.con_huesos() { m.huesos[j] } else { 0u32 }
         let pesos = if m.con_huesos() { m.pesos[j] } else { 0u32 }
+        if m.con_huesos() && pesos == 0 { return MuestraPaso {} }
         puntos.push(VerticePaso { j, p, huesos, pesos })
         for i in 0u32..4 {
             if ((pesos >> (8 * i)) & 255) > 0 { vistos[((huesos >> (8 * i)) & 255).to_u64()] = true }
@@ -158,7 +162,8 @@ priv fn puede_saltar(a: math.Transform, b: math.Transform, muestra: MuestraPaso,
 // bastan los dos puntos, sin calcular normales ni volver a leer los pesos.
 priv fn par_del_paso(m: Malla, o: Objeto, huesos: [math.Transform], formas: [f32], vertice: VerticePaso) -> (math.Vec3, math.Vec3) {
     let j = vertice.j
-    if m.n_formas > 0 {
+    // Sin pesos de expresión se mueve la malla en reposo, con sus huesos si los hay.
+    if formas.len() > 0 {
         let (p, _) = vertice_posado(m, huesos, formas, j)
         let (q, _) = vertice_glb(m, o, j)
         return (p, q)
@@ -303,19 +308,27 @@ priv fn fases_en_zona(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes, 
     let fases = 1u32
     let hay_pelo_rapido = false
     for pieza in inicio.piezas {
+        if pieza.indice >= e.objetos.len() { continue }
         let o = e.objetos[pieza.indice]
-        if !o.visible || o.huesos.len() != pieza.nh || o.pesos_formas.len() != pieza.nf || misma_pose(inicio, pieza, o) { continue }
+        if !o.visible || o.malla >= e.mallas.len() || o.huesos.len() != pieza.nh
+            || o.pesos_formas.len() != pieza.nf || misma_pose(inicio, pieza, o) { continue }
         let m = e.mallas[o.malla]
+        if pieza.nf != 0 && pieza.nf != m.n_formas.to_u64() { continue }
         let huesos = inicio.huesos.view_of()[pieza.hueso..pieza.hueso + pieza.nh]
         let formas = inicio.formas.view_of()[pieza.forma..pieza.forma + pieza.nf]
-        let rigida = pieza.nh == 0 && pieza.nf == 0
         if plan.muestras[o.malla].puntos.len() == 0 { plan.muestras[o.malla] = prepara_muestra(m) }
         let muestra = plan.muestras[o.malla]
+        if muestra.puntos.len() == 0 { continue }
+        // Los huesos de peso positivo están ordenados. Basta comprobar el mayor
+        // antes de usar cualquiera de las dos posturas de este objeto.
+        let nh = muestra.huesos.len()
+        if nh > 0 && muestra.huesos[nh - 1] >= pieza.nh { continue }
+        let rigida = nh == 0 && pieza.nf == 0
         let umbral = if m.curvas { 1.4f32 } else { 5.0f32 }
         if rigida && !puede_saltar(pieza.t, o.t, muestra, c.ojo, z, diagonal, umbral) { continue }
         // Cada posición es una media ponderada. Si ningún hueso puede
         // mover la muestra lo bastante, tampoco pueden hacerlo sus mezclas.
-        if pieza.nh > 0 && pieza.nf == 0 {
+        if nh > 0 && pieza.nf == 0 {
             let posible = false
             for h in muestra.huesos {
                 if puede_saltar(pieza.t.mul(huesos[h]), o.t.mul(o.huesos[h]), muestra, c.ojo, z, diagonal, umbral) {
@@ -414,6 +427,80 @@ priv fn abre_obturador(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Esc
     pose(borde_de(a, n, 1), mut e)
     let fases = if c.toma == e.camara.toma { fases_en_zona(inicio, e, c, a, mut r.paso) } else { 1u32 }
     (fases, .Some(c), .Some(e.camara))
+}
+
+// La misma caja avanza lo bastante para pedir dos posturas si se puede medir.
+priv fn caja_para_el_paso(formas: u32, con_huesos: bool) -> Malla {
+    let m = motor.formas.caja(math.Vec3.ONE, 0.0, 1)
+    m.n_formas = formas
+    m.formas = Vec.filled(3 * m.n_vertices() * formas.to_u64(), 0u32)
+    if con_huesos {
+        m.huesos = Vec.filled(m.n_vertices(), 1u32)
+        m.pesos = Vec.filled(m.n_vertices(), 255u32)
+    }
+    m
+}
+
+priv fn paso_de_caja(move m: Malla, huesos: u64, pesos: u64) -> u32 {
+    let e = Escena.nueva()
+    let i = e.objeto(e.malla(move m), 0, math.Transform.IDENTITY)
+    e.objetos[i].huesos = Vec.filled(huesos, math.Transform.IDENTITY)
+    e.objetos[i].pesos_formas = Vec.filled(pesos, 0.0f32)
+    let antes = postura_inicial(e)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.X.scale(0.5))
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    fases_visibles(antes, e, c, a)
+}
+
+test "paso de caja con expresiones sin pesos conserva la postura de reposo" {
+    assert paso_de_caja(caja_para_el_paso(2, false), 0, 0) == 2
+}
+
+test "paso de caja con solo uno de los dos pesos de expresión" {
+    assert paso_de_caja(caja_para_el_paso(2, false), 0, 1) == 1
+}
+
+test "paso de caja con índices de huesos pero sin esqueleto" {
+    assert paso_de_caja(caja_para_el_paso(0, true), 0, 0) == 1
+}
+
+test "paso de caja cuando falta el segundo hueso de la muestra" {
+    assert paso_de_caja(caja_para_el_paso(0, true), 1, 0) == 1
+}
+
+test "paso de caja con expresiones y huesos incompletos" {
+    assert paso_de_caja(caja_para_el_paso(2, true), 1, 2) == 1
+    assert paso_de_caja(caja_para_el_paso(2, true), 2, 1) == 1
+    assert paso_de_caja(caja_para_el_paso(2, true), 2, 2) == 2
+}
+
+test "paso de caja con los datos de la malla a medias" {
+    let sin_pesos = caja_para_el_paso(0, true)
+    sin_pesos.pesos = []
+    assert paso_de_caja(move sin_pesos, 2, 0) == 1
+    let sin_influencia = caja_para_el_paso(0, true)
+    sin_influencia.pesos[0] = 0
+    assert paso_de_caja(move sin_influencia, 2, 0) == 1
+    let sin_formas = caja_para_el_paso(2, false)
+    sin_formas.formas = []
+    assert paso_de_caja(move sin_formas, 0, 2) == 1
+}
+
+test "paso de caja para dos objetos que comparten malla y solo uno tiene los huesos" {
+    let e = Escena.nueva()
+    let id = e.malla(caja_para_el_paso(2, true))
+    let i = e.objeto(id, 0, math.Transform.IDENTITY)
+    let j = e.objeto(id, 0, math.Transform.IDENTITY)
+    e.objetos[j].huesos = [math.Transform.IDENTITY, math.Transform.IDENTITY]
+    let antes = postura_inicial(e)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.X.scale(0.5))
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let plan = PlanPaso {}
+    assert fases_en_zona(antes, e, c, a, mut plan) == 1
+    e.objetos[j].huesos[1] = math.Transform.from_translation(math.Vec3.X.scale(0.5))
+    assert fases_en_zona(antes, e, c, a, mut plan) == 2
 }
 
 test "solo las piezas visibles de cierto tamaño necesitan más posturas" {
