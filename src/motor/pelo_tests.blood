@@ -75,6 +75,12 @@ test "el barniz solo se compila si alguien lo lleva" {
     assert (BARNIZ & ADAPTABLES) != 0
 }
 
+test "la luz por dentro solo se compila si alguien la lleva" {
+    assert (funciones_de(Material { hoja: 0.5 }) & DENTRO) == 0
+    assert (funciones_de(Material { translucido: 0.2 }) & DENTRO) != 0
+    assert (DENTRO & ADAPTABLES) != 0
+}
+
 test "el pelo, las texturas y el humo solo activan los bits que usan" {
     let e = Escena.nueva()
     assert funciones(e) == 0

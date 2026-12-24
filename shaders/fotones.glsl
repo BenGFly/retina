@@ -68,7 +68,7 @@ vec3 recoge_fotones(uvec2 sitio, vec3 ng, mat3 B, vec3 wl, Capas c, float ps, ui
     if (cs <= 0.) continue;
     vec3 wi = f.hacia * B;
     float pdf;
-    vec3 brdf = salida ? vec3(max(wi.z, 0.) / PI) : evalua(c, wl, wi, ps, pdf);
+    vec3 brdf = salida ? vec3(max(wi.z, 0.) * (CON_RELIEVE_BLENDER ? sombra_relieve(c.lisa, wi) : 1.) / PI) : evalua(c, wl, wi, ps, pdf);
     vec3 x = f.energia * brdf / cs;
     suma += u64vec3(max(x, vec3(0.)) * 1048576. + .5);
   }

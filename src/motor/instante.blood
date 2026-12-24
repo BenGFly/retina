@@ -317,7 +317,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
         }
         // El trazador se compila solo con lo que la escena usa: lo que falte no fallaría, se vería mal.
         if (r.r.opciones | funciones_de(m)) != r.r.opciones {
-            fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, barniz, farol y mapa de emisión antes de Render.nuevo, o llama a Render.adapta", codigo: 0 }
+            fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, barniz, translucido, farol y mapa de emisión antes de Render.nuevo, o llama a Render.adapta", codigo: 0 }
         }
         escribe_material(mut zm, m)
     }

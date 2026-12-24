@@ -32,6 +32,7 @@ const bool CON_PELO_FINO = (OPCIONES & 262144u) != 0u;   // hebras de menos de u
 const bool CON_LAMPARAS = (OPCIONES & 524288u) != 0u;
 const bool EXACTO = (OPCIONES & 1048576u) != 0u;
 const bool CON_BARNIZ = (OPCIONES & 32768u) != 0u;   // siempre puesto fuera de `exacto`
+const bool CON_DENTRO = (OPCIONES & 2147483648u) != 0u;   // luz que entra en el material. Siempre puesto fuera de `exacto`
 const bool CON_FILTRO_PIXEL = (OPCIONES & 16777216u) != 0u;
 const bool CON_GRANOS = (OPCIONES & 131072u) != 0u;    // piel de granitos mojados (granos.glsl)
 const bool CON_HOJA = (OPCIONES & 8388608u) != 0u;   // láminas que dejan pasar luz difusa: hojas, pétalos, papel

@@ -247,7 +247,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     bool con_relieve_blender = CON_RELIEVE_BLENDER && any(notEqual(g.lisa, vec3(0.)));
     if (con_relieve_blender) {
       // Como en Cycles, el difuso usa la normal del relieve aunque dé la espalda a quien mira. Lo demás la necesita de frente.
-      if (s.sss + s.hoja == 0.) s.n = cruda;
+      if (s.hoja == 0.) s.n = cruda;
       espejo = normal_espejo(s.n, ng, wo);
       // El barniz no sigue el relieve de lo que tiene debajo: es liso o lleva el suyo
       if (CON_BARNIZ) {
@@ -280,7 +280,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     if (con_relieve_blender) { c.lisa = g.lisa * B; if (CON_BARNIZ) c.barniz = barniz * B; }
     if (inclinado) c.espejo = espejo * B;
     // La luz que viaja por dentro es la que más ruido deja: donde mira la cámara se le dan más caminos, y cada uno pesa menos
-    float ps = s.sss * (1. - s.metal), pt = visto && ps > .15 ? min(2. * ps, ps + .45 * (1. - ps)) : ps;
+    float ps = CON_DENTRO ? s.sss * (1. - s.metal) : 0., pt = visto && ps > .15 ? min(2. * ps, ps + .45 * (1. - ps)) : ps;
     // La tabla de la zona vale para lo mate; un reflejo limpio lo elige siempre el material
     bool con_tabla = false;
     if (CON_GUIA) { g_escala = clamp(c.pd + c.ph + c.ps * smoothstep(.04, .25, c.a), 0., 1.); con_tabla = primera && g_escala > .1; g_guia = con_tabla ? Guia(g_tabla).cuanto * g_escala : 0.; g_luces = de_zona = luces1 && g_escala > .1; luces1 = luces1 && !de_zona; }
@@ -302,8 +302,8 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     // humo tampoco: dan decenas de saltos y la raíz tarda más de lo que quita.
     vec2 u = azar2(); vec3 il;
     if (EXACTO && !sigue(T, reb > 2u ? sqrt(fuerza) : fuerza, reb, L, u.x)) break;
-    float dentro = ps > 0. ? c.pd * pt : 0., e = u.x;
-    bool entra = e < dentro, sorteada = CON_GUIA && g_guia > 0. && u.y < g_guia;   // entra: en el material, y sale por otro sitio
+    float dentro = CON_DENTRO && ps > 0. ? c.pd * pt : 0., e = u.x;
+    bool entra = CON_DENTRO && e < dentro, sorteada = CON_GUIA && g_guia > 0. && u.y < g_guia;   // entra: en el material, y sale por otro sitio
     if (entra) u.x = sobrante(e, 0., dentro);
     else if (sorteada) { u.x = sobrante(e, dentro, 1.); e = mix(dentro, 1., azar1()); }   // la tabla ya da la dirección: la capa va aparte
     else u.x = sobrante_capa(c, e, dentro);
@@ -312,14 +312,14 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     difuso = e < c.pd || cruza; if (CON_CACHE) abre = max(abre, difuso || (CON_TELA && e >= 1. - c.pt) ? 1. : min(2. * (e < c.pd + c.ph + c.ps ? c.a : c.ac), 1.));
     if (entra) {
       float Fo = lum(reflejo_base(c, wl.z)), Fc = tapa_barniz(c, wl.z); T *= (1. - Fo) * (1. - Fc) * ps / (c.pd * pt); if (CON_TELA) T *= c.pelo.resto;
-      vec3 p = g.p, n1 = ng, n2 = s.n; if (!paseo(p, n1, n2, T, s.base, s.radio, EXACTO || visto)) break;
-      mat3 B2 = base(n2); if (CON_GUIA) g_luces = de_zona; dl = directa(p, n1, B2, n2, c, 1, 0., 0.) * T; L += recorta(dl, 1u); if (CON_GUIA) g_luces = false;
+      vec3 p = g.p, n1 = ng, n2 = con_relieve_blender ? espejo : s.n, lisa; if (!paseo(p, n1, n2, lisa, T, s.base, s.radio, EXACTO || visto, wo, s.rug, s.ior)) break;
+      mat3 B2 = base(n2); if (CON_RELIEVE_BLENDER) c.lisa = lisa * B2; if (CON_GUIA) g_luces = de_zona; dl = directa(p, n1, B2, n2, c, 1, 0., 0.) * T; L += recorta(dl, 1u); if (CON_GUIA) g_luces = false;
       if (hay_fotones) {
         L += recorta(T * recoge_fotones(g_celda_salida, n1, B2, n2, c, 0., reb - 1u, true), 1u);
         caustica = 1u;
       }
       d = sorteada ? toma_guia(Guia(g_tabla), u) : B2 * coseno(u);
-      float cs = dot(n2, d) / PI; if (cs <= 0. || dot(d, n1) <= 0.) break; o = aparta(p, n1); ori = o; pdf = cs;
+      float cs = dot(n2, d) / PI; if (cs <= 0. || dot(d, n1) <= 0.) break; o = aparta(p, n1); ori = o; pdf = cs; if (CON_RELIEVE_BLENDER) T *= sombra_relieve(c.lisa, d * B2);
       if (CON_GUIA && con_tabla) { mira_guia(lum(L), d, cs, 1., c.pd * pt); pdf = con_guia(cs, d, 1.); T *= cs / pdf; }
     } else {
       bool del_espejo = !sorteada && e >= c.pd + c.ph && e < c.pd + c.ph + c.ps;

@@ -10,6 +10,8 @@ Copyright 2011–2022 Blender Foundation.
 
 - [Bump shadowing](https://github.com/blender/blender/blob/v5.3.1/intern/cycles/kernel/closure/bsdf.h#L86-L140). Retina adapts the hemisphere check and the diffuse GGX shadow term to its local shading frame, in `sombra_relieve` and `evalua_capas` in [reflejo.glsl](shaders/reflejo.glsl).
 - [Tangent normal strength](https://github.com/blender/blender/blob/v5.3.1/intern/cycles/kernel/svm/tex_coord.h#L278-L287). Retina applies the normal strength rule in [texturas.glsl](shaders/materiales/texturas.glsl), using the current triangle and its UVs for the tangent frame.
+- [Color of the light inside a material](https://github.com/blender/blender/blob/v5.3.1/intern/cycles/kernel/integrator/subsurface_random_walk.h#L76-L131). Retina adapts the step from surface color to scattering color and its lower limit, in `paseo` in [piel_luz.glsl](shaders/piel_luz.glsl). The formula comes from [A Hitchhiker's Guide to Multiple Scattering](https://eugenedeon.com/hitchhikers) by Eugene d'Eon, v0.3.2, equation 53.7.
+- [Normal where that light comes out](https://github.com/blender/blender/blob/v5.3.1/intern/cycles/kernel/integrator/subsurface.h#L205-L209). `salida_paseo` in the same file follows the rule of looking at that point from outside.
 
 The [Apache License 2.0](LICENSES/Apache-2.0.txt) applies to these upstream portions.
 

@@ -67,7 +67,7 @@ vec3 devuelve(vec3 d, vec3 wo, vec3 o, mat3 B, Capas c, int modo, float sin_difu
   if (EXACTO && modo == 4) return evalua_vidrio(c, o, d * B, pb);
   if (modo == 2) { pb = fase(-dot(wo, d), entra); return vec3(pb); }
   float cs = max(dot(B[2], d), 0.) / PI;
-  if (modo == 1) { pb = CON_GUIA ? con_guia(cs, d, 1.) : cs; return vec3(cs); }
+  if (modo == 1) { pb = CON_GUIA ? con_guia(cs, d, 1.) : cs; return vec3(CON_RELIEVE_BLENDER ? cs * sombra_relieve(c.lisa, d * B) : cs); }
   vec3 f = evalua(c, o, d * B, sin_difuso, pb); pb = max(pb - c.pd * entra * cs, 0.);
   if (CON_GUIA) pb = con_guia(pb, d, 1. - c.pd * entra);
   return f;
@@ -88,7 +88,7 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
   }
   if (lum(T_.sol_color) > 0.) {
     vec2 u = azar2(); float z = 1. - u.x * (1. - T_.sol_cos), r = sqrt(max(0., 1. - z * z)); vec3 d = base(T_.sol_dir) * vec3(r * cos(2. * PI * u.y), r * sin(2. * PI * u.y), z);
-    float pb; vec3 f = CON_PELO && modo == 3 ? evalua_fibra(h, d, pb, true) : modo == 2 ? vec3(fase(-dot(wo, d), entra)) : modo == 1 ? vec3(max(dot(B[2], d), 0.) / PI) : EXACTO && modo == 4 ? evalua_vidrio(c, o, d * B, pb) : evalua(c, o, d * B, sin_difuso, pb);
+    float pb; vec3 f = CON_PELO && modo == 3 ? evalua_fibra(h, d, pb, true) : modo == 2 ? vec3(fase(-dot(wo, d), entra)) : modo == 1 ? devuelve(d, wo, o, B, c, 1, 0., 0., h, pb) : EXACTO && modo == 4 ? evalua_vidrio(c, o, d * B, pb) : evalua(c, o, d * B, sin_difuso, pb);
     if (lum(f) > 0. && llega(modo, ng, B[2], d, c)) L += f * T_.sol_color * paso(inicio_sombra(modo, p, ng, d), d, 1e5);
   }
   if (CON_BUSCA_CIELO) {
