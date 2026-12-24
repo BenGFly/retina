@@ -98,6 +98,7 @@ priv const EXACTO: u32 = 1048576
 priv const FILTRO_PIXEL: u32 = 16777216
 priv const NORMALES_PLANAS: u32 = 536870912
 priv const TEXELES_ORIGINALES: u32 = 1073741824
+priv const RELIEVE_BLENDER: u32 = 16384
 
 /// La foto del cielo tiene partes que destacan (cielo.blood). Lo decide la carga, no la escena.
 priv const BUSCA_CIELO: u32 = 4194304
@@ -126,6 +127,7 @@ priv fn funciones_de(m: Material) -> u32 {
     let patron = m.patron.numero()
     if m.con_texturas() {
         bits = bits | IMAGENES
+        if m.mapa_normal.imagen != 0 && m.mapa_normal.texeles != .Piramide { bits = bits | RELIEVE_BLENDER }
         if m.mapa_base.texeles != .Piramide || m.mapa_emision.texeles != .Piramide ||
            m.mapa_normal.texeles != .Piramide || m.mapa_metal_rugosidad.texeles != .Piramide {
             bits = bits | TEXELES_ORIGINALES

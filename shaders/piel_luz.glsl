@@ -23,7 +23,8 @@ void salida_paseo(rayQueryEXT q, vec3 d, bool fino, out vec3 p, out vec3 ng, out
       Golpe g; g.p = p; g.e1 = mat3(M) * (B.p - A.p); g.e2 = mat3(M) * (C.p - A.p); g.dt1 = h - a; g.dt2 = c - a;
       vec3 normal = muestra_mapa(mapas.normal, mapas.bordes >> 8, w * a + b.x * h + b.y * c,
                                  huella_uv(g, d), false, mapas.bordes >> 23);
-      ns = con_relieve(ns, g, normal, mapas.escala_normal);
+      bool de_blender = CON_RELIEVE_BLENDER && (mapas.bordes & (7u << 23)) != 0u;
+      ns = con_relieve(ns, g, normal, mapas.escala_normal, de_blender);
     }
   }
   ng = dot(ng, d) > 0. ? ng : -ng;

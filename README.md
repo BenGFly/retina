@@ -207,4 +207,4 @@ Good places to start: a material that does not match Cycles, other GPUs, better 
 
 GPU programs are GLSL, because Blood does not generate GPU code. Noise removal is Intel's Open Image Denoise. Linux needs one small C file to load system libraries. Benchmark and export scripts are Python, JavaScript and shell.
 
-[MIT](LICENSE)
+[MIT](LICENSE). A few shading rules are adapted from Cycles and keep their own notices: see [THIRD_PARTY.md](THIRD_PARTY.md).

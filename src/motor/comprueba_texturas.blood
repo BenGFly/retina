@@ -141,6 +141,82 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     bien
 }
 
+// Lo que pide un importador para que una imagen se lea y un relieve se ilumine como en Blender. Los valores de luz salen de
+// Cycles 5.2 con el mismo cuadro y la misma cámara: el 5 se ve con 7 grados de lado. Con la lectura de siempre los dos primeros
+// darían 1 y 0,959.
+priv fn como_blender(modo: motor.FiltroImagenes) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let inclina = motor.Textura { texeles: .Originales, ..e.imagen(image.Image { w: 1, h: 1, pixels: [204, 128, 230, 255] }) }
+    let tumba = motor.Textura { texeles: .Originales, ..e.imagen(image.Image { w: 1, h: 1, pixels: [240, 128, 180, 255] }) }
+    let rojo = motor.Textura { texeles: .Originales, srgb_despues: true, ..e.imagen(image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 0, 255] }) }
+    let velo = motor.Textura { texeles: .Asociados, separa_alfa: true, srgb_despues: true, ..e.imagen(image.Image { w: 2, h: 1, pixels: [255, 0, 0, 128, 0, 255, 0, 255] }) }
+    // 1000, 2000 y 3000 de 65535. Con 8 bits serían 4, 8 y 12 de 255.
+    let fina: Vec<u8> = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 232, 3, 208, 7, 184, 11, 255, 255]
+    let alta = motor.Textura { imagen: e.nivel_original(1, fina.view_of()) catch { _ => 0u32 }, texeles: .AltaPrecision }
+    let mate = motor.Material { base: math.Vec3.ONE, ior: 1.0, rugosidad: 1.0 }
+    let luz = motor.Material { base: math.Vec3.ZERO, emision: math.Vec3.ONE, adorno: true, ior: 1.0, rugosidad: 1.0 }
+    let materiales: Vec<motor.Material> = [
+        motor.Material { mapa_normal: inclina, ..mate }
+        motor.Material { mapa_normal: inclina, escala_normal: 0.5, ..mate }
+        motor.Material { mapa_normal: inclina, escala_normal: 2.0, ..mate }
+        motor.Material { mapa_normal: tumba, ..mate }
+        motor.Material { mapa_normal: tumba, metal: 1.0, rugosidad: 0.2, ..mate }
+        motor.Material { mapa_normal: inclina, metal: 1.0, rugosidad: 0.5, ..mate }
+        motor.Material { mapa_emision: rojo, ..luz }
+        motor.Material { mapa_emision: velo, ..luz }
+        motor.Material { mapa_emision: alta, ..luz }
+    ]
+    for k in 0..9 {
+        let f = motor.Malla.vacia()
+        for j in 0..4 {
+            let x = (j % 2).to_f32()
+            let y = (j / 2).to_f32()
+            // En los tres últimos, justo entre los dos texeles
+            motor.formas.vertice(mut f, v3((x - 0.5) * 0.5, (y - 0.5) * 0.5, 0.0), math.Vec3.Z, if k < 6 { x } else { 0.5 }, y)
+        }
+        f.indices = [0, 1, 2, 2, 1, 3]
+        let _ = e.objeto(e.malla(f), e.material(materiales[k]), math.Transform.from_translation(v3(k.to_f32() * 0.5 - 2.0, 0.0, 0.0)))
+    }
+    // Ángulo con que 64 píxeles de alto cubren 0,5 a una distancia de 4
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: 7.152669 }
+    let negro = motor.Cielo { cenit: math.Vec3.ZERO, horizonte: math.Vec3.ZERO, suelo: math.Vec3.ZERO, radio_sol: 0.0 }
+    let sol = math.Vec3.splat(3.14159265)
+    let blanco = math.Vec3.ONE
+    let a = motor.Ajustes { filtro_imagenes: modo, exacto: true, ancho: 576, alto: 64, trozos: 4, muestras: 128, rebotes: 2, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let mal: u8 = 0
+    let tomas: Vec<(motor.Cielo, str, Vec<(u32, math.Vec3)>)> = [
+        (motor.Cielo { sol: v3(0.6, 0.0, 0.8), luz_sol: sol, ..negro }, "sol alto", [
+            (0, math.Vec3.splat(0.99042)), (1, math.Vec3.splat(0.94659)), (2, math.Vec3.splat(0.90942)),
+            (6, v3(0.21404, 0.0, 0.0)), (7, v3(0.09133, 0.40082, 0.0)), (8, v3(0.015259, 0.030518, 0.045777))])
+        (motor.Cielo { sol: v3(0.96, 0.0, 0.28), luz_sol: sol, ..negro }, "sol rasante", [(0, math.Vec3.splat(0.68009)), (3, math.Vec3.splat(0.52246))])
+        (motor.Cielo { sol: v3(0.96, 0.0, -0.28), luz_sol: sol, ..negro }, "sol por detrás", [(0, math.Vec3.ZERO), (3, math.Vec3.ZERO)])
+        (motor.Cielo { cenit: blanco, horizonte: blanco, suelo: blanco, ..negro }, "metal bajo un cielo blanco", [(4, math.Vec3.splat(0.57243)), (5, math.Vec3.splat(0.75702))])
+    ]
+    for (cielo, nombre, casos) in tomas {
+        e.cielo = cielo
+        let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+        for (k, valor) in casos {
+            let v = r.luz_en(k * 64 + 24, 24, 16)?
+            let bien = v.distance(valor) < (if k == 4 || k == 5 { 0.004f32 } else if k == 8 { 0.00005 } else { 0.0005 })
+            if !bien { mal += 1 }
+            std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} como Blender, $nombre, cuadro $k: ${v.x} ${v.y} ${v.z}, esperado ${valor.x} ${valor.y} ${valor.z}\n")?
+        }
+    }
+    // Desde el otro lado y a 15 grados del suelo, la normal del cuadro 3 da la espalda a la cámara. El difuso de Cycles es el mismo
+    // que de frente. Girar esa normal hacia la cámara lo cambiaría.
+    e.camara = motor.Camara { ojo: v3(-4.3637033, 0.0, 1.0352762), mira: v3(-0.5, 0.0, 0.0), fov: 7.152669 }
+    e.cielo = motor.Cielo { sol: v3(0.6, 0.0, 0.8), luz_sol: sol, ..negro }
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    let v = r.luz_en(284, 28, 8)?
+    let bien = v.distance(math.Vec3.splat(0.82038)) < 0.0005
+    if !bien { mal += 1 }
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} como Blender, la normal da la espalda a la cámara: ${v.x} ${v.y} ${v.z}, esperado 0.82038\n")?
+    mal
+}
+
 // Compara toda la carta, incluidas las costuras, con el mismo muestreo y
 // revelado. Las pruebas numéricas posteriores comprueban además la luz en crudo.
 priv fn mismos_pixeles(r: motor.Render, mut e: motor.Escena, camino: motor.gpu.Camino) -> bool
@@ -290,6 +366,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 if !libera { mal += 1 }
                 std.sys.Stdio.write_out("${if libera { "bien" } else { "MAL" }} memoria tras las lecturas: ${r.g.reservado} bytes, pico ${r.g.pico_reservado}\n")?
                 if !luz_directa(modo)? { mal += 1 }
+                mal += como_blender(modo)?
                 mal
             } catch {
                 motor.gpu.Error { donde, codigo } => {

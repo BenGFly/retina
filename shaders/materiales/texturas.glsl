@@ -81,6 +81,7 @@ vec3 muestra(uint64_t dir, uint bordes, vec2 uv, vec2 huella, bool color) {
 // Quien importa decide qué imágenes conserva Cycles en su espacio de
 // entrada (Textura.texeles). En estas lecturas «dir» apunta a un solo nivel RGBA sin convertir.
 const bool CON_ORIGINALES = (OPCIONES & 1073741824u) != 0u;
+const bool CON_RELIEVE_BLENDER = EXACTO && (OPCIONES & 16384u) != 0u;
 
 vec4 original_directo(uint64_t dir, uint bordes, vec2 uv) {
   Uints foto = Uints(dir);
@@ -168,7 +169,7 @@ vec2 huella_uv(Golpe g, vec3 d) {
 
 // En glTF, V crece hacia abajo y el verde del mapa apunta hacia la primera fila.
 // Orientamos la bitangente hacia -V también en islas e instancias reflejadas.
-vec3 con_relieve(vec3 n, Golpe g, vec3 mapa, float escala) {
+vec3 con_relieve(vec3 n, Golpe g, vec3 mapa, float escala, bool de_blender) {
   float det = g.dt1.x * g.dt2.y - g.dt1.y * g.dt2.x;
   if (abs(det) <= 1e-8 * length(g.dt1) * length(g.dt2)) return n;
   vec3 du = (g.e1 * g.dt2.y - g.e2 * g.dt1.y) * sign(det);
@@ -179,6 +180,11 @@ vec3 con_relieve(vec3 n, Golpe g, vec3 mapa, float escala) {
   vec3 b = cross(n, t);
   if (dot(b, dv) > 0.) b = -b;
   vec3 q = 2. * mapa - 1.;
+  // Regla de intensidad adaptada de tex_coord.h de Cycles 5.3.1, Apache-2.0.
+  // Copyright 2011-2022 Blender Foundation. Véase THIRD_PARTY.md.
+  // El nodo Normal Map de Blender mezcla desde la normal plana hasta
+  // la altura del texel. Por encima de uno solo crece la parte tangencial.
+  if (de_blender) q.z = mix(1., q.z, clamp(escala, 0., 1.));
   vec3 r = escala * (q.x * t + q.y * b) + q.z * n;
   return dot(r, r) > 1e-20 ? normalize(r) : n;
 }
@@ -281,10 +287,12 @@ void prepara_textura(inout Golpe g, vec3 d) {
     Muestra m = muestra_conjunta(t, g.tex, g.huella_tex);
     g.tinta = m.base;
     g.rug_metal = m.rug_metal;
-    if (t.escala_normal != 0.) g.ns = con_relieve(g.ns, g, m.normal, t.escala_normal);
+    if (t.escala_normal != 0.) g.ns = con_relieve(g.ns, g, m.normal, t.escala_normal, false);
   } else if (t.normal != 0ul && t.escala_normal != 0.) {
     vec3 normal = muestra_mapa(t.normal, t.bordes >> 8, g.tex, g.huella_tex, false, t.bordes >> 23);
-    g.ns = con_relieve(g.ns, g, normal, t.escala_normal);
+    bool de_blender = CON_RELIEVE_BLENDER && (t.bordes & (7u << 23)) != 0u;
+    if (de_blender) g.lisa = g.ns;
+    g.ns = con_relieve(g.ns, g, normal, t.escala_normal, de_blender);
   }
 }
 

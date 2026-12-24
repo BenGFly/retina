@@ -76,9 +76,9 @@ vec3 toma_pelusa(Pelusa p, vec3 o, vec2 u) {
   return vec3(t * w.x + vec2(-t.y, t.x) * w.y, w.z);
 }
 // Superficie opaca en su sistema local (n = z): pelusa + barniz + reflejo + difuso
-struct Capas { vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
+struct Capas { vec3 lisa, espejo; vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
 Capas capas(Sup s, float co) {
-  Capas c; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = s.barniz;
+  Capas c; c.lisa = vec3(0., 0., 1.); c.espejo = c.lisa; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = s.barniz;
   float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
   c.eta = 0.; c.albedo = 0.;
   float wc = c.bz * schlick(vec3(.04), co).x, ws, resto = 1.;
@@ -118,24 +118,77 @@ vec3 reflejo_base(Capas c, float co) {
   if (EXACTO && c.eta > 0.) return vec3(c.albedo);
   return EXACTO && c.ps == 0. ? vec3(0.) : schlick(c.f0, co);
 }
-// Devuelve color*coseno; `pd` queda con la probabilidad de haber elegido esa dirección
-vec3 evalua(Capas c, vec3 o, vec3 i, float sin_difuso, out float pdf) {
+// Adaptación a la base local de bump_shadowing_term de Cycles 5.3.1 (bsdf.h).
+// Copyright 2011-2022 Blender Foundation. Apache-2.0. Véase THIRD_PARTY.md.
+// La Z local sigue el relieve. La normal lisa distingue una sombra
+// rasante de la luz que llegaría por detrás de la cara opaca.
+// El enmascaramiento GGX de Cycles solo suaviza la parte difusa.
+float sombra_relieve(vec3 lisa, vec3 i) {
+  float ci = dot(i, lisa);
+  if (ci * lisa.z * i.z < 0.) return 0.;
+  ci = abs(ci);
+  if (ci >= 1. || abs(lisa.z) >= 1.) return 1.;
+  if (ci < 1e-6) return 0.;
+  float a2 = clamp(.125 * (1. / max(1e-20, lisa.z * lisa.z) - 1.), 0., 1.);
+  return 2. / (1. + sqrt(1. + a2 * (1. / (ci * ci) - 1.)));
+}
+
+// Adaptación GLSL de ensure_valid_specular_reflection de Cycles 5.3.1 (bsdf_util.h).
+// Copyright 2009-2010 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
+// Copyright 2011-2022 Blender Foundation. BSD-3-Clause. Véase THIRD_PARTY.md.
+// Eleva solo el reflejo que saldría por debajo de la cara. En el plano
+// que forman n y ng se resuelve dot(ng, reflect(-wo, n')) = umbral.
+// n' conserva la componente tangencial positiva y longitud unitaria.
+vec3 normal_espejo(vec3 n, vec3 ng, vec3 wo) {
+  float z = dot(wo, ng), umbral = min(.01, .9 * z);
+  if (dot(ng, reflect(-wo, n)) >= umbral) return n;
+  vec3 u = n - dot(n, ng) * ng;
+  if (dot(u, u) <= 1e-20) return ng;
+  u = normalize(u);
+  float x = dot(wo, u), a = x * x + z * z;
+  if (a <= 1e-20) return ng;
+  float b = a + z * umbral, c = z + umbral;
+  float raiz = sqrt(max(0., b * b - a * c * c));
+  float h = clamp(.5 * (x < 0. ? b + raiz : b - raiz) / a, 0., 1.);
+  return u * sqrt(1. - h) + ng * sqrt(h);
+}
+
+// Devuelve color por coseno y la densidad de la mezcla de todos los lóbulos.
+vec3 evalua_capas(Capas c, vec3 o, vec3 i, float sin_difuso, bool del_espejo, out float pdf) {
   pdf = 0.;
   // Al otro lado de una lámina solo llega lo difuso. Lo que se refleja al entrar no cruza.
   if (CON_HOJA && c.ph > 0. && i.z < 0. && o.z > 0.) { pdf = c.ph * -i.z / PI; return c.pasa * (1. - reflejo_base(c, o.z)) * (1. - c.bz * schlick(vec3(.04), o.z).x) * -i.z / PI; }
-  if (i.z <= 0. || o.z <= 0.) return vec3(0.);
+  float oz = CON_RELIEVE_BLENDER ? dot(c.espejo, o) : o.z;
+  float iz = CON_RELIEVE_BLENDER ? dot(c.espejo, i) : i.z;
+  bool refleja = iz > 0. && oz > 0.;
+  bool encima = i.z > 0. && o.z > 0., alumbra = CON_RELIEVE_BLENDER ? i.z > 0. : encima;
+  if (!alumbra && !refleja) return vec3(0.);
   vec3 h = normalize(o + i); float oh = max(dot(o, h), 0.);
-  float lo = lam(o.z, c.a), D = D_ggx(h.z, c.a), G2 = 1. / (1. + lo + lam(i.z, c.a));
+  float nh = CON_RELIEVE_BLENDER ? min(dot(c.espejo, h), 1.) : h.z;
+  float lo = lam(oz, c.a), D = refleja ? D_ggx(nh, c.a) : 0.;
+  float G2 = 1. / (1. + lo + lam(iz, c.a));
   // El reflejo usa la microcara. Al difuso le llega lo que deja pasar toda la capa.
   vec3 capa = reflejo_base(c, oh);
   vec3 F = EXACTO && c.eta > 0. ? max(c.f0, vec3(fresnel(min(oh, 1.), c.eta))) : capa;
   float Fc = 0., bar = 0.;
-  if (c.bz > 0.) {
+  if (c.bz > 0. && encima) {
     float lc = lam(o.z, c.ac), Dc = D_ggx(h.z, c.ac); Fc = c.bz * schlick(vec3(.04), oh).x;
     bar = Fc * Dc / (4. * o.z * (1. + lc + lam(i.z, c.ac))); pdf += c.pc * Dc / ((1. + lc) * 4. * o.z);
   }
-  pdf += c.ps * D / ((1. + lo) * 4. * o.z) + c.pd * i.z / PI;
-  vec3 f = vec3(bar) + (1. - Fc) * (F * c.mas * D * G2 / (4. * o.z) + c.dif * (1. - capa) * (1. - sin_difuso) * i.z / PI);
+  float ci = alumbra ? i.z : 0.;
+  float co = refleja ? oz : 1.;
+  pdf += c.ps * D / ((1. + lo) * 4. * co) + c.pd * ci / PI;
+  if (CON_RELIEVE_BLENDER) {
+    c.dif *= sombra_relieve(c.lisa, i);
+    // Como en Cycles, la prueba del lado de la cara se aplica al evaluar
+    // el brillo de otra dirección, no al rebote sorteado por el propio GGX.
+    if (!del_espejo && dot(i, c.lisa) * dot(c.lisa, c.espejo) * iz < 0.) F = vec3(0.);
+  }
+  vec3 f = vec3(bar) + (1. - Fc) * (F * c.mas * D * G2 / (4. * co) + c.dif * (1. - capa) * (1. - sin_difuso) * ci / PI);
   if (CON_TELA && c.pt > 0.) { float r = peina(c.pelo, o, i); f = f * c.pelo.resto + c.pelo.color * r; pdf += c.pt * r; }
   return f;
+}
+
+vec3 evalua(Capas c, vec3 o, vec3 i, float sin_difuso, out float pdf) {
+  return evalua_capas(c, o, i, sin_difuso, false, pdf);
 }

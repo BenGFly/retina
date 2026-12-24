@@ -178,7 +178,11 @@ test "una lectura Blender compartida no crea pirámide ni mezcla sus texeles con
     assert dir_mapa(p.imagenes, b, true)? != dir_mapa(p.imagenes, n, false)?
     assert !filtro_comun(m, p.imagenes) && ((marcas_lectura(m) >> 17) & 7) == 7
     assert (funciones_de(m) & TEXELES_ORIGINALES) != 0
+    assert (funciones_de(m) & RELIEVE_BLENDER) != 0
+    let solo_color = Material { mapa_base: b }
+    assert (funciones_de(solo_color) & TEXELES_ORIGINALES) != 0 && (funciones_de(solo_color) & RELIEVE_BLENDER) == 0
     let generico = Material { mapa_base: a, mapa_normal: a }
+    assert (funciones_de(generico) & RELIEVE_BLENDER) == 0
     let _ = e.material(generico)
     let mezcla = plan_fotos(e, .Automatico)?
     assert mezcla.lotes.len() == 3

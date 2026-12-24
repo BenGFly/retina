@@ -49,6 +49,7 @@ bool g_detalle = false;  // Con EXACTO se conserva el relieve fino también en l
 struct Golpe {
   vec3 p, ng, ns, pr, col, e1, e2, r1, r2; vec2 uv; uint mat; int luz; bool fuera; mat3 o2w;
   vec2 tex, dt1, dt2, huella_tex; // Coordenadas de imagen. uv conserva el uso del patrón.
+  vec3 lisa; // Normal suave previa al relieve de Blender. Cero si no lo hay.
   vec3 tinta; vec2 rug_metal; // Cuando los tres mapas comparten filtro, se leen junto a la normal.
 };
 
@@ -72,6 +73,7 @@ Golpe detalle(rayQueryEXT q) {
   // también huesos y formas sin duplicar todos los vértices de la malla.
   if (CON_NORMALES_PLANAS && all(equal(A.n, vec3(0.)))) g.ns = g.ng;
   else g.ns = normalize((w * A.n + b.x * B.n + b.y * C.n) * mat3(W));
+  g.lisa = vec3(0.);
   g.uv = w * vec2(A.u, A.v) + b.x * vec2(B.u, B.v) + b.y * vec2(C.u, C.v);
   g.pr = w * Verts(I.reposo).d[t.x].p + b.x * Verts(I.reposo).d[t.y].p + b.y * Verts(I.reposo).d[t.z].p;
   g.mat = I.mats != 0ul ? Uints(I.mats).d[k] : I.material;
