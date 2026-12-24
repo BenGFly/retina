@@ -25,6 +25,25 @@ vec3 agx(vec3 v) {
 }
 void main() {
   uvec2 p = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(p, pc.ra))) return; uint k = p.y * pc.ra.x + p.x; vec2 uv = (vec2(p) + .5) / vec2(pc.ra), t = 1. / vec2(pc.rde);
+  if (pc.modo == 3u) {   // antes de limpiar, un hilo por píxel de salida
+    // En el cuadrado de 2 × 2, cada diagonal vio una postura distinta.
+    // Si sus intervalos se solapan puede ser una pendiente real. Si quedan
+    // separados, descontamos también lo que varía cada diagonal por dentro.
+    // Lo que sobra se reparte sin cambiar la suma de las cuatro muestras.
+    if (!en_zona_paso(pc.a, 2u * p, pc.rde)) return;
+    uint i = 2u * (p.y * pc.rde.x + p.x), j = i + pc.rde.x;
+    Vec3s s = Vec3s(pc.de);
+    // Luz, albedo y normal, por componentes. Cada hilo escribe solo su cuadrado.
+    for (uint plano = 0u; plano < 3u; plano++) {
+      uint t = plano * pc.rde.x * pc.rde.y, u = t + i, v = t + j;
+      vec3 a = s.d[u], b = s.d[u + 1u], c = s.d[v], d = s.d[v + 1u];
+      vec3 q = .5 * (max(min(a, d) - max(b, c), 0.) - max(min(b, c) - max(a, d), 0.));
+      vec3 distinto = .5 * (abs(a - d) + abs(b - c));
+      q = sign(q) * max(vec3(0.), abs(q) - .5 * distinto);
+      s.d[u] = a - q; s.d[u + 1u] = b + q; s.d[v] = c + q; s.d[v + 1u] = d - q;
+    }
+    return;
+  }
   if (pc.modo == 0u) {   // encoge
     vec3 c = .25 * toma(pc.de, pc.rde, uv); for (int i = 0; i < 4; i++) { vec2 s = vec2(i & 1, i >> 1) * 2. - 1.; c += .125 * toma(pc.de, pc.rde, uv + s * t) + .0625 * toma(pc.de, pc.rde, uv + 2. * s * t); }
     Vec3s(pc.a).d[k] = min(c, vec3(400.));

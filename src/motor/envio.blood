@@ -234,6 +234,23 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             r.g.barrera()
         }
     }
+    // Con dos posturas por trozo, el limpiador confunde las diagonales con
+    // una trama y oscurece el pelo. Se corrigen una vez, al terminar de trazar.
+    if fases == 2 && r.a.limpiar && trozo + 1 == r.a.trozos * turnos {
+        let d: Vec<u32> = Vec.with_capacity(11)
+        par(mut d, r.planos.dir)
+        par(mut d, mapa)
+        par(mut d, 0)
+        let (w, h) = r.mide()
+        d.push(r.a.ancho)
+        d.push(r.a.alto)
+        d.push(w)
+        d.push(h)
+        d.push(3)
+        r.g.barrera()
+        r.g.despacha(r.revelador, d, (w + 7) / 8, (h + 7) / 8)
+        r.g.barrera()
+    }
     if hueco is .Some(h) { apunta_movimiento(mut r, e, h, trozo % turnos == fases) }
     r.g.lanza()?
 }

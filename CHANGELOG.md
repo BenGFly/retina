@@ -52,6 +52,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - The sun of a sky photo was lost.
 - Bright dots next to lamps in view, left by merging neighbour frames before denoising.
 - Changing only `semilla` on an open `Render` returned the picture of the previous seed. Now it traces again.
+- With `detalle: 2`, dark bands grew along the edges of fur that moved fast in front of a plain sky. With extreme acceleration the error is 0.5 % higher.
 - With `estabiliza`, single dots flashed for one frame along moving edges, above all in grass. Those pixels now follow the outline of whatever is in front. Thin moving edges leave a slightly stronger trail, and a frame takes up to 1.8 % longer. `exacto: true` is unchanged.
 - A live session (`herramientas/retina.mjs`) opened from a working copy inside another Retina folder takes turns on the graphics card with everything else there, and finds its tools. It used to look only in its own folder.
 - The same frame could come out slightly different each time when the light cache was nearly full. The cache now grows with the picture and the samples: from 19 MB to 75 MB at 1920 x 1080 with `detalle: 2`, and to 302 MB at 4K.

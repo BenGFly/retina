@@ -495,6 +495,33 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     if bien { 0 } else { 1 }
 }
 
+priv fn avanza_mechon(s: f32, mut e: motor.Escena) {
+    e.objetos[0].t = math.Transform.from_translation(v3(1.28 * (24.0 * s - 3.25), 0.0, 0.0))
+}
+
+// En las diagonales opuestas de un píxel se trazan instantes distintos.
+// Contra un cielo liso, el limpiador puede convertir esa trama en una franja
+// oscura. Comparamos el perfil de luz con el de 64 instantes sin entrelazar.
+priv fn prueba_banda(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = mechon_denso(53.1301)
+    let a = motor.Ajustes { ancho: 480, alto: 200, detalle: 2, trozos: 8, muestras: 1, estabiliza: 2, validar: true }
+    let ref = motor.Render.nuevo(motor.Ajustes { trozos: 64, muestras: 2, estabiliza: 0, entrelazar: false, semilla: 77, ..a }, e, spv)?
+    defer ref.cierra()
+    let con = motor.Render.nuevo(a, e, spv)?
+    defer con.cierra()
+    let _ = ref.fotograma(mut e, 3, avanza_mechon)?
+    let _ = con.fotograma(mut e, 3, avanza_mechon)?
+    let peor = 0.0f32
+    for x in 211..269 {
+        let d = columna(ref.imagen.view_of(), x, 480, 87, 111) - columna(con.imagen.view_of(), x, 480, 87, 111)
+        peor = std.f32.max(peor, std.f32.abs(d))
+    }
+    let bien = peor < 6.0
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} mechón contra cielo liso, mayor diferencia por columna $peor sobre 255\n")?
+    if bien { 0 } else { 1 }
+}
+
 priv fn pruebas() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal = prueba(128, 64, 0)?
@@ -506,6 +533,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal += prueba_paso(motor.Shaders.lee("shaders")?)?
     mal += prueba_mechon(motor.Shaders.lee("shaders")?)?
     mal += prueba_pulso(motor.Shaders.lee("shaders")?)?
+    mal += prueba_banda(motor.Shaders.lee("shaders")?)?
     mal += prueba_rayas(motor.Shaders.lee("shaders")?, 8)?
     mal += prueba_rayas(motor.Shaders.lee("shaders")?, 9)?
     mal += prueba_detalle(motor.Shaders.lee("shaders")?)?

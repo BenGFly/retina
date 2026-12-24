@@ -213,6 +213,37 @@ fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     }
 }
 
+// Con este movimiento se entrelazarían dos posturas por trozo. Al archivar
+// se traza una sola y el crudo debe servir con o sin limpieza al abrirlo.
+priv fn cruza_limpieza(modo: str, carpeta: str)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
+    let spv = motor.Shaders.lee("shaders")?
+    for limpiar in [false, true] {
+        let e = escena()
+        let a = motor.Ajustes { ancho: 192, alto: 80, detalle: 2, trozos: 8, muestras: 1, rebotes: 1, cache: 0, archivar: true, limpiar, validar: true }
+        let r = motor.Render.nuevo(a, e, spv)?
+        defer r.cierra()
+        let propio = if limpiar { "con" } else { "sin" }
+        let otro = if limpiar { "sin" } else { "con" }
+        if modo == "escribe" {
+            let _ = r.fotograma(mut e, 5, { s, mut x =>
+                postura(s, mut x)
+                x.camara.lente = 0.0
+                x.objetos[0].t = math.Transform.from_translation(v3(4.0 * (24.0 * s - 5.0), 0.0, 0.0))
+            })?
+            let _ = r.guarda_crudo(5, "$carpeta/$propio.crudo", .Directo)?
+            std.sys.Fs.write("$carpeta/$propio.png", r.png()?)?
+        } else {
+            r.abre_crudo(5, "$carpeta/$otro.crudo")?
+            let t = r.revela_crudo(5, .None)?
+            assert t.trazado == 0.0 && r.cuenta.rescatados == 1
+            comprueba(r, "$carpeta/$propio.png")?
+            std.sys.Stdio.write_out("bien guardado $otro limpieza y abierto $propio limpieza, PNG idéntico al trazado directo\n")?
+        }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, image.Error } {
     let args = std.os.args()
     if args.len() < 1 || (args[0] != "escribe" && args[0] != "lee") {
@@ -225,6 +256,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 for radio in [0u32, 3] { ejecuta(args[0], radio, carpeta)? }
+                cruza_limpieza(args[0], carpeta)?
                 0
             } catch {
                 motor.gpu.Error { donde, codigo } => { std.sys.Stdio.eprintln("$donde ($codigo)"); 1 }
