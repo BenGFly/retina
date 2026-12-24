@@ -243,14 +243,19 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       }
       ori = o; difuso = false; if (++reb > T_.rebotes + (EXACTO ? 0u : 8u)) break; continue;
     }
-    vec3 espejo = s.n;
+    vec3 espejo = s.n, barniz = s.n;
     bool con_relieve_blender = CON_RELIEVE_BLENDER && any(notEqual(g.lisa, vec3(0.)));
     if (con_relieve_blender) {
       // Como en Cycles, el difuso usa la normal del relieve aunque dé la espalda a quien mira. Lo demás la necesita de frente.
-      if (s.barniz + s.sss + s.hoja == 0.) s.n = cruda;
+      if (s.sss + s.hoja == 0.) s.n = cruda;
       espejo = normal_espejo(s.n, ng, wo);
+      // El barniz no sigue el relieve de lo que tiene debajo: es liso o lleva el suyo
+      if (CON_BARNIZ) {
+        barniz = any(notEqual(g.barniz, vec3(0.))) ? g.barniz : g.lisa;
+        barniz = normal_espejo(dot(g.lisa, ng) < 0. ? -barniz : barniz, ng, wo);
+      }
     }
-    Capas c = capas(s, con_relieve_blender ? clamp(dot(espejo, wo), 1e-4, 1.) : co);
+    Capas c = capas(s, con_relieve_blender ? clamp(dot(espejo, wo), 1e-4, 1.) : co, con_relieve_blender ? clamp(dot(barniz, wo), 1e-4, 1.) : co);
     if (con_relieve_blender && dot(espejo, wo) <= 0.) { c.pd += c.ps; c.ps = 0.; }   // por detrás no hay reflejo que sortear
     if (!hecho) {
       if (c.a < .01 && s.metal > .5) { talb *= s.base; } else { alb = talb * mix((CON_HOJA ? c.dif + c.pasa : c.dif) + c.f0 * .5, s.base, s.metal); nor = s.n; hecho = true; }
@@ -272,7 +277,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     }
     mat3 B = base(s.n); vec3 wl = wo * B;
     bool inclinado = con_relieve_blender && any(notEqual(espejo, s.n));
-    if (con_relieve_blender) c.lisa = g.lisa * B;
+    if (con_relieve_blender) { c.lisa = g.lisa * B; if (CON_BARNIZ) c.barniz = barniz * B; }
     if (inclinado) c.espejo = espejo * B;
     // La luz que viaja por dentro es la que más ruido deja: donde mira la cámara se le dan más caminos, y cada uno pesa menos
     float ps = s.sss * (1. - s.metal), pt = visto && ps > .15 ? min(2. * ps, ps + .45 * (1. - ps)) : ps;
@@ -306,7 +311,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     bool cruza = CON_HOJA && e >= c.pd && e < c.pd + c.ph;   // sigue por el otro lado de la lámina
     difuso = e < c.pd || cruza; if (CON_CACHE) abre = max(abre, difuso || (CON_TELA && e >= 1. - c.pt) ? 1. : min(2. * (e < c.pd + c.ph + c.ps ? c.a : c.ac), 1.));
     if (entra) {
-      float Fo = lum(reflejo_base(c, wl.z)), Fc = c.bz * schlick(vec3(.04), wl.z).x; T *= (1. - Fo) * (1. - Fc) * ps / (c.pd * pt); if (CON_TELA) T *= c.pelo.resto;
+      float Fo = lum(reflejo_base(c, wl.z)), Fc = tapa_barniz(c, wl.z); T *= (1. - Fo) * (1. - Fc) * ps / (c.pd * pt); if (CON_TELA) T *= c.pelo.resto;
       vec3 p = g.p, n1 = ng, n2 = s.n; if (!paseo(p, n1, n2, T, s.base, s.radio, EXACTO || visto)) break;
       mat3 B2 = base(n2); if (CON_GUIA) g_luces = de_zona; dl = directa(p, n1, B2, n2, c, 1, 0., 0.) * T; L += recorta(dl, 1u); if (CON_GUIA) g_luces = false;
       if (hay_fotones) {
@@ -318,13 +323,16 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       if (CON_GUIA && con_tabla) { mira_guia(lum(L), d, cs, 1., c.pd * pt); pdf = con_guia(cs, d, 1.); T *= cs / pdf; }
     } else {
       bool del_espejo = !sorteada && e >= c.pd + c.ph && e < c.pd + c.ph + c.ps;
-      if (sorteada) { d = toma_guia(Guia(g_tabla), u); il = d * B; cruza = CON_HOJA && c.ph > 0. && il.z < 0.; if (il.z <= 0. && !cruza && !(inclinado && dot(il, c.espejo) > 0.)) break; }
+      if (sorteada) { d = toma_guia(Guia(g_tabla), u); il = d * B; cruza = CON_HOJA && c.ph > 0. && il.z < 0.; if (il.z <= 0. && !cruza && !(inclinado && dot(il, c.espejo) > 0.) && !(CON_BARNIZ && con_relieve_blender && c.bz > 0. && dot(il, c.barniz) > 0.)) break; }
       else if (cruza) { il = coseno(u); il.z = -il.z; }
       else if (e < c.pd) il = coseno(u);
       else if (CON_TELA && e >= 1. - c.pt) il = toma_pelusa(c.pelo, wl, u);
       else if (inclinado && del_espejo) {
         mat3 R = base(c.espejo);
         il = reflect(-wl, R * microcara(wl * R, c.a, u));
+      } else if (CON_BARNIZ && con_relieve_blender && e >= c.pd + c.ph + c.ps) {
+        mat3 R = base(c.barniz);
+        il = reflect(-wl, R * microcara(wl * R, c.ac, u));
       } else il = reflect(-wl, microcara(wl, e < c.pd + c.ph + c.ps ? c.a : c.ac, u));
       vec3 f = evalua_capas(c, wl, il, ps, del_espejo, pdf);
       // la parte que entra en el material se cuenta en su propia rama

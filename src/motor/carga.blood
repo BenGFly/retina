@@ -270,7 +270,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         a.rebotes_humo = a.rebotes
         a.reparto = 1
         a.cristal = 1
-    } else if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
+    } else {
+        opciones = opciones | BARNIZ
+        if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
+    }
     if a.obturador > 0.0 { opciones = opciones | MOV_CAM }
     if pelo {
         for m in e.mallas { if m.curvas { comprueba_hebras(m)? } }
@@ -424,7 +427,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let mats = mult(insts + no * 48, 64)
     // Tras las filas de 112 bytes de Mat van dos tablas opcionales, primero Mapas y luego Alfa.
     // Las luces van al final para copiar en cada instante solo los triángulos emisores reales.
-    let por_material: u64 = 112 + (if imagenes.len() > 0 { 40u64 } else { 0 }) + (if (opciones & ALFA) != 0 { 8u64 } else { 0 })
+    let por_material: u64 = 112 + (if imagenes.len() > 0 { 56u64 } else { 0 }) + (if (opciones & ALFA) != 0 { 8u64 } else { 0 })
     let huesos = mult(mats + e.materiales.len() * por_material, 64)
     let formas = mult(huesos + n_huesos.to_u64() * 48, 64)
     let humos = mult(formas + n_pesos.to_u64() * 4 + 16, 64)

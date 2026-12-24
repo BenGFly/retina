@@ -38,6 +38,7 @@ const uint MUESTRA_LUZ = 0x80000000u;
 struct Mapas {
   uint64_t color, metal_rugosidad, normal, emision;
   float escala_normal; uint bordes;
+  uint64_t normal_barniz; float escala_barniz; uint bordes_barniz;
 };
 struct Luz { vec3 p, e1, e2; vec2 t0, t1, t2; uint material; float prob; float acum; };
 struct HumoG {

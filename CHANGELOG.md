@@ -43,6 +43,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Smoke has less noise and is faster.
 - Denoiser guides take less time.
 - Textures are Vulkan images, filtered by the hardware.
+- With `exacto: true`, a coat hides as much of what is under it as in Cycles, and it has its own bumps: `Material.mapa_normal_barniz` and `escala_normal_barniz`. A normal map read the way Blender reads it no longer moves the coat too. To keep that, put the same map in both. Coated surfaces come out about 1 % darker under an even sky.
 - With `exacto: true`, rough plastic and glass follow Cycles more closely and small lamps cast exact shadows. `Render.nuevo` now defaults to zero neighbours before denoising in exact mode and one per side in normal mode. Explicit `previos` values still apply.
 - The engine is split into small modules, listed in [AGENTS.md](AGENTS.md).
 - The comparison with Cycles in the README measures both engines against the same reference. The first speed table did not, and is gone.

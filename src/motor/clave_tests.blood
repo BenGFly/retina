@@ -77,16 +77,20 @@ test "clave del crudo: omite direcciones y relleno, distingue mapas y posturas" 
             let _ = e.material(Material {})
             let _ = e.objeto(0, 0, math.Transform.IDENTITY)
             let k = prueba_clave(p, e)
-            for i in [0u64, 56, 256, 288, 312, 440, 448, 472, 488, 624, 648, 680, 760, 772, 1032] {
+            for i in [0u64, 56, 256, 288, 312, 440, 448, 472, 488, 624, 648, 664, 688, 760, 772, 1032] {
                 std.ffi.MutPtr.from_raw<u32>(p + i).write(17)
                 assert k == prueba_clave(p, e)
             }
-            for i in [64u64, 252, 280, 300, 304, 384, 436, 480, 484, 512, 620, 656, 660, 664, 668, 704, 748, 768, 960, 1028] {
+            for i in [64u64, 252, 280, 300, 304, 384, 436, 480, 484, 512, 620, 656, 660, 672, 676, 680, 684, 704, 748, 768, 960, 1028] {
                 std.ffi.MutPtr.from_raw<u32>(p + i).write(17)
                 assert k != prueba_clave(p, e)
                 std.ffi.MutPtr.from_raw<u32>(p + i).write(0)
             }
             e.materiales[0].mapa_normal.imagen = 2
+            assert k != prueba_clave(p, e)
+            e.materiales[0].mapa_normal.imagen = 0
+            assert k == prueba_clave(p, e)
+            e.materiales[0].mapa_normal_barniz.imagen = 2
             assert k != prueba_clave(p, e)
             let vecinos = clave_vecinas(p, 1, 256, 384, 1, 1)
             for i in [176u64, 240, 368, 392] {

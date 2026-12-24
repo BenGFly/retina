@@ -64,6 +64,7 @@ priv fn pon_material(mut m: Material, c: str, v: Valor) -> bool {
     if c == "escala" { m.escala = v.x; return true }
     if c == "a_la_vista" { m.a_la_vista = v.x; return true }
     if c == "escala_normal" { m.escala_normal = v.x; return true }
+    if c == "escala_normal_barniz" { m.escala_normal_barniz = v.x; return true }
     if c == "fino" { m.fino = v.x != 0.0; return true }
     if c == "llama" { m.llama = v.x != 0.0; return true }
     if c == "sin_sombra" { m.sin_sombra = v.x != 0.0; return true }

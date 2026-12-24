@@ -82,12 +82,15 @@ vec3 toma_pelusa(Pelusa p, vec3 o, vec2 u) {
   return vec3(t * w.x + vec2(-t.y, t.x) * w.y, w.z);
 }
 // Superficie opaca en su sistema local (n = z): pelusa + barniz + reflejo + difuso
-struct Capas { vec3 lisa, espejo; vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
-Capas capas(Sup s, float co) {
-  Capas c; c.lisa = vec3(0., 0., 1.); c.espejo = c.lisa; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = s.barniz;
+struct Capas { vec3 lisa, espejo, barniz; vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo, albedo_barniz, mas_barniz; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
+// `co` es el coseno de quien mira con la normal del reflejo y `cb`, con la del barniz
+Capas capas(Sup s, float co, float cb) {
+  Capas c; c.lisa = vec3(0., 0., 1.); c.espejo = c.barniz = c.lisa; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = CON_BARNIZ ? s.barniz : 0.;
   float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
   c.eta = 0.; c.albedo = 0.;
-  float wc = c.bz * schlick(vec3(.04), co).x, ws, resto = 1.;
+  c.mas_barniz = 1.; c.albedo_barniz = 0.;
+  if (EXACTO && CON_BARNIZ && c.bz > 0.) { vec2 capa = capa_dielectrica(s.barniz_rug, cb, 1.5, .2); c.albedo_barniz = c.bz * capa.x; c.mas_barniz = capa.y; }
+  float wc = !CON_BARNIZ ? 0. : EXACTO ? c.albedo_barniz : c.bz * schlick(vec3(.04), cb).x, ws, resto = 1.;
   if (s.metal == 0. && (EXACTO ? s.ior >= 1. : s.ior == 1.) && !(CON_SUELO && s.f0.x >= 0.)) {
     // A índice 1 no hay interfaz, ni siquiera de canto. Guardar ese índice
     // distingue el mate de un metal negro o de un brillo que no se sorteó.
@@ -129,6 +132,8 @@ float sobrante_capa(Capas c, float e, float dentro) {
   if (e >= b) { a = b; b = 1.; }          // pelusa
   return sobrante(e, a, b);
 }
+// Lo que el barniz quita a lo que tiene debajo. En Cycles depende de quien mira y de la normal del propio barniz.
+float tapa_barniz(Capas c, float co) { return !CON_BARNIZ ? 0. : EXACTO ? c.albedo_barniz : c.bz * schlick(vec3(.04), co).x; }
 // También lo usan la ruleta, las hojas y la dispersión bajo la piel.
 vec3 reflejo_base(Capas c, float co) {
   if (c.eta > 0.) return vec3(c.albedo);
@@ -173,12 +178,14 @@ vec3 normal_espejo(vec3 n, vec3 ng, vec3 wo) {
 vec3 evalua_capas(Capas c, vec3 o, vec3 i, float sin_difuso, bool del_espejo, out float pdf) {
   pdf = 0.;
   // Al otro lado de una lámina solo llega lo difuso. Lo que se refleja al entrar no cruza.
-  if (CON_HOJA && c.ph > 0. && i.z < 0. && o.z > 0.) { pdf = c.ph * -i.z / PI; return c.pasa * (1. - reflejo_base(c, o.z)) * (1. - c.bz * schlick(vec3(.04), o.z).x) * -i.z / PI; }
+  if (CON_HOJA && c.ph > 0. && i.z < 0. && o.z > 0.) { pdf = c.ph * -i.z / PI; return c.pasa * (1. - reflejo_base(c, o.z)) * (1. - tapa_barniz(c, o.z)) * -i.z / PI; }
   float oz = CON_RELIEVE_BLENDER ? dot(c.espejo, o) : o.z;
   float iz = CON_RELIEVE_BLENDER ? dot(c.espejo, i) : i.z;
   bool refleja = iz > 0. && oz > 0.;
   bool encima = i.z > 0. && o.z > 0., alumbra = CON_RELIEVE_BLENDER ? i.z > 0. : encima;
-  if (!alumbra && !refleja) return vec3(0.);
+  float bo = CON_RELIEVE_BLENDER ? dot(c.barniz, o) : o.z, bi = CON_RELIEVE_BLENDER ? dot(c.barniz, i) : i.z;
+  bool barniza = CON_BARNIZ && c.bz > 0. && (CON_RELIEVE_BLENDER ? bo > 0. && bi > 0. : encima);
+  if (!alumbra && !refleja && !barniza) return vec3(0.);
   vec3 h = normalize(o + i); float oh = max(dot(o, h), 0.);
   float nh = CON_RELIEVE_BLENDER ? min(dot(c.espejo, h), 1.) : h.z;
   float lo = lam(oz, c.a), D = refleja ? D_ggx(nh, c.a) : 0.;
@@ -186,10 +193,12 @@ vec3 evalua_capas(Capas c, vec3 o, vec3 i, float sin_difuso, bool del_espejo, ou
   // El reflejo usa la microcara. Al difuso le llega lo que deja pasar toda la capa.
   vec3 capa = reflejo_base(c, oh);
   vec3 F = EXACTO && c.eta > 1. ? max(c.f0, vec3(fresnel(min(oh, 1.), c.eta))) : capa;
-  float Fc = 0., bar = 0.;
-  if (c.bz > 0. && encima) {
-    float lc = lam(o.z, c.ac), Dc = D_ggx(h.z, c.ac); Fc = c.bz * schlick(vec3(.04), oh).x;
-    bar = Fc * Dc / (4. * o.z * (1. + lc + lam(i.z, c.ac))); pdf += c.pc * Dc / ((1. + lc) * 4. * o.z);
+  float Fc = EXACTO && CON_BARNIZ ? c.albedo_barniz : 0., bar = 0.;
+  if (barniza) {
+    float lc = lam(bo, c.ac), Dc = D_ggx(CON_RELIEVE_BLENDER ? min(dot(c.barniz, h), 1.) : h.z, c.ac), Fb = c.bz * (EXACTO ? max(.04, fresnel(min(oh, 1.), 1.5)) * c.mas_barniz : schlick(vec3(.04), oh).x);
+    if (!EXACTO) Fc = Fb;
+    bar = Fb * Dc / (4. * bo * (1. + lc + lam(bi, c.ac))); pdf += c.pc * Dc / ((1. + lc) * 4. * bo);
+    if (CON_RELIEVE_BLENDER && dot(i, c.lisa) * dot(c.lisa, c.barniz) < 0.) bar = 0.;
   }
   float ci = alumbra ? i.z : 0.;
   float co = refleja ? oz : 1.;

@@ -1,7 +1,7 @@
 // Lectura de los cambios y consultas de nombres y valores desde JSON.
 namespace motor
 
-priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, hoja_color, rugosidad, metal, translucido, hoja, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, fino, llama, sin_sombra"
+priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, hoja_color, rugosidad, metal, translucido, hoja, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, escala_normal_barniz, fino, llama, sin_sombra"
 priv const CAMPOS_OBJETO: str = "visible, en_camara, da_sombra, material, mueve [x,y,z] en metros, gira [x,y,z] en grados, escala"
 priv const CAMPOS_CAMARA: str = "ojo, mira, giro, fov, lente, foco"
 priv const CAMPOS_REVELADO: str = "exposicion, contraste, saturacion, resplandor, vineta, grano, tinte, fundido"

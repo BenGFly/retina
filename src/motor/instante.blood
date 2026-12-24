@@ -95,6 +95,9 @@ priv fn escribe_mapas(mut z: motor.nativo.Zona, m: Material, imagenes: Vec<Image
     // dir_mapa ya ha validado los índices. Los dieciséis bits bajos siguen siendo los bordes.
     let juntos = if filtro_comun(m, imagenes) { 0x10000u32 } else { 0 }
     z.u32(bordes(m.mapa_base) | (bordes(m.mapa_metal_rugosidad) << 4) | (bordes(m.mapa_normal) << 8) | (bordes(m.mapa_emision) << 12) | juntos | marcas_lectura(m))
+    z.u64(dir_mapa(imagenes, m.mapa_normal_barniz, false)?)
+    z.f32(m.escala_normal_barniz)
+    z.u32(bordes(m.mapa_normal_barniz) | (lectura_original(m.mapa_normal_barniz) << 4))
 }
 
 priv fn escribe_filas(mut z: motor.nativo.Zona, t: math.Transform) needs { std.Unsafe } {
@@ -314,7 +317,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
         }
         // El trazador se compila solo con lo que la escena usa: lo que falte no fallaría, se vería mal.
         if (r.r.opciones | funciones_de(m)) != r.r.opciones {
-            fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, farol y mapa de emisión antes de Render.nuevo", codigo: 0 }
+            fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, barniz, farol y mapa de emisión antes de Render.nuevo, o llama a Render.adapta", codigo: 0 }
         }
         escribe_material(mut zm, m)
     }

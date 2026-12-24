@@ -31,6 +31,7 @@ const bool CON_EMISION_MAPA = (OPCIONES & 8192u) != 0u;
 const bool CON_PELO_FINO = (OPCIONES & 262144u) != 0u;   // hebras de menos de un píxel, con `detalle` 2 o más
 const bool CON_LAMPARAS = (OPCIONES & 524288u) != 0u;
 const bool EXACTO = (OPCIONES & 1048576u) != 0u;
+const bool CON_BARNIZ = (OPCIONES & 32768u) != 0u;   // siempre puesto fuera de `exacto`
 const bool CON_FILTRO_PIXEL = (OPCIONES & 16777216u) != 0u;
 const bool CON_GRANOS = (OPCIONES & 131072u) != 0u;    // piel de granitos mojados (granos.glsl)
 const bool CON_HOJA = (OPCIONES & 8388608u) != 0u;   // láminas que dejan pasar luz difusa: hojas, pétalos, papel
@@ -50,6 +51,7 @@ struct Golpe {
   vec3 p, ng, ns, pr, col, e1, e2, r1, r2; vec2 uv; uint mat; int luz; bool fuera; mat3 o2w;
   vec2 tex, dt1, dt2, huella_tex; // Coordenadas de imagen. uv conserva el uso del patrón.
   vec3 lisa; // Normal suave previa al relieve de Blender. Cero si no lo hay.
+  vec3 barniz; // La del barniz con su propio relieve. Cero si es liso.
   vec3 tinta; vec2 rug_metal; // Cuando los tres mapas comparten filtro, se leen junto a la normal.
 };
 
@@ -73,7 +75,7 @@ Golpe detalle(rayQueryEXT q) {
   // también huesos y formas sin duplicar todos los vértices de la malla.
   if (CON_NORMALES_PLANAS && all(equal(A.n, vec3(0.)))) g.ns = g.ng;
   else g.ns = normalize((w * A.n + b.x * B.n + b.y * C.n) * mat3(W));
-  g.lisa = vec3(0.);
+  g.lisa = g.barniz = vec3(0.);
   g.uv = w * vec2(A.u, A.v) + b.x * vec2(B.u, B.v) + b.y * vec2(C.u, C.v);
   g.pr = w * Verts(I.reposo).d[t.x].p + b.x * Verts(I.reposo).d[t.y].p + b.y * Verts(I.reposo).d[t.z].p;
   g.mat = I.mats != 0ul ? Uints(I.mats).d[k] : I.material;

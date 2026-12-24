@@ -190,6 +190,27 @@ test "una lectura Blender compartida no crea pirámide ni mezcla sus texeles con
     assert dir_mapa(mezcla.imagenes, a, false)? != dir_mapa(mezcla.imagenes, n, false)?
 }
 
+test "el relieve del barniz lleva su propio mapa, su fuerza y sus bordes" {
+    let e = Escena.nueva()
+    let a = e.imagen(tira(17))
+    let n = motor.Textura { imagen: a.imagen, texeles: .Originales, v: .Sujeta }
+    let m = Material { barniz: 1.0, mapa_normal_barniz: n, escala_normal_barniz: 0.5 }
+    let _ = e.material(m)
+    assert m.con_texturas() && (funciones_de(m) & RELIEVE_BLENDER) != 0 && (funciones_de(m) & TEXELES_ORIGINALES) != 0
+    let p = plan_fotos(e, .Vulkan)?
+    assert p.lotes.len() == 1 && p.lotes[0].solo_base
+    provide { std.Unsafe, motor.nativo.Win } {
+        let z = motor.nativo.Zona.nueva(128)
+        let mapas = z.ceros(8)
+        escribe_mapas(mut z, m, p.imagenes)?
+        assert z.ceros(8) - mapas == 64
+        for i in 0..4 { assert motor.nativo.lee_u64(mapas + 8 + i * 8) == 0 }
+        assert motor.nativo.lee_u64(mapas + 48) == dir_mapa(p.imagenes, n, false)?
+        assert motor.nativo.lee_f32(mapas + 56) == 0.5 && motor.nativo.lee_u32(mapas + 60) == bordes(n) | 16
+        z.cierra()
+    }
+}
+
 test "un nivel de 16 bits respeta su tamaño y no reserva la pirámide de glTF" {
     let e = Escena.nueva()
     let bytes: Vec<u8> = [2,0,0,0, 1,0,0,0, 1,0,0,0, 16,0,0,0, 1,2,3,4,5,6,7,8, 0,1,0,2,0,3,0,4]

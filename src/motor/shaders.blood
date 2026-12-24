@@ -121,6 +121,9 @@ priv const HOJA: u32 = 8388608
 /// Cámara continua dentro del obturador.
 priv const MOV_CAM: u32 = 2097152
 
+/// Algún material lleva barniz. Fuera del modo exacto está siempre puesto.
+priv const BARNIZ: u32 = 32768
+
 /// Lo que un material necesita que lleve el trazador.
 priv fn funciones_de(m: Material) -> u32 {
     let bits: u32 = 0
@@ -128,8 +131,9 @@ priv fn funciones_de(m: Material) -> u32 {
     if m.con_texturas() {
         bits = bits | IMAGENES
         if m.mapa_normal.imagen != 0 && m.mapa_normal.texeles != .Piramide { bits = bits | RELIEVE_BLENDER }
+        if m.mapa_normal_barniz.imagen != 0 { bits = bits | RELIEVE_BLENDER }
         if m.mapa_base.texeles != .Piramide || m.mapa_emision.texeles != .Piramide ||
-           m.mapa_normal.texeles != .Piramide || m.mapa_metal_rugosidad.texeles != .Piramide {
+           m.mapa_normal.texeles != .Piramide || m.mapa_metal_rugosidad.texeles != .Piramide || m.mapa_normal_barniz.texeles != .Piramide {
             bits = bits | TEXELES_ORIGINALES
         }
     }
@@ -137,6 +141,7 @@ priv fn funciones_de(m: Material) -> u32 {
     if m.sin_sombra { bits = bits | SIN_SOMBRA }
     if m.farol { bits = bits | FAROLES }
     if m.hoja > 0.0 { bits = bits | HOJA }
+    if m.barniz > 0.0 || m.patron is .Mosca { bits = bits | BARNIZ }   // el patrón de la mosca pone el suyo
     if patron >= 13 && patron <= 16 { bits = bits | SUELO }
     if patron == 17 { bits = bits | GRANOS }
     if m.tela.x > 0.0 || m.tela.y > 0.0 || m.tela.z > 0.0 { bits = bits | TELA }
@@ -162,7 +167,7 @@ priv fn funciones(e: Escena) -> u32 {
 }
 
 /// Lo que se puede añadir con la escena ya cargada. El resto (texturas, alfa, faroles, humos, pelo) necesita sitio reservado.
-priv const ADAPTABLES: u32 = SIN_SOMBRA | HUMO | SUELO | TELA | CORNEA_MIXTA | PATRONES_BASE | FINO_LLAMA | GRANOS | HOJA
+priv const ADAPTABLES: u32 = SIN_SOMBRA | HUMO | SUELO | TELA | CORNEA_MIXTA | PATRONES_BASE | FINO_LLAMA | GRANOS | HOJA | BARNIZ
 
 /// Rehace el trazador si la escena `e` usa algo que no llevaba. No quita nada: volver atrás no cuesta.
 pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { motor.gpu.Error } {

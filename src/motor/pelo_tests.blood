@@ -67,6 +67,14 @@ test "absorción por melanina, por color y en ausencia de pigmento" {
     assert ancho.rugosidad == claro.rugosidad && ancho.alcance.x > claro.alcance.x
 }
 
+test "el barniz solo se compila si alguien lo lleva" {
+    assert (funciones_de(Material { metal: 1.0 }) & BARNIZ) == 0
+    assert (funciones_de(Material { barniz: 0.2 }) & BARNIZ) != 0
+    // Este patrón pone barniz aunque el material no lo traiga
+    assert (funciones_de(Material { patron: .Mosca }) & BARNIZ) != 0
+    assert (BARNIZ & ADAPTABLES) != 0
+}
+
 test "el pelo, las texturas y el humo solo activan los bits que usan" {
     let e = Escena.nueva()
     assert funciones(e) == 0

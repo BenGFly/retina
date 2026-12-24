@@ -138,7 +138,9 @@ priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, 
             h.par(m.mapa_base.imagen, m.mapa_metal_rugosidad.imagen)
             h.par(m.mapa_normal.imagen, m.mapa_emision.imagen)
             h.tramo(q + 32, 8)
-            q += 40
+            h.dato(m.mapa_normal_barniz.imagen.to_u64())
+            h.tramo(q + 48, 8)
+            q += 56
         }
     }
     if (r.opciones & ALFA) != 0 { h.tramo(q, 8 * nm) }

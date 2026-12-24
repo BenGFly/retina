@@ -101,8 +101,8 @@ priv fn plan_fotos(e: Escena, modo: FiltroImagenes) -> PlanFotos fails { motor.g
     for m in e.materiales {
         if !m.con_texturas() { continue }
         alguna = true
-        let mapas = [m.mapa_base, m.mapa_emision, m.mapa_metal_rugosidad, m.mapa_normal]
-        for j in 0..4 {
+        let mapas = [m.mapa_base, m.mapa_emision, m.mapa_metal_rugosidad, m.mapa_normal, m.mapa_normal_barniz]
+        for j in 0..5 {
             let k = mapas[j].imagen.to_u64()
             if k == 0 { continue }
             if mapas[j].texeles == .AltaPrecision {

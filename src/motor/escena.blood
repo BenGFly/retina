@@ -183,12 +183,17 @@ pub struct Material {
     /// La escala afecta a X e Y del mapa antes de normalizar.
     pub mapa_normal: Textura = Textura {}
     pub escala_normal: f32 = 1.0
+    /// El relieve del barniz, con `exacto`. Si `mapa_normal` se lee como en Blender (`Textura.texeles`) y este falta, el barniz es liso.
+    /// Para que siga el mismo relieve que lo de debajo, se pone aquí el mismo mapa.
+    pub mapa_normal_barniz: Textura = Textura {}
+    pub escala_normal_barniz: f32 = 1.0
 }
 
 pub fn Material.usa_alfa(m: Material) -> bool { m.alfa != .Opaco || m.opacidad < 1.0 }
 pub fn Material.transparente(m: Material) -> bool { m.fino || m.llama || m.sin_sombra || m.usa_alfa() }
 pub fn Material.con_texturas(m: Material) -> bool {
-    m.mapa_base.imagen != 0 || m.mapa_emision.imagen != 0 || m.mapa_metal_rugosidad.imagen != 0 || m.mapa_normal.imagen != 0
+    m.mapa_base.imagen != 0 || m.mapa_emision.imagen != 0 || m.mapa_metal_rugosidad.imagen != 0 || m.mapa_normal.imagen != 0 ||
+        m.mapa_normal_barniz.imagen != 0
 }
 
 pub struct Objeto {

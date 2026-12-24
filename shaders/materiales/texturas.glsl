@@ -219,7 +219,7 @@ float alfa_mapa(Mapas t, vec2 uv, vec2 huella) {
 }
 
 float recorta(uint mat, float a) {
-  uint64_t inicio = T_.mats + (CON_TEXTURAS ? 152ul : 112ul) * T_.n_materiales;
+  uint64_t inicio = T_.mats + (CON_TEXTURAS ? 168ul : 112ul) * T_.n_materiales;
   vec2 f = Alfas(inicio).d[mat];
   a = clamp(a * f.x, 0., 1.);
   return f.y < 0. ? a : step(f.y, a);
@@ -283,6 +283,11 @@ float cobertura_luz(Inst I, uint luz, vec2 b, vec2 uv) {
 void prepara_textura(inout Golpe g, vec3 d) {
   g.huella_tex = huella_uv(g, d);
   Mapas t = mapas_de(g.mat);
+  if (CON_BARNIZ && CON_RELIEVE_BLENDER && t.normal_barniz != 0ul) {
+    vec3 normal = muestra_mapa(t.normal_barniz, t.bordes_barniz, g.tex, g.huella_tex, false, t.bordes_barniz >> 4);
+    g.lisa = g.ns;
+    g.barniz = con_relieve(g.ns, g, normal, t.escala_barniz, true);
+  }
   if (filtro_comun(t)) {
     Muestra m = muestra_conjunta(t, g.tex, g.huella_tex);
     g.tinta = m.base;
