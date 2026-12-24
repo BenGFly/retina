@@ -95,6 +95,37 @@ priv fn muestra_del_paso(m: Malla, mut muestra: [u64]) -> u64 {
     cuantos
 }
 
+// Unos pocos bigotes largos pueden caer entre las hebras de la muestra.
+// Solo al preparar la malla buscamos los dos extremos de cada eje. Se
+// añaden a los 256 puntos de siempre sin desplazar las raíces ni las puntas.
+priv fn suma_extremos(m: Malla, mut indices: [u64], n: u64) -> u64 {
+    if n == m.n_vertices() { return n }
+    let extremos = [0u64; 6]
+    let menor = math.Vec3.splat(1.0e30)
+    let mayor = math.Vec3.splat(-1.0e30)
+    for j in 0..m.n_vertices() {
+        if m.con_huesos() && m.pesos[j] == 0 { continue }
+        let p = m.punto(j)
+        if p.x < menor.x { extremos[0] = j }
+        if p.y < menor.y { extremos[1] = j }
+        if p.z < menor.z { extremos[2] = j }
+        if p.x > mayor.x { extremos[3] = j }
+        if p.y > mayor.y { extremos[4] = j }
+        if p.z > mayor.z { extremos[5] = j }
+        menor = menor.min(p)
+        mayor = mayor.max(p)
+    }
+    let total = n
+    for j in extremos {
+        let repetido = false
+        for k in 0..total {
+            if indices[k] == j { repetido = true; break }
+        }
+        if !repetido { indices[total] = j; total += 1 }
+    }
+    total
+}
+
 priv fn longitud2(v: math.Vec3) -> f32 { v.dot(v) }
 
 @derive(Copy)
@@ -106,6 +137,7 @@ priv struct VerticePaso {
 }
 
 priv struct MuestraPaso {
+    preparada: bool = false
     puntos: Vec<VerticePaso> = []
     huesos: Vec<u64> = []
     centro: math.Vec3 = math.Vec3.ZERO
@@ -118,19 +150,20 @@ priv fn prepara_muestra(m: Malla) -> MuestraPaso {
     let nv = m.n_vertices()
     if m.huesos.len() != m.pesos.len() || (m.con_huesos() && m.huesos.len() != nv)
         || m.formas.len() != 3 * nv * m.n_formas.to_u64() { return MuestraPaso {} }
-    let indices = [0u64; 256]
-    let n = muestra_del_paso(m, mut indices)
+    let indices = [0u64; 262]
+    let regulares = muestra_del_paso(m, mut indices[0..256])
+    let n = suma_extremos(m, mut indices, regulares)
     let puntos: Vec<VerticePaso> = Vec.with_capacity(n)
     let menor = math.Vec3.splat(1.0e30)
     let mayor = math.Vec3.splat(-1.0e30)
     let vistos = [false; 256]
     for k in 0..n {
         let j = indices[k]
+        if m.con_huesos() && m.pesos[j] == 0 { continue }
         let p = m.punto(j)
         menor = menor.min(p); mayor = mayor.max(p)
         let huesos = if m.con_huesos() { m.huesos[j] } else { 0u32 }
         let pesos = if m.con_huesos() { m.pesos[j] } else { 0u32 }
-        if m.con_huesos() && pesos == 0 { return MuestraPaso {} }
         puntos.push(VerticePaso { j, p, huesos, pesos })
         for i in 0u32..4 {
             if ((pesos >> (8 * i)) & 255) > 0 { vistos[((huesos >> (8 * i)) & 255).to_u64()] = true }
@@ -287,7 +320,7 @@ priv fn barre_pelo(mut mapa: Vec<u32>, a: Ajustes, c: Camara, fin: Camara, m: Ma
 
 // La cámara ya interpola su movimiento. Solo cuenta el que tendría la pieza
 // con la cámara quieta, en píxeles de salida. Fuera de foco, en diámetros
-// de la mancha. Se siguen hasta 256 puntos por pieza para incluir zonas pequeñas que se muevan solas.
+// de la mancha. Se siguen los puntos de la muestra y los seis extremos.
 priv fn fases_visibles(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes) -> u32 {
     let plan = PlanPaso {}
     fases_en_zona(inicio, e, c, a, mut plan)
@@ -304,7 +337,7 @@ priv fn fases_en_zona(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes, 
     let diagonal = std.f32.sqrt(escala * escala + 1.21 * (alto * alto + ancho * ancho))
     plan.baldosas.clear()
     while plan.muestras.len() < e.mallas.len() { plan.muestras.push(MuestraPaso {}) }
-    let puntos = [PuntoPaso {}; 256]
+    let puntos = [PuntoPaso {}; 262]
     let fases = 1u32
     let hay_pelo_rapido = false
     for pieza in inicio.piezas {
@@ -316,7 +349,11 @@ priv fn fases_en_zona(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes, 
         if pieza.nf != 0 && pieza.nf != m.n_formas.to_u64() { continue }
         let huesos = inicio.huesos.view_of()[pieza.hueso..pieza.hueso + pieza.nh]
         let formas = inicio.formas.view_of()[pieza.forma..pieza.forma + pieza.nf]
-        if plan.muestras[o.malla].puntos.len() == 0 { plan.muestras[o.malla] = prepara_muestra(m) }
+        // Si ningún vértice tiene peso, la muestra queda vacía también después de prepararla.
+        if !plan.muestras[o.malla].preparada {
+            plan.muestras[o.malla] = prepara_muestra(m)
+            plan.muestras[o.malla].preparada = true
+        }
         let muestra = plan.muestras[o.malla]
         if muestra.puntos.len() == 0 { continue }
         // Los huesos de peso positivo están ordenados. Basta comprobar el mayor
@@ -481,7 +518,10 @@ test "paso de caja con los datos de la malla a medias" {
     assert paso_de_caja(move sin_pesos, 2, 0) == 1
     let sin_influencia = caja_para_el_paso(0, true)
     sin_influencia.pesos[0] = 0
-    assert paso_de_caja(move sin_influencia, 2, 0) == 1
+    assert paso_de_caja(move sin_influencia, 2, 0) == 2
+    let ninguno = caja_para_el_paso(0, true)
+    ninguno.pesos = Vec.filled(ninguno.n_vertices(), 0u32)
+    assert paso_de_caja(move ninguno, 2, 0) == 1
     let sin_formas = caja_para_el_paso(2, false)
     sin_formas.formas = []
     assert paso_de_caja(move sin_formas, 0, 2) == 1
@@ -723,6 +763,41 @@ test "las hebras de longitudes distintas conservan la raíz, el centro y la punt
         }
     }
     assert k == n && n > 160
+}
+
+test "la muestra incluye los seis extremos aunque estén entre los puntos uniformes" {
+    let m = Malla.vacia()
+    for i in 0..1024 { motor.formas.vertice(mut m, math.Vec3.ZERO, math.Vec3.Y, 0.0, 0.0) }
+    for k in 0u64..6 { m.vertices[8 * (2 * k) + k / 2] = if k % 2 == 0 { -2.0f32 } else { 2.0f32 } }
+    let muestra = prepara_muestra(m)
+    let vistos = [false; 6]
+    for v in muestra.puntos { if v.j < 12 && v.j % 2 == 0 { vistos[v.j / 2] = true } }
+    for k in 0..6 { assert vistos[k] }
+}
+
+test "los bigotes largos de un mechón denso quedan dentro de las baldosas" {
+    let e = Escena.nueva()
+    e.camara = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let m = Malla.vacia()
+    for i in 0..6000 {
+        let p = math.Vec3.new(-0.4 + 0.008 * (i % 100).to_f32(), -0.4 + 0.8 * (i / 100).to_f32() / 60.0, 0.0)
+        let _ = m.hebra([p, p.add(math.Vec3.new(0.02, 0.03, 0.03)), p.add(math.Vec3.new(0.03, 0.06, 0.05))], 0.006, 0.004)
+    }
+    for i in 0..12 {
+        let y = -0.2 + 0.035 * i.to_f32()
+        let _ = m.hebra([math.Vec3.new(-0.3, y, 0.0), math.Vec3.new(-1.1, y * 1.6, 0.0), math.Vec3.new(-1.9, y * 2.5, 0.0)], 0.009, 0.007)
+    }
+    let i = e.objeto(e.malla(move m), 0, math.Transform.from_translation(math.Vec3.new(0.6, -0.32, 0.0)))
+    let inicio = postura_inicial(e)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.new(0.6, -0.24, 0.0))
+    let a = Ajustes { ancho: 1920, alto: 800, detalle: 2, trozos: 8 }
+    let plan = PlanPaso {}
+    assert fases_en_zona(inicio, e, e.camara, a, mut plan) == 2
+    // La primera punta recorre la columna 350, de la fila 282 a la 218.
+    for fila in 6u64..9 {
+        assert plan.baldosas[fila * columnas_paso(a) + 350 / 32] == 1
+        assert plan.baldosas[fila * columnas_paso(a) + 7] == 0
+    }
 }
 
 test "una franja de triángulos que ocupa el cinco por ciento de la malla no se pierde" {
