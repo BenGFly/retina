@@ -24,8 +24,6 @@ priv struct ObjetoGpu {
     dobla: bool
     /// La aceleración de una pieza oculta puede no haberse construido aún.
     lista: bool = false
-    transparente: bool
-    translucido: bool
     /// Sitio de sus huesos en el búfer común.
     hueso: u32
     n_huesos: u32 = 0
@@ -353,14 +351,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let suma_taller: u64 = 0
     for o in e.objetos {
         let m = mallas[o.malla]
-        let transp = e.materiales[o.material.to_u64()].transparente()
-        let trans = e.materiales[o.material.to_u64()].translucido > 0.0
         if imagenes.len() > 0 && e.mallas[o.malla].mats.len() == 0 { comprueba_uv(e.materiales[o.material.to_u64()], m.uv != 0)? }
         for k in e.mallas[o.malla].mats {
             comprueba_fibra(e.materiales[k.to_u64()], false)?
             if imagenes.len() > 0 { comprueba_uv(e.materiales[k.to_u64()], m.uv != 0)? }
-            if e.materiales[k.to_u64()].transparente() { transp = true }
-            if e.materiales[k.to_u64()].translucido > 0.0 { trans = true }
         }
         if e.mallas[o.malla].cambia() {
             let d = almacen.reserva(mut g, m.n.to_u64() * 32, 32)?
@@ -370,11 +364,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
             let pide = std.num.max(acel.taller_construir, acel.taller_ajustar)
             mayor = std.num.max(mayor, pide)
             suma_taller += mult(pide, 256)
-            objetos.push(ObjetoGpu { doblada: d.dir, acel, dobla: true, transparente: transp, translucido: trans, hueso: n_huesos, n_huesos: o.huesos.len().to_u32(), forma: n_pesos })
+            objetos.push(ObjetoGpu { doblada: d.dir, acel, dobla: true, hueso: n_huesos, n_huesos: o.huesos.len().to_u32(), forma: n_pesos })
             n_huesos += o.huesos.len().to_u32()
             n_pesos += m.n_formas
         } else {
-            objetos.push(ObjetoGpu { doblada: 0, acel: m.acel, dobla: false, transparente: transp, translucido: trans, hueso: 0, forma: 0 })
+            objetos.push(ObjetoGpu { doblada: 0, acel: m.acel, dobla: false, hueso: 0, forma: 0 })
         }
     }
     let no = objetos.len()
@@ -432,7 +426,41 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
     let estable = prepara_estable(mut g, mut almacen, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
     guarda_cache_disco(mut g, mut cache_tub)
-    Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, almacen, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
+    Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, almacen, mallas, por_caras: materiales_por_caras(e), imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
+}
+
+/// Qué materiales distintos lleva cada malla con un material por cara. Vacío en las demás.
+priv fn materiales_por_caras(e: Escena) -> Vec<Vec<u32>> {
+    let todas: Vec<Vec<u32>> = Vec.with_capacity(e.mallas.len())
+    let vista: Vec<u64> = Vec.filled(e.materiales.len(), 0)
+    for i in 0..e.mallas.len() {
+        let suyos: Vec<u32> = []
+        for k in e.mallas[i].mats {
+            if k.to_u64() >= vista.len() || vista[k.to_u64()] == i + 1 { continue }
+            vista[k.to_u64()] = i + 1
+            suyos.push(k)
+        }
+        todas.push(suyos)
+    }
+    todas
+}
+
+/// Lo que un rayo de sombra o el paseo por la piel necesitan saber de una malla sin mirar sus caras.
+@derive(Copy, Eq)
+priv struct Caras { transparente: bool = false, translucido: bool = false }
+
+/// Se mira en cada instante: la animación puede cambiar cualquier material.
+priv fn mira_caras(por_caras: [Vec<u32>], materiales: [Material]) -> Vec<Caras> {
+    let todas: Vec<Caras> = Vec.with_capacity(por_caras.len())
+    for suyos in por_caras {
+        let c = Caras {}
+        for k in suyos {
+            if materiales[k.to_u64()].transparente() { c.transparente = true }
+            if materiales[k.to_u64()].translucido > 0.0 { c.translucido = true }
+        }
+        todas.push(c)
+    }
+    todas
 }
 
 priv fn sube_malla(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, mut sub: Subidor, m: Malla, imagenes: bool) -> MallaGpu

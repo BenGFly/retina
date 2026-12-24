@@ -142,6 +142,8 @@ pub struct Render {
     cola_paso: u64 = 0
     almacen: motor.gpu.Almacen = motor.gpu.Almacen {}
     mallas: Vec<MallaGpu>
+    /// Los materiales de cada malla que lleva uno por cara
+    por_caras: Vec<Vec<u32>>
     imagenes: Vec<ImagenGpu>
     banco: motor.gpu.BancoFoto
     objetos: Vec<ObjetoGpu>

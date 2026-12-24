@@ -307,8 +307,10 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     let zf = motor.nativo.Zona { base: base + r.r.formas, uso: 0, tam: r.r.humos - r.r.formas }
     let zs = motor.nativo.Zona { base: base + r.r.humos, uso: 0, tam: r.r.cam_mov - r.r.humos }
     for h in e.humos { escribe_humo(mut zs, h) }
+    let caras = mira_caras(r.por_caras.view_of(), e.materiales.view_of())
     for i in 0..e.objetos.len() {
         let g = r.objetos[i]
+        let cara = caras[e.objetos[i].malla]
         let malla = r.mallas[e.objetos[i].malla]
         let farol = inicio[i] == FAROL
         escribe_filas(mut zv, if farol { e.objetos[i].t.mul(math.Transform.from_scale(math.Vec3.splat(FAROL_MAYOR))) } else { e.objetos[i].t })
@@ -318,9 +320,9 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
         let material = e.materiales[e.objetos[i].material.to_u64()]
         let cornea = malla.mats == 0 && material.sin_sombra && material.cristal > 0.0
         let vista = if farol { 8u32 } else if cornea { 4u32 } else { 1u32 }
-        let mascara: u32 = if !e.objetos[i].visible { 0 } else if farol { vista } else if g.translucido || material.translucido > 0.0 { vista | 2 } else { vista }
+        let mascara: u32 = if !e.objetos[i].visible { 0 } else if farol { vista } else if cara.translucido || material.translucido > 0.0 { vista | 2 } else { vista }
         zv.u32(i.to_u32() | (mascara << 24))
-        let transparente = g.transparente || material.transparente()
+        let transparente = cara.transparente || material.transparente()
         // Los tubos de reserva se ven solo desde fuera. Un rayo que atraviesa
         // la fibra sale por detrás sin chocar por segunda vez con ella.
         let pelo = e.mallas[e.objetos[i].malla].curvas

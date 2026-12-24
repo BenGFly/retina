@@ -105,6 +105,24 @@ test "la córnea usa máscara salvo cuando comparte objeto con otras caras" {
     assert funciones(e) == (SIN_SOMBRA | CORNEA_MIXTA)
 }
 
+test "una malla con un material por cara sigue los cambios de sus materiales" {
+    let e = Escena.nueva()
+    let mate = e.material(Material {})
+    let cristal = e.material(Material { cristal: 1.0 })
+    let suelta = e.malla(Malla { ..Malla.vacia() })
+    let mixta = e.malla(Malla { mats: [mate, cristal, mate, cristal], ..Malla.vacia() })
+    let igual = e.malla(Malla { mats: [mate, mate], ..Malla.vacia() })
+    let por_caras = materiales_por_caras(e)
+    assert [suelta, mixta, igual] == [0, 1, 2]
+    assert por_caras[0].len() == 0 && por_caras[1] == [mate, cristal] && por_caras[2] == [mate]
+    assert mira_caras(por_caras.view_of(), e.materiales.view_of()) == [Caras {}, Caras {}, Caras {}]
+    e.materiales[cristal.to_u64()].sin_sombra = true
+    assert mira_caras(por_caras.view_of(), e.materiales.view_of()) == [Caras {}, Caras { transparente: true }, Caras {}]
+    e.materiales[cristal.to_u64()].sin_sombra = false
+    e.materiales[mate.to_u64()].translucido = 0.5
+    assert mira_caras(por_caras.view_of(), e.materiales.view_of()) == [Caras {}, Caras { translucido: true }, Caras { translucido: true }]
+}
+
 test "un tramo inválido se rechaza antes de construir la aceleración" {
     let m = Malla.vacia()
     let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.02, 0.01)
