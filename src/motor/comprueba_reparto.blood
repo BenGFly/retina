@@ -43,6 +43,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         semilla_fija: true
     }
     let r = motor.Render.nuevo(aj, e, spv)?
+    defer r.cierra()
     let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
     let primera: Vec<u8> = Vec.with_capacity(r.imagen.len())
     for b in r.imagen { primera.push(b) }
@@ -56,6 +57,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     // Sin sesgo frente a reparto=1 en la media global (tolerancia amplia por ruido de pocas muestras).
     let aj1 = motor.Ajustes { reparto: 1, ..aj }
     let r1 = motor.Render.nuevo(aj1, e, motor.Shaders.lee("shaders")?)?
+    defer r1.cierra()
     let _ = r1.fotograma(mut e, 0, { _, mut _x => () })?
     let s1: f64 = 0.0
     let s4: f64 = 0.0

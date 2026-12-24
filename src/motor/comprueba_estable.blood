@@ -84,7 +84,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let spv = motor.Shaders.lee("shaders")?
     let a = motor.Ajustes { ancho, alto, trozos: 1, muestras: 8, rebotes: 0, obturador: 0.0, semilla_fija: true, validar: true }
     let sin = motor.Render.nuevo(a, e, spv)?
+    defer sin.cierra()
     let con = motor.Render.nuevo(motor.Ajustes { estabiliza: 3 - previos, previos, ..a }, e, spv)?
+    defer con.cierra()
     let mal: u8 = 0
     // Primero F7 suelto, luego se vacían los siete huecos al ir a F28.
     traza(mut con, mut e, 7)?
@@ -158,7 +160,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     ante_lente(0.0, mut e)
     let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 1, muestras: 128, rebotes: 0, obturador: 0.0, semilla_fija: true, validar: true }
     let sin = motor.Render.nuevo(a, e, spv)?
+    defer sin.cierra()
     let con = motor.Render.nuevo(motor.Ajustes { estabiliza: 3, ..a }, e, spv)?
+    defer con.cierra()
     let _ = sin.fotograma(mut e, 5, { s, mut x => ante_lente(s, mut x) })?
     let _ = con.fotograma(mut e, 5, { s, mut x => ante_lente(s, mut x) })?
     let d0 = sin.imagen.view_of()
@@ -206,7 +210,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         avanza(0.0, mut e, camara)
         let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 4, muestras: 8, rebotes: 0, obturador: 0.5, semilla_fija: true, validar: true }
         let sin = motor.Render.nuevo(a, e, spv)?
+        defer sin.cierra()
         let con = motor.Render.nuevo(motor.Ajustes { estabiliza: 1, previos: 0, ..a }, e, spv)?
+        defer con.cierra()
         let _ = sin.fotograma(mut e, 5, { s, mut x => avanza(s, mut x, camara) })?
         let _ = con.fotograma(mut e, 5, { s, mut x => avanza(s, mut x, camara) })?
         let antes = pendiente_mayor(sin.imagen.view_of(), 102, 113)
@@ -251,7 +257,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let _ = e.objeto(id, fibra, math.Transform.IDENTITY)
     let a = motor.Ajustes { ancho: 192, alto: 96, detalle: 2, estabiliza: 1, previos: 0, trozos: 8, muestras: 4, rebotes: 0, obturador: 0.5, semilla_fija: true, validar: true }
     let sin = motor.Render.nuevo(motor.Ajustes { entrelazar: false, ..a }, e, spv)?
+    defer sin.cierra()
     let con = motor.Render.nuevo(a, e, spv)?
+    defer con.cierra()
     let _ = sin.fotograma(mut e, 5, traslada_mechon)?
     let _ = con.fotograma(mut e, 5, traslada_mechon)?
     let antes = pendiente_mayor(sin.imagen.view_of(), 79, 114)
@@ -316,7 +324,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     for _ in 0..17 { let _ = e.objeto(raya, blanco, math.Transform.IDENTITY) }
     let a = motor.Ajustes { ancho: 256, alto: 144, detalle: 2, estabiliza: 1, previos: 0, trozos, muestras: 1, rebotes: 0, obturador: 0.5, semilla_fija: true, validar: true }
     let sin = motor.Render.nuevo(motor.Ajustes { entrelazar: false, ..a }, e, spv)?
+    defer sin.cierra()
     let con = motor.Render.nuevo(a, e, spv)?
+    defer con.cierra()
     let _ = sin.fotograma(mut e, 3, mueve_rayas)?
     let _ = con.fotograma(mut e, 3, mueve_rayas)?
     let mechon = 0u32
@@ -345,9 +355,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         e.revelado = motor.Revelado { resplandor, vineta: 0.3, grano: 0.0 }
         let a = motor.Ajustes { ancho: 256, alto: 128, trozos: 1, muestras: 16, rebotes: 0, obturador: 0.0, semilla_fija: true, validar: true }
         let uno = motor.Render.nuevo(a, e, spv)?
+        defer uno.cierra()
         let _ = uno.fotograma(mut e, 7, { s, mut x => pose(s, mut x, 256, 128) })?
         for (detalle, estabiliza) in [(2u32, 0u32), (2, 1), (3, 0)] {
             let r = motor.Render.nuevo(motor.Ajustes { detalle, estabiliza, muestras: 4, ..a }, e, spv)?
+            defer r.cierra()
             let _ = r.fotograma(mut e, 7, { s, mut x => pose(s, mut x, 256, 128) })?
             let (w, h) = r.mide()
             let cabe = w == 256 && h == 128 && r.imagen.len() == uno.imagen.len()

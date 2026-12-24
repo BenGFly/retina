@@ -129,6 +129,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.camara = motor.Camara { ojo: v3(0.0, 1.0, 1.6), mira: math.Vec3.ZERO, fov: 8.0 }
     let a = motor.Ajustes { filtro_imagenes: modo, ancho: 128, alto: 128, trozos: 1, muestras: 8, rebotes: 0, limpiar: false, validar: true }
     let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
     let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
     let mapa = r.luz_en(56, 56, 16)?
     e.materiales[fuente.to_u64()].mapa_emision = motor.Textura {}
@@ -146,6 +147,7 @@ priv fn mismos_pixeles(r: motor.Render, mut e: motor.Escena, camino: motor.gpu.C
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let a = motor.Ajustes { camino, ..r.a }
     let otro = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer otro.cierra()
     assert otro.g.camino == camino
     let _ = otro.fotograma(mut e, 0, { _, mut _x => () })?
     let distintos = 0u64
@@ -182,6 +184,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
             try {
                 let a = motor.Ajustes { filtro_imagenes: modo, ancho: 512, alto: 128, trozos: 1, muestras: 4, rebotes: 0, limpiar: false, validar: true }
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 let memoria = r.g.reservado
                 let local = r.g.reservado_local
                 let _ = r.fotograma(mut e, 0, { _, mut _x => () })?

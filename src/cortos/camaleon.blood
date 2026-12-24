@@ -302,6 +302,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 let t2 = std.perf.now_ns()
                 if abierta {
                     motor.atiende(mut r, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => coloca(mut g, mut x, mo, s, uno, dos) })?

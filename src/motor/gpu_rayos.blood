@@ -73,6 +73,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - p == 104
     mira("vkCreateRayTracingPipelinesKHR", motor.nativo.Llama.a7(g.rayos.crea, g.disp, 0, g.cache_tub, 1, p, 0, sal))?
     let id = motor.nativo.lee_u64(sal)
+    g.apunta(g.f.suelta_tuberia, id)
     // Una sola fila. El tamaño del asa y las dos alineaciones los da el controlador.
     let eq = g.rayos.equipo
     let tabla = reserva_bufer(mut g, eq.paso + eq.base - 1, .Subida, true) catch { err => {

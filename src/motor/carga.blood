@@ -199,7 +199,22 @@ priv fn comprueba_uv(mat: Material, uv_aparte: bool) fails { motor.gpu.Error } {
     }
 }
 
+/// Abre la gráfica y le manda la escena. Si algo falla, no se queda con nada. Sigue con `defer r.cierra()`.
 pub fn Render.nuevo(pide: Ajustes, e: Escena, spv: Shaders) -> Render
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { motor.gpu.Error } {
+    let r = monta(pide, e, spv)?
+    if r.a.archivar {
+        r.claves = .Some(claves_de(e, r.spv, r.r.opciones))
+        let cuantos = 2 * r.estable.radio.to_u32() + 1
+        r.guarda_crudos(cuantos) catch { err => {
+            r.cierra()
+            fail err
+        } }
+    }
+    r
+}
+
+priv fn monta(pide: Ajustes, e: Escena, spv: Shaders) -> Render
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { motor.gpu.Error } {
     // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
     let detalle = std.num.clamp(pide.detalle, 1, 4)
@@ -224,6 +239,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         }
     }
     let g = motor.gpu.Gpu.abre_con_camino(a.validar, pelo && a.hebras != .Tubos, a.camino)?
+    errdefer motor.gpu.Gpu.cierra(move g)
     g.comprueba_tamano(a.ancho, a.alto)?
     let cache_tub = abre_cache_disco(mut g, spv, a.cache_tuberias)
     let programas = programas_para(spv, g.camino, a.archivar)?
@@ -416,13 +432,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
     let estable = prepara_estable(mut g, mut almacen, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
     guarda_cache_disco(mut g, mut cache_tub)
-    let render = Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, almacen, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
-    if a.archivar {
-        render.claves = .Some(claves_de(e, render.spv, opciones))
-        let cuantos = 2 * render.estable.radio.to_u32() + 1
-        render.guarda_crudos(cuantos)?
-    }
-    render
+    Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, almacen, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
 }
 
 priv fn sube_malla(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, mut sub: Subidor, m: Malla, imagenes: bool) -> MallaGpu

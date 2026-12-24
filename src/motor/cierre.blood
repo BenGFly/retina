@@ -1,0 +1,54 @@
+// Todo lo que Retina crea en la gráfica queda apuntado en una lista. Así cerrarla lo devuelve entero,
+// también cuando algo falla con la escena a medio cargar.
+namespace motor.gpu
+
+@derive(Copy)
+priv struct Vivo {
+    /// Función que lo destruye.
+    suelta: u64
+    id: u64
+    /// Los objetos de Vulkan se destruyen nombrando el dispositivo. Los del limpiador de ruido van solos.
+    de_vulkan: bool
+}
+
+/// Saca de la lista lo que ya se ha destruido. Suele ser de lo último que se creó, por eso busca desde el final.
+priv fn quita(mut vivos: Vec<Vivo>, suelta: u64, id: u64) {
+    let i = vivos.len()
+    while i > 0 {
+        i -= 1
+        if vivos[i].id == id && vivos[i].suelta == suelta {
+            let _ = vivos.remove(i) catch { std.NotFound { .. } => return }
+            return
+        }
+    }
+}
+
+fn Gpu.apunta(mut g: Gpu, suelta: u64, id: u64) { g.vivos.push(Vivo { suelta, id, de_vulkan: true }) }
+
+/// Apunta algo de otra biblioteca que usa esta gráfica. `suelta` recibe solo `id`.
+pub fn Gpu.apunta_ajeno(mut g: Gpu, suelta: u64, id: u64) { g.vivos.push(Vivo { suelta, id, de_vulkan: false }) }
+
+/// Destruye algo apuntado antes de cerrar.
+fn Gpu.destruye(mut g: Gpu, suelta: u64, id: u64) needs { motor.nativo.Llama } {
+    if id == 0 { return }
+    let _ = motor.nativo.Llama.a3(suelta, g.disp, id, 0)
+    quita(mut g.vivos, suelta, id)
+}
+
+/// Cierra un dispositivo o una instancia, que no dependen de otro.
+priv fn suelta_raiz(suelta: u64, id: u64) needs { motor.nativo.Llama } { let _ = motor.nativo.Llama.a2(suelta, id, 0) }
+
+/// Para deshacer algo recién creado que aún no está en la lista.
+priv fn descarta(g: Gpu, suelta: u64, id: u64) needs { motor.nativo.Llama } { let _ = motor.nativo.Llama.a3(suelta, g.disp, id, 0) }
+
+/// Espera a que la gráfica acabe y le devuelve todo, de lo último a lo primero: lo nuevo se apoya en lo anterior.
+pub fn Gpu.cierra(move g: Gpu) needs { motor.nativo.Win, motor.nativo.Llama } {
+    let _ = motor.nativo.Llama.a1(g.f.quieta, g.disp)
+    loop {
+        let v = g.vivos.pop() catch { std.NotFound { .. } => break }
+        let _ = if v.de_vulkan { motor.nativo.Llama.a3(v.suelta, g.disp, v.id, 0) } else { motor.nativo.Llama.a1(v.suelta, v.id) }
+    }
+    suelta_raiz(g.f.suelta_disp, g.disp)
+    suelta_raiz(g.suelta_inst, g.inst)
+    g.z.cierra()
+}

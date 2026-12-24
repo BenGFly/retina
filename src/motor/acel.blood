@@ -127,6 +127,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - c == motor.vk.TAM_AccelerationStructureCreateInfoKHR
     mira("vkCreateAccelerationStructureKHR", motor.nativo.Llama.a4(g.f.crea_as, g.disp, c, 0, sal))?
     a.id = motor.nativo.lee_u64(sal)
+    g.apunta(g.f.suelta_as, a.id)
     let d = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, 0)
     g.z.u64(a.id)
     a.dir = motor.nativo.Llama.r2(g.f.direccion_as, g.disp, d)

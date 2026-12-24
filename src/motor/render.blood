@@ -179,6 +179,11 @@ pub struct Render {
 /// Ancho y alto de la imagen terminada. Dentro se trabaja a `detalle` veces ese tamaño, que es lo que dice `r.a`.
 pub fn Render.mide(r: Render) -> (u32, u32) { (r.a.ancho / r.a.detalle, r.a.alto / r.a.detalle) }
 
+/// Cierra la escena y devuelve a la gráfica toda su memoria. Lo más cómodo es escribir `defer r.cierra()` justo después de
+/// `Render.nuevo`: se cierra al salir de ese bloque, también si algo falla. Si no se llama, la memoria sigue ocupada hasta que
+/// acabe el programa. Cerrar dos veces, o usar `r` después, no compila.
+pub fn Render.cierra(move r: Render) needs { motor.nativo.Win, motor.nativo.Llama } { motor.gpu.Gpu.cierra(move r.g) }
+
 /// La imagen terminada como PNG.
 pub fn Render.png(r: Render) -> Vec<u8> fails { image.Error } {
     let (w, h) = r.mide()

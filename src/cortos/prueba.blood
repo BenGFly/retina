@@ -35,6 +35,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 let validar = std.os.args().len() > 0
                 let a = motor.Ajustes { ancho: 1280, alto: 720, trozos: 8, muestras: 8, validar }
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 std.sys.Stdio.write_out("${r.g.nombre}, ${r.g.reservado / 1048576} MB\n")?
                 for n in 0..3 {
                     let t = r.fotograma(mut e, n.to_u32(), { s, mut x =>

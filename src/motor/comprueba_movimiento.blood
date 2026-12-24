@@ -144,6 +144,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         semilla_fija: true
     }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
     let ti = if solo_cam {
         r.fotograma(mut e, 0, { t, mut es => coloca_camara(t, mut es, ih, ie, ib) })?
     } else {

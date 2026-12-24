@@ -78,6 +78,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     for i in 1..e.objetos.len() { e.objetos[i].visible = false }
     let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 64, rebotes: 0, limpiar: false, validar: true }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
     let mal: u8 = 0
     for n in [1u64, 3] {
         for i in 0..3 { e.objetos[i].visible = i < n }
@@ -192,6 +193,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let id = e.objeto(panel, if mixta { mate } else { cristal }, sitio(0.9, 1.0, 0.6))
     let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 1, rebotes: 0, limpiar: false, validar: true }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
     let nombre = if mixta { "córnea por cara" } else { "córnea entera" }
     let mal = mira("$nombre, sombra libre", centro(mut r, mut e)?, 0.8, 0.0001)?
     e.objetos[id].t = sitio(0.6, 1.0, 0.6)

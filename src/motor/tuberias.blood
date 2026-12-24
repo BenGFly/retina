@@ -19,7 +19,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
     g.suelta_cache_tuberias()
     let tam = datos.len()
     let pide = tam + 128
-    if pide > g.z.capacidad() { g.z = motor.nativo.Zona.nueva(pide) }
+    g.z.asegura(pide)
     g.z.vacia()
     let ptr: u64 = 0
     if tam > 0 {
@@ -35,6 +35,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
     let r = motor.nativo.Llama.a4(g.f.crea_cache, g.disp, ci, 0, sal)
     if r == 0 {
         g.cache_tub = motor.nativo.lee_u64(sal)
+        g.apunta(g.f.suelta_cache, g.cache_tub)
         g.z.vacia()
         return
     }
@@ -47,6 +48,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
         g.z.u64(0)
         if motor.nativo.Llama.a4(g.f.crea_cache, g.disp, ci2, 0, sal2) == 0 {
             g.cache_tub = motor.nativo.lee_u64(sal2)
+            g.apunta(g.f.suelta_cache, g.cache_tub)
         }
     }
     g.z.vacia()
@@ -62,7 +64,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
     let tam = motor.nativo.lee_u64(tam_p)
     if tam == 0 || tam > 134_217_728 { return [] }
     let pide = tam + 128
-    if pide > g.z.capacidad() { g.z = motor.nativo.Zona.nueva(pide) }
+    g.z.asegura(pide)
     g.z.vacia()
     let tam_p2 = g.z.ceros(8)
     std.ffi.MutPtr.from_raw<u64>(tam_p2).write(tam)
@@ -83,10 +85,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
 }
 
 pub fn Gpu.suelta_cache_tuberias(mut g: Gpu) needs { motor.nativo.Llama } {
-    if g.cache_tub != 0 {
-        let _ = motor.nativo.Llama.a3(g.f.suelta_cache, g.disp, g.cache_tub, 0)
-        g.cache_tub = 0
-    }
+    g.destruye(g.f.suelta_cache, g.cache_tub)
+    g.cache_tub = 0
 }
 
 // Vulkan solo necesita el código hasta que crea el módulo. Reutiliza el
@@ -95,7 +95,7 @@ priv fn modulo_de(mut g: Gpu, spirv: [u8]) -> u64
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.vacia()
     let tam = spirv.len() + 128
-    if tam > g.z.capacidad() { g.z = motor.nativo.Zona.nueva(tam) }
+    g.z.asegura(tam)
     let c = g.z.ceros(spirv.len())
     let _ = motor.nativo.Win.copia_u8(c, spirv, spirv.len())
     let sal = g.z.ceros(8)
@@ -120,7 +120,7 @@ pub fn Gpu.termina_envios(g: Gpu) needs { motor.nativo.Llama } fails { Error } {
 
 /// La tubería y su tabla se retiran juntas, una vez terminados sus envíos.
 pub fn Gpu.suelta_tuberia(mut g: Gpu, t: Tuberia) needs { std.Unsafe, motor.nativo.Llama } {
-    if t.id != 0 { let _ = motor.nativo.Llama.a3(g.f.suelta_tuberia, g.disp, t.id, 0) }
+    g.destruye(g.f.suelta_tuberia, t.id)
     g.suelta(t.memoria)
 }
 
@@ -181,7 +181,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u32(0)
     assert g.z.alinea(8) - p == motor.vk.TAM_ComputePipelineCreateInfo
     mira("vkCreateComputePipelines", motor.nativo.Llama.a6(g.f.crea_tuberia, g.disp, g.cache_tub, 1, p, 0, sal))?
-    Tuberia { id: motor.nativo.lee_u64(sal) }
+    let id = motor.nativo.lee_u64(sal)
+    g.apunta(g.f.suelta_tuberia, id)
+    Tuberia { id }
 }
 
 /// Ejecuta un shader con `datos` como parámetros (hasta 32 enteros).

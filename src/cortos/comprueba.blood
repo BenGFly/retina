@@ -59,6 +59,7 @@ fn mide_en(mut e: motor.Escena, rebotes: u32, x: u32, y: u32, lado: u32) -> f32
 needs { std.sys.Fs, std.sys.Env, std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks } fails { motor.gpu.Error, std.sys.IoError } {
     let a = motor.Ajustes { ancho: 128, alto: 128, trozos: 4, muestras: 128, rebotes, tope: 1.0e9, limpiar: false }
     let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
     let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
     motor.luminancia(r.luz_en(x, y, lado)?)
 }

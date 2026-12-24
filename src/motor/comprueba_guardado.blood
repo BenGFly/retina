@@ -54,6 +54,7 @@ priv fn escribe(mut r: motor.Render, mut e: motor.Escena, a: motor.Ajustes, spv:
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
 fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     let referencia = motor.Render.nuevo(motor.Ajustes { archivar: false, ..a }, e, spv)?
+    defer referencia.cierra()
     let _ = referencia.fotograma(mut e, 5, { s, mut x => postura(s, mut x) })?
     std.sys.Fs.write("$ruta.png", referencia.png()?)?
     let _ = r.fotograma(mut e, 5, { s, mut x => postura(s, mut x) })?
@@ -176,6 +177,7 @@ fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     // Lo que no funciona con `archivar` se apaga también en la referencia: así las dos tienen que salir iguales
     let a = motor.Ajustes { ancho: 259, alto: 109, trozos: 3, muestras: 2, rebotes: 1, archivar: true, cache: 0, previos: 0, estabiliza: radio, validar: true }
     let r = motor.Render.nuevo(a, e, spv)?
+    defer r.cierra()
     let ruta = "$carpeta/r$radio"
     if modo == "escribe" {
         escribe(mut r, mut e, a, spv, ruta, radio)?

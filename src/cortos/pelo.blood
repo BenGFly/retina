@@ -170,6 +170,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
             try {
                 let a = motor.Ajustes { ancho, alto: ancho * 9 / 16, trozos, muestras, hebras, validar: true }
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 let t = r.fotograma(mut e, n, { s, mut x => aire(mut x, ids, s) })?
                 std.sys.Fs.write("salida/pelo.png", r.png()?)?
                 let tipo = if r.g.barridas { "esferas barridas" } else { "tubos" }

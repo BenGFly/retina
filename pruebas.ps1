@@ -18,6 +18,7 @@ $todas = [ordered]@{
   guarda = './salida/motor.comprueba_guardado.exe escribe salida/registros/guardado'
   recupera = './salida/motor.comprueba_guardado.exe lee salida/registros/guardado'   # en otro proceso, después de guarda
   validar = './salida/cortos.prueba.exe validar'
+  cierre = './salida/motor.comprueba_cierre.exe'
   vela = './salida/cortos.vela.exe 270 272 1 640 4 2 salida/registros/vela 3 8 validar'
 }
 if (!$cuales) { $cuales = $todas.Keys }
@@ -25,6 +26,7 @@ $sale = "$PSScriptRoot\salida\registros"; New-Item -ItemType Directory -Force $s
 foreach ($c in $cuales) {
   if (!$todas[$c]) { "no hay ninguna prueba llamada $c. Hay: $($todas.Keys -join ', ')"; $mal++; continue }
   $r = & pwsh -NoProfile -File "$PSScriptRoot\gpu.ps1" $todas[$c] 2>&1; $f = $LASTEXITCODE; $r | Set-Content "$sale\$c.log"
-  if ($f) { $mal++; "MAL $c (fin $f)"; $r | Select-Object -Last 6 } else { "bien $c" }
+  $avisa = @($r -match 'VUID-|Validation Error')
+  if ($f -or $avisa) { $mal++; "MAL $c (fin $f, $($avisa.Count) avisos de Vulkan)"; $avisa | Select-Object -First 2; $r | Select-Object -Last 6 } else { "bien $c" }
 }
 exit $mal

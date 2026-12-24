@@ -51,6 +51,8 @@ A film is one Blood file in `src/cortos/`: geometry, materials, animation, camer
 
 `./c.ps1 cortos.<film>.main` compiles it. Render a range with `./salida/cortos.<film>.exe <first-last> <width> <steps> <samples> <folder>`; the header of each `main` lists its arguments.
 
+Right after `let r = motor.Render.nuevo(…)?`, write `defer r.cierra()`. It gives the GPU memory back when that block ends, also after an error. Without it nothing breaks, but the card keeps that memory until the program ends: with several renders in one program, it fills up. Closing twice, using `r` after closing it or copying it does not compile, and Blood points at the line.
+
 ## If it looks noisy
 
 Settings live in `motor.Ajustes` ([`render.blood`](src/motor/render.blood) explains each one). Try them in this order, and measure with `strip` instead of trusting your eyes:
@@ -76,7 +78,7 @@ The engine is split so several agents can work on it without touching the same f
 
 | What | Where |
 |---|---|
-| Vulkan device | `gpu` (opening), `equipo` (capabilities, which tracer to use), `vk_funciones`, `vk_const` (generated), `nativo` |
+| Vulkan device | `gpu` (opening), `cierre` (closing: whatever is created must be noted there), `equipo` (capabilities, which tracer to use), `vk_funciones`, `vk_const` (generated), `nativo` |
 | GPU memory and work | `bufer`, `cola`, `tuberias` (programs), `acel` (acceleration structures), `gpu_rayos` (ray tracing pipeline) |
 | Scene, as a film sees it | `escena`, `formas` |
 | From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `crudos` |

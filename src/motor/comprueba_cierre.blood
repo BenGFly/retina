@@ -1,0 +1,99 @@
+// Abrir y cerrar la misma escena muchas veces no puede dejar nada en la gráfica.
+// ./gpu.ps1 './salida/motor.comprueba_cierre.exe'              seis veces, con la validación de Vulkan, que avisa de lo que no se cierre
+// ./gpu.ps1 './salida/motor.comprueba_cierre.exe 40 sin'       cuarenta y sin validación, para mirar la memoria desde fuera
+// La escena usa casi todo lo que reserva memoria: hebras, huesos, texturas, cristal con cáusticas, humo, caché, guía y vecinos.
+namespace motor.comprueba_cierre
+
+fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn escena() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let px: Vec<u8> = []
+    for i in 0..64u32 * 64 { let c: u8 = if ((i / 8) ^ (i / 512)) & 1 == 0 { 230 } else { 60 }; px.push(c); px.push(c); px.push(90); px.push(255) }
+    let cuadros = e.imagen(image.Image { w: 64, h: 64, pixels: px })
+    let suelo = e.malla(motor.formas.suelo(6.0, 6.0))
+    let bola = e.malla(motor.formas.esfera(32, 16))
+    let pelo = motor.Malla.vacia()
+    pelo.curvas = true
+    for i in 0..60u32 {
+        let x = (i % 10).to_f32() * 0.04 - 1.2
+        let z = (i / 10).to_f32() * 0.04
+        let _ = pelo.hebra([v3(x, 0.0, z), v3(x + 0.02, 0.3, z), v3(x + 0.06, 0.6, z)], 0.006, 0.002)
+    }
+    for i in 0..pelo.n_vertices() { pelo.huesos.push(0); pelo.pesos.push(255) }
+    let hebras = e.malla(move pelo)
+    let m = [
+        e.material(motor.Material { mapa_base: cuadros, rugosidad: 0.7 })
+        e.material(motor.Material { base: v3(0.98, 1.0, 1.0), cristal: 1.0, rugosidad: 0.0, ior: 1.5 })
+        e.material(motor.Material { base: v3(0.0, 0.0, 0.0), emision: v3(60.0, 50.0, 40.0) })
+        e.material(motor.Material { pelo: .Some(motor.Pelo {}) })
+    ]
+    let _ = e.objeto(suelo, m[0], math.Transform.IDENTITY)
+    let _ = e.objeto(bola, m[1], math.Transform.from_translation(v3(0.0, 0.5, 0.0)).mul(math.Transform.from_scale(v3(0.4, 0.4, 0.4))))
+    let _ = e.objeto(bola, m[2], math.Transform.from_translation(v3(0.8, 2.0, 0.6)).mul(math.Transform.from_scale(v3(0.1, 0.1, 0.1))))
+    let p = e.objeto(hebras, m[3], math.Transform.IDENTITY)
+    e.objetos[p].huesos = [math.Transform.IDENTITY]
+    e.humos.push(motor.Humo { centro: v3(0.0, 0.8, -0.5), medio: v3(2.0, 0.8, 1.0), densidad: 0.3, color: v3(0.8, 0.8, 0.8), escala: 2.0 })
+    e.camara = motor.Camara { ojo: v3(0.2, 1.2, 3.4), mira: v3(0.0, 0.4, 0.0), fov: 36.0 }
+    e
+}
+
+/// Abre, traza un fotograma y cierra. Devuelve la imagen y suma a `cerrando` lo que tarda en cerrar.
+priv fn una(a: motor.Ajustes, spv: motor.Shaders, mut cerrando: u64) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { motor.gpu.Error } {
+    let e = escena()
+    // Lo normal es `defer r.cierra()`. Aquí se cierra a mano para medir cuánto tarda.
+    let r = motor.Render.nuevo(a, e, spv)?
+    let _ = r.fotograma(mut e, 3, { _, mut _ => })?
+    let imagen = r.imagen.clone()
+    let t = std.perf.now_ns()
+    r.cierra()
+    cerrando += std.perf.now_ns() - t
+    imagen
+}
+
+priv fn pruebas() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let args = std.os.args()
+    let veces = if args.len() > 0 { std.num.parse_u32(args[0]) ?? 6 } else { 6 }
+    let spv = motor.Shaders.lee("shaders")?
+    let base = motor.Ajustes { ancho: 192, alto: 108, trozos: 4, muestras: 2, rebotes: 4, semilla_fija: true, validar: args.len() < 2 }
+    // Con cada juego de ajustes se crean programas y memorias distintos.
+    let juegos = [
+        motor.Ajustes { estabiliza: 1, reparto: 2, ..base }
+        motor.Ajustes { causticas: 20000, detalle: 2, camino: .Calculo, hebras: .Tubos, ..base }
+        motor.Ajustes { guia: true, ..base }
+    ]
+    let mal: u8 = 0
+    for j in 0..juegos.len() {
+        let cerrando = 0u64
+        let primera = una(juegos[j], spv, mut cerrando)?
+        let bien = primera.len() > 0
+        for _ in 1..veces {
+            let otra = una(juegos[j], spv, mut cerrando)?
+            // La guía aprende con lo que llega antes, y eso cambia de una vez a otra
+            if !juegos[j].guia && otra != primera { bien = false }
+        }
+        if !bien { mal += 1 }
+        std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} ajustes $j: $veces veces abierta y cerrada, ${cerrando / std.num.max(veces, 1).to_u64() / 1000000} ms en cerrarla\n")?
+    }
+    // Lo que falla con la escena a medio cargar tampoco puede dejar nada. Son más fotones de los que caben.
+    let falla = try { let _ = una(motor.Ajustes { causticas: 5000000, ..base }, spv, mut 0u64)?; false } catch { motor.gpu.Error { .. } => true }
+    if !falla { mal += 1 }
+    std.sys.Stdio.write_out("${if falla { "bien" } else { "MAL" }} una escena que no se puede cargar\n")?
+    mal
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            pruebas() catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}

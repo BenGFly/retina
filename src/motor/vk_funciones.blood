@@ -49,4 +49,9 @@ pub struct Funciones {
     marca_reloj: u64
     lee_relojes: u64
     quieta: u64
+    suelta_disp: u64
+    suelta_deposito: u64
+    suelta_valla: u64
+    suelta_relojes: u64
+    suelta_trazado: u64
 }

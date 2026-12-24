@@ -128,6 +128,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 let carga = (std.perf.now_ns() - t0) / 1000000
                 for n in fotos {
                     let t = r.fotograma(mut e, n, { s, mut x => pose(nombre, p, s, mut x) })?

@@ -7,6 +7,7 @@ pub extern service Win {
     fn carga_dll(nombre: std.ffi.CStr) -> u64 = "LoadLibraryA";
     fn busca(dll: u64, nombre: std.ffi.CStr) -> u64 = "GetProcAddress";
     fn reserva(donde: u64, tam: u64, tipo: u32, permiso: u32) -> u64 = "VirtualAlloc";
+    fn devuelve(donde: u64, tam: u64, tipo: u32) -> i32 = "VirtualFree";
     fn copia_u8(a: u64, @ptr de: [u8], n: u64) -> u64 = "memcpy";
     fn copia_f32(a: u64, @ptr de: [f32], n: u64) -> u64 = "memcpy";
     fn copia_u32(a: u64, @ptr de: [u32], n: u64) -> u64 = "memcpy";
@@ -49,6 +50,20 @@ pub fn Zona.nueva(tam: u64) -> Zona needs { Win } {
     let base = Win.reserva(0, tam, 0x3000, 4)
     assert base != 0
     Zona { base, uso: 0, tam }
+}
+
+/// Devuelve la memoria. Después no se puede escribir nada más en ella.
+pub fn Zona.cierra(z: Zona) needs { Win } {
+    // Windows la suelta entera y exige un cero. Linux necesita saber cuánta es.
+    let _ = Win.devuelve(z.base, if std.os.target() is .Windows { 0 } else { z.tam }, 0x8000)
+}
+
+/// Cambia la zona por otra vacía donde quepan `tam` bytes, si no cabían.
+pub fn Zona.asegura(mut z: Zona, tam: u64) needs { Win } {
+    if tam <= z.tam { return }
+    let nueva = Zona.nueva(tam)
+    z.cierra()
+    z = nueva
 }
 
 pub fn Zona.capacidad(z: Zona) -> u64 { z.tam }

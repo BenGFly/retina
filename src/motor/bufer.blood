@@ -113,6 +113,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - ci == motor.vk.TAM_BufferCreateInfo
     mira("vkCreateBuffer", motor.nativo.Llama.a4(g.f.crea_bufer, g.disp, ci, 0, sal))?
     let id = motor.nativo.lee_u64(sal)
+    errdefer descarta(g, g.f.suelta_bufer, id)
     let req = g.z.ceros(24)
     let _ = motor.nativo.Llama.a3(g.f.pide_bufer, g.disp, id, req)
     let pide = motor.nativo.lee_u64(req)
@@ -142,6 +143,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u32(elegido)
     mira("vkAllocateMemory", motor.nativo.Llama.a4(g.f.reserva, g.disp, ai, 0, sal))?
     let mem = motor.nativo.lee_u64(sal)
+    errdefer descarta(g, g.f.suelta_memoria, mem)
     mira("vkBindBufferMemory", motor.nativo.Llama.a4(g.f.une, g.disp, id, mem, 0))?
     let di = g.z.st(motor.vk.ST_BUFFER_DEVICE_ADDRESS_INFO, 0)
     g.z.u64(id)
@@ -151,6 +153,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         mira("vkMapMemory", motor.nativo.Llama.a6(g.f.mapea, g.disp, mem, 0, bytes, 0, sal))?
         mapa = motor.nativo.lee_u64(sal)
     }
+    g.apunta(g.f.suelta_memoria, mem)
+    g.apunta(g.f.suelta_bufer, id)
     let local = (g.tipos[elegido.to_u64()] & loc) != 0
     g.reservado += pide
     g.pico_reservado = std.num.max(g.pico_reservado, g.reservado)
@@ -163,8 +167,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
 
 pub fn Gpu.suelta(mut g: Gpu, b: Bufer) needs { std.Unsafe, motor.nativo.Llama } {
     if b.id == 0 { return }
-    let _ = motor.nativo.Llama.a3(g.f.suelta_bufer, g.disp, b.id, 0)
-    let _ = motor.nativo.Llama.a3(g.f.suelta_memoria, g.disp, b.mem, 0)
+    g.destruye(g.f.suelta_bufer, b.id)
+    g.destruye(g.f.suelta_memoria, b.mem)
     g.reservado -= b.reserva
     if b.local { g.reservado_local -= b.reserva }
 }

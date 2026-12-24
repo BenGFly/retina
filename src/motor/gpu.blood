@@ -27,6 +27,13 @@ pub struct Gpu {
     pub camino: Camino
     rayos: FuncionesRayos = FuncionesRayos {}
     disp: u64
+    /// La instancia de Vulkan y la función que la cierra.
+    inst: u64
+    suelta_inst: u64
+    /// Lo que sigue creado, en orden (cierre.blood).
+    vivos: Vec<Vivo> = []
+    /// Un campo que no se puede copiar: así el compilador rechaza `r.clone()` y nadie cierra dos veces lo mismo.
+    unica: std.cell.Cell<u8>
     cola: u64
     orden: u64
     valla: u64
@@ -107,6 +114,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let sal = z.ceros(8)
     mira("vkCreateInstance", motor.nativo.Llama.a3(crea_inst, ci, 0, sal))?
     let inst = motor.nativo.lee_u64(sal)
+    let suelta_inst = coge(gipa, inst, "vkDestroyInstance", mut z)?
+    errdefer suelta_raiz(suelta_inst, inst)
 
     // Tarjeta con trazado de rayos: la primera discreta que lo tenga
     let n = z.ceros(8)
@@ -229,6 +238,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let crea_disp = coge(gipa, inst, "vkCreateDevice", mut z)?
     mira("vkCreateDevice", motor.nativo.Llama.a4(crea_disp, fis, cd, 0, sal))?
     let disp = motor.nativo.lee_u64(sal)
+    let suelta_disp = coge(gipa, inst, "vkDestroyDevice", mut z)?
+    errdefer suelta_raiz(suelta_disp, disp)
 
     let g = coge(gipa, inst, "vkGetDeviceProcAddr", mut z)?
     let f = Funciones {
@@ -276,6 +287,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         marca_reloj: coge(g, disp, "vkCmdWriteTimestamp", mut z)?
         lee_relojes: coge(g, disp, "vkGetQueryPoolResults", mut z)?
         quieta: coge(g, disp, "vkDeviceWaitIdle", mut z)?
+        suelta_disp
+        suelta_deposito: coge(g, disp, "vkDestroyCommandPool", mut z)?
+        suelta_valla: coge(g, disp, "vkDestroyFence", mut z)?
+        suelta_relojes: coge(g, disp, "vkDestroyQueryPool", mut z)?
+        suelta_trazado: coge(g, disp, "vkDestroyPipelineLayout", mut z)?
     }
 
     let _ = motor.nativo.Llama.a4(f.cola_de, disp, familia.to_u64(), 0, sal)
@@ -330,5 +346,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         }
     } else { FuncionesRayos {} }
     z.vacia()
-    Gpu { nombre, identidad, barridas, camino: equipo.camino, rayos, disp, cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
+    let vivos: Vec<Vivo> = []
+    for par in [(f.suelta_deposito, deposito), (f.suelta_valla, v0), (f.suelta_valla, v1), (f.suelta_trazado, trazado), (f.suelta_relojes, relojes)] {
+        vivos.push(Vivo { suelta: par.0, id: par.1, de_vulkan: true })
+    }
+    Gpu { nombre, identidad, barridas, camino: equipo.camino, rayos, disp, inst, suelta_inst, vivos, unica: std.cell.Cell.new(0u8), cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
 }

@@ -263,6 +263,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
             try {
                 let a = motor.Ajustes { ancho: 960, alto: 540, trozos: 1, muestras, validar: true }
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 let t = r.fotograma(mut e, fotograma, { s, mut x => dobla(mut x.objetos[cinta_id], s) })?
                 std.sys.Fs.write("salida/texturas.png", r.png()?)?
                 std.sys.Stdio.write_out("${r.g.nombre}, ${r.g.reservado_local / 1048576} MiB en la gráfica, pico ${r.g.pico_local / 1048576} MiB, ${e.imagenes.len()} imágenes, $muestras muestras, trazado ${t.trazado} ms, total ${t.total} ms\n")?

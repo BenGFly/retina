@@ -28,11 +28,15 @@ pub struct FuncionesFoto {
     muestreo: u64
     copia: u64
     esquema: u64
-    quita_trazado: u64
     reserva: u64
     asigna: u64
     escribe: u64
     usa: u64
+    suelta: u64
+    suelta_vista: u64
+    suelta_muestreo: u64
+    suelta_esquema: u64
+    suelta_reserva: u64
 }
 
 pub fn Gpu.funciones_foto(mut g: Gpu) -> FuncionesFoto
@@ -47,11 +51,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         muestreo: coge(p, g.disp, "vkCreateSampler", mut g.z)?
         copia: coge(p, g.disp, "vkCmdCopyBufferToImage", mut g.z)?
         esquema: coge(p, g.disp, "vkCreateDescriptorSetLayout", mut g.z)?
-        quita_trazado: coge(p, g.disp, "vkDestroyPipelineLayout", mut g.z)?
         reserva: coge(p, g.disp, "vkCreateDescriptorPool", mut g.z)?
         asigna: coge(p, g.disp, "vkAllocateDescriptorSets", mut g.z)?
         escribe: coge(p, g.disp, "vkUpdateDescriptorSets", mut g.z)?
         usa: coge(p, g.disp, "vkCmdBindDescriptorSets", mut g.z)?
+        suelta: coge(p, g.disp, "vkDestroyImage", mut g.z)?
+        suelta_vista: coge(p, g.disp, "vkDestroyImageView", mut g.z)?
+        suelta_muestreo: coge(p, g.disp, "vkDestroySampler", mut g.z)?
+        suelta_esquema: coge(p, g.disp, "vkDestroyDescriptorSetLayout", mut g.z)?
+        suelta_reserva: coge(p, g.disp, "vkDestroyDescriptorPool", mut g.z)?
     }
 }
 
@@ -101,6 +109,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - ci == 88
     mira("vkCreateImage", motor.nativo.Llama.a4(f.crea, g.disp, ci, 0, sal))?
     let id = motor.nativo.lee_u64(sal)
+    errdefer descarta(g, f.suelta, id)
     let req = g.z.ceros(24)
     let _ = motor.nativo.Llama.a3(f.requisitos, g.disp, id, req)
     let pide = motor.nativo.lee_u64(req)
@@ -115,6 +124,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u32(tipo)
     mira("vkAllocateMemory (imagen)", motor.nativo.Llama.a4(g.f.reserva, g.disp, ai, 0, sal))?
     let mem = motor.nativo.lee_u64(sal)
+    errdefer descarta(g, g.f.suelta_memoria, mem)
     mira("vkBindImageMemory", motor.nativo.Llama.a4(f.une, g.disp, id, mem, 0))?
     g.reservado += pide
     g.reservado_local += pide
@@ -140,6 +150,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - vi == 80
     mira("vkCreateImageView", motor.nativo.Llama.a4(f.vista, g.disp, vi, 0, sal))?
     let vista = motor.nativo.lee_u64(sal)
+    errdefer descarta(g, f.suelta_vista, vista)
     let si = g.z.st(31, 0)  // VkSamplerCreateInfo
     g.z.u32(0)
     g.z.u32(LINEAL)
@@ -159,7 +170,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u32(0)
     assert g.z.alinea(8) - si == 80
     mira("vkCreateSampler", motor.nativo.Llama.a4(f.muestreo, g.disp, si, 0, sal))?
-    CapasFoto { id, vista, muestreo: motor.nativo.lee_u64(sal), ancho, alto, niveles, capas, formato }
+    let muestreo = motor.nativo.lee_u64(sal)
+    g.apunta(g.f.suelta_memoria, mem)
+    g.apunta(f.suelta, id)
+    g.apunta(f.suelta_vista, vista)
+    g.apunta(f.suelta_muestreo, muestreo)
+    CapasFoto { id, vista, muestreo, ancho, alto, niveles, capas, formato }
 }
 
 priv fn cambia_imagen(mut g: Gpu, im: CapasFoto, capa: u32, antes: bool) needs { std.Unsafe, motor.nativo.Llama } {
@@ -259,6 +275,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - es == 32
     mira("vkCreateDescriptorSetLayout", motor.nativo.Llama.a4(f.esquema, g.disp, es, 0, sal))?
     let esquema = motor.nativo.lee_u64(sal)
+    g.apunta(f.suelta_esquema, esquema)
     let esquemas = g.z.alinea(8)
     g.z.u64(esquema)
     let rango = g.z.alinea(4)
@@ -274,8 +291,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - tr == 48
     mira("vkCreatePipelineLayout (fotos)", motor.nativo.Llama.a4(g.f.crea_trazado, g.disp, tr, 0, sal))?
     // Se llama una sola vez, antes de crear cualquiera de las tuberías.
-    let _ = motor.nativo.Llama.a3(f.quita_trazado, g.disp, g.trazado, 0)
+    g.destruye(g.f.suelta_trazado, g.trazado)
     g.trazado = motor.nativo.lee_u64(sal)
+    g.apunta(g.f.suelta_trazado, g.trazado)
     let cantidad = g.z.alinea(4)
     g.z.u32(SAMPLER_CON_IMAGEN)
     g.z.u32(n)
@@ -287,6 +305,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     assert g.z.alinea(8) - crea == 40
     mira("vkCreateDescriptorPool", motor.nativo.Llama.a4(f.reserva, g.disp, crea, 0, sal))?
     let deposito = motor.nativo.lee_u64(sal)
+    g.apunta(f.suelta_reserva, deposito)
     let asig = g.z.st(34, 0)
     g.z.u64(deposito)
     g.z.u32(1)

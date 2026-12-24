@@ -24,6 +24,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let dll = motor.nativo.Win.carga_dll(if windows { c"OpenImageDenoise.dll" } else { c"libOpenImageDenoise.so.2" })
     if dll == 0 { fail motor.gpu.Error { donde: "falta la biblioteca OpenImageDenoise en el PATH (en Linux, LD_LIBRARY_PATH)", codigo: 0 } }
     let z = motor.nativo.Zona.nueva(4096)
+    defer z.cierra()
     let nuevo = motor.nativo.Win.busca(dll, c"oidnNewDevice")
     let error = motor.nativo.Win.busca(dll, c"oidnGetDeviceError")
     let pon = motor.nativo.Win.busca(dll, c"oidnSetFilterImage")
@@ -33,6 +34,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let listo = motor.nativo.Win.busca(dll, c"oidnCommitFilter")
     let disp = motor.nativo.Llama.r1(nuevo, 3)
     if disp == 0 { fail motor.gpu.Error { donde: "el limpiador no encuentra CUDA", codigo: 0 } }
+    g.apunta_ajeno(motor.nativo.Win.busca(dll, c"oidnReleaseDevice"), disp)
+    let suelta_filtro = motor.nativo.Win.busca(dll, c"oidnReleaseFilter")
     let _ = motor.nativo.Llama.a1(motor.nativo.Win.busca(dll, c"oidnCommitDevice"), disp)
     let l = Limpiador { disp, pre_albedo: 0, pre_normal: 0, filtro: 0, ejecuta: motor.nativo.Win.busca(dll, c"oidnExecuteFilter"), error }
     mira(l, "abrir")?
@@ -41,6 +44,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     // En Linux es un descriptor de archivo (`1 << 0`) y la función no lleva nombre: el último argumento sobra.
     let mem = if windows { motor.nativo.Llama.r5(motor.nativo.Win.busca(dll, c"oidnNewSharedBufferFromWin32Handle"), disp, 4, asa, 0, b.tam) }
         else { motor.nativo.Llama.r5(motor.nativo.Win.busca(dll, c"oidnNewSharedBufferFromFD"), disp, 1, asa, b.tam, 0) }
+    // El descriptor de Linux se lo queda OIDN. El asa de Windows sigue siendo nuestra y ya no hace falta.
+    if windows { let _ = motor.nativo.Win.cierra(asa) }
+    if mem != 0 { g.apunta_ajeno(motor.nativo.Win.busca(dll, c"oidnReleaseBuffer"), mem) }
     mira(l, "compartir memoria")?
     let w = ancho.to_u64()
     let h = alto.to_u64()
@@ -54,17 +60,20 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let calidad = z.texto("quality")
     let rt = z.texto("RT")
     l.pre_albedo = motor.nativo.Llama.r2(filtro_f, disp, rt)
+    g.apunta_ajeno(suelta_filtro, l.pre_albedo)
     let _ = motor.nativo.Llama.a9(pon, l.pre_albedo, albedo, mem, 3, w, h, plano, 0, 0)
     let _ = motor.nativo.Llama.a9(pon, l.pre_albedo, output, mem, 3, w, h, plano, 0, 0)
     // Al color y a las normales les basta la calidad media: el error final es el mismo y se ahorra un tercio del tiempo de limpiar
     let _ = motor.nativo.Llama.a3(int_f, l.pre_albedo, calidad, 5)
     let _ = motor.nativo.Llama.a1(listo, l.pre_albedo)
     l.pre_normal = motor.nativo.Llama.r2(filtro_f, disp, rt)
+    g.apunta_ajeno(suelta_filtro, l.pre_normal)
     let _ = motor.nativo.Llama.a9(pon, l.pre_normal, normal, mem, 3, w, h, plano * 2, 0, 0)
     let _ = motor.nativo.Llama.a9(pon, l.pre_normal, output, mem, 3, w, h, plano * 2, 0, 0)
     let _ = motor.nativo.Llama.a3(int_f, l.pre_normal, calidad, 5)
     let _ = motor.nativo.Llama.a1(listo, l.pre_normal)
     l.filtro = motor.nativo.Llama.r2(filtro_f, disp, rt)
+    g.apunta_ajeno(suelta_filtro, l.filtro)
     let _ = motor.nativo.Llama.a9(pon, l.filtro, color, mem, 3, w, h, 0, 0, 0)
     let _ = motor.nativo.Llama.a9(pon, l.filtro, albedo, mem, 3, w, h, plano, 0, 0)
     let _ = motor.nativo.Llama.a9(pon, l.filtro, normal, mem, 3, w, h, plano * 2, 0, 0)

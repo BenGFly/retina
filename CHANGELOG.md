@@ -26,7 +26,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 ### Changed
 
 - With `exacto: true`, Retina gives neighbouring frames less weight when a glossy surface moves or turns. This reduces smearing on highlights. It misses motion confined to the reflected object and skips shadow-casting glass with transmission above 0.5. Normal mode keeps the previous weights.
-- Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.7 to 0.5 seconds, and a chess set with 33 textures from 8.1 to 2.9. The pictures are identical. Compiled programs are 13 to 39 % larger.
+- Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.6 to 0.6 seconds, and a chess set with 33 textures from 8.2 to 3.9. The pictures are identical. Compiled programs are 13 to 39 % larger.
 - **Breaks films written in code:** `Render.nuevo`, `Glb.lee` and `Glb.abre` now need `std.tasks.Tasks`. In your `main`, change `provide { std.Unsafe }` to `provide { std.Unsafe, std.tasks.PoolTasks }`. If you call `Glb.lee` or `Glb.abre` outside that block, wrap the call and its `catch` in `provide { std.tasks.PoolTasks } { … }`. Your own functions that call any of these must add `std.tasks.Tasks` to their `needs`.
 - Fast objects leave fewer repeated edges and their shadows follow them more closely.
 - With `detalle: 2` and 2–15 shutter steps, fast fur and moving parts can use more poses with the same rays. When fur triggers the change, it applies only around the moving fur. Set `entrelazar: false` to turn it off.
@@ -42,6 +42,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 ### Fixed
 
 - Neighbouring frames could leave a faint trace of fur on the background after the fur moved away.
+- A program that opened several renders kept the GPU memory of every one. Write `defer r.cierra()` after `Render.nuevo` to give it back. A scene that fails to load no longer keeps anything.
 - The sun of a sky photo was lost.
 - Bright dots next to lamps in view, left by merging neighbour frames before denoising.
 - A live session (`herramientas/retina.mjs`) opened from a working copy inside another Retina folder takes turns on the graphics card with everything else there, and finds its tools. It used to look only in its own folder.

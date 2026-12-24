@@ -454,6 +454,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     tramos += e.mallas[o.malla].n_tramos()
                 }
                 let m = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer m.cierra()
                 if abierta {
                     motor.atiende(mut m, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => pose(s, r, mut x) })?
                     return 0

@@ -688,6 +688,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 let tri: u64 = 0
                 for o in e.objetos { tri += e.mallas[o.malla].n_triangulos() }
                 let m = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer m.cierra()
                 if !abierta { std.sys.Stdio.write_out("${m.g.nombre} | ${a.ancho}x${a.alto} | ${a.trozos * a.muestras} muestras | $tri triángulos | ${m.g.reservado / 1048576} MB\n")? }
                 if abierta {
                     motor.atiende(mut m, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => pose(s, r, mut x) })?

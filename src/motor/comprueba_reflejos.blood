@@ -47,6 +47,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         estabiliza: 2, exacto, limpiar: true, validar: std.os.args().len() > 0
     }
     let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
     let _ = r.fotograma(mut e, 5, mueve)?
     let pasos = r.vuelca_pasos(5)?
     let d = pasos.view_of()

@@ -37,6 +37,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 if !g.camara(mut e, "") { encuadra(mut e) }
                 let t2 = std.perf.now_ns()
                 let r = motor.Render.nuevo(motor.Ajustes { ancho: 960, alto: 540, trozos: 4, muestras: 2 }, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
                 let t3 = std.perf.now_ns()
                 std.sys.Stdio.write_out("{\"carga_ms\":${ms(t0, t1) + ms(t2, t3)},\"glb_ms\":${ms(t0, t1)},\"render_ms\":${ms(t2, t3)},\"grafica_mb\":${r.g.pico_local / 1048576},\"mallas\":${e.mallas.len()},\"objetos\":${e.objetos.len()},\"imagenes\":${e.imagenes.len()},\"grafica\":\"${r.g.nombre}\"}\n")?
                 if args.len() == 2 {
