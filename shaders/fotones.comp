@@ -20,6 +20,9 @@ Toma T_;
 #include "reflejo.glsl"
 #include "volumen.glsl"
 #include "lamparas.glsl"
+#ifdef LUCES_BLENDER
+bool g_sin_sombra = false;
+#endif
 #define LANZA_FOTONES
 #include "fotones.glsl"
 
@@ -77,7 +80,13 @@ vec3 fuente(vec3 p, out vec3 wi, out float t) {
   if (focos && u < ps + pl) {
     uint i = min(uint(azar1() * float(T_.n_lamparas)), T_.n_lamparas - 1u);
     float pdf;
+#ifdef LUCES_BLENDER
+    LamparaG l = lampara(i);
+    g_sin_sombra = (l.tipo & L_SIN_SOMBRA) != 0u;
+    return toma_lampara_blender(l, p, wi, t, pdf) * (float(T_.n_lamparas) / pl);
+#else
     return toma_lampara(lampara(i), p, wi, t, pdf) * (float(T_.n_lamparas) / pl);
+#endif
   }
   if (!luces) return vec3(0.);
   Luces tabla = Luces(T_.luces);
@@ -174,6 +183,18 @@ void main() {
   vec3 o = p + margen * wi, d = -wi;
   rayQueryEXT sombra;
   uint flags = CON_ALFA ? 0u : gl_RayFlagsOpaqueEXT;
+#ifdef LUCES_BLENDER
+  if (g_sin_sombra) {
+    // Ignora los otros objetos, pero solo lanza el fotón desde la primera
+    // cara de este cristal. También vale con concavidades o escala reflejada.
+    rayQueryInitializeEXT(sombra, accelerationStructureEXT(T_.acel), gl_RayFlagsNoOpaqueEXT,
+                          TODO, o, 0., wi, max(0., t - 3. * margen));
+    while (rayQueryProceedEXT(sombra)) {
+      if (rayQueryGetIntersectionTypeEXT(sombra, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+          uint(rayQueryGetIntersectionInstanceCustomIndexEXT(sombra, false)) == elegido.objeto && (!CON_ALFA || cubre_foton(sombra))) return;
+    }
+  } else {
+#endif
   // No es un rayo de sombra: es el último tramo de un rebote que cruza el cristal. Choca también con lo que no da sombra.
   rayQueryInitializeEXT(sombra, accelerationStructureEXT(T_.acel), flags | gl_RayFlagsTerminateOnFirstHitEXT | CARAS, TODO, o, 0., wi, max(0., t - 3. * margen));
   while (rayQueryProceedEXT(sombra)) {
@@ -181,6 +202,9 @@ void main() {
   }
   if (rayQueryGetIntersectionTypeEXT(sombra, true) != gl_RayQueryCommittedIntersectionNoneEXT) return;
   if (CON_CAJAS) flujo *= cruza_humo(o, wi, t);
+#ifdef LUCES_BLENDER
+  }
+#endif
 
   for (uint reb = 0u; reb < min(T_.rebotes + 8u, 40u); reb++) {
     rayQueryEXT q;

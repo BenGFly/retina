@@ -29,6 +29,10 @@ const uint M_LLAMA = 2u;     // brilla y deja pasar los rayos
 const uint M_SIN_SOMBRA = 4u;
 const uint M_MAPAS = 8u;
 const uint M_ALFA = 16u;
+#ifdef LUCES_BLENDER
+const uint M_UNA_CARA = 128u, M_DORSO = 256u;
+const uint M_REFLEJO = 512u, M_INCIDENTE = 1024u;
+#endif
 const uint M_HOJA_INDEPENDIENTE = 64u; // Translucent BSDF conserva su color aunque la cara iluminada sea negra.
 const uint M_HOJA = 32u;     // lámina fina: `sss` es la parte de la luz difusa que la atraviesa y `sss_radio`, su color
 const uint MIRADOS = 48u;    // instantes que mide la ruleta (ruleta.comp): con más, las sumas de un bloque no cabrían en 32 bits

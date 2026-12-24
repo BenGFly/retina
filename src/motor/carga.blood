@@ -46,7 +46,7 @@ priv struct ImagenGpu {
 
 /// Dónde empieza cada parte dentro del búfer de escena.
 @derive(Copy)
-priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, formas: u64, humos: u64, cam_mov: u64 = 0, total: u64, opciones: u32 }
+priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, formas: u64, humos: u64, cam_mov: u64 = 0, total: u64, opciones: u32, lamparas: u32 = 0 }
 
 const MAX_LUCES: u64 = 65_536
 
@@ -311,12 +311,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     if mide_ruleta { opciones = opciones | RULETA }
     let con_fotones = usa_fotones(e, a)
     if con_fotones {
-        if spv.fotones.len() == 0 { fail motor.gpu.Error { donde: "falta fotones.spv. Compila los shaders", codigo: 0 } }
+        if spv.fotones.len() == 0 { fail motor.gpu.Error { donde: "falta fotones${if spv.luces_blender { "_luces" } else { "" }}.spv. Compila los shaders", codigo: 0 } }
         if a.causticas > 4_194_240 { fail motor.gpu.Error { donde: "caben hasta 4 194 240 fotones por instante", codigo: 0 } }
         programas.fotones = spv.fotones.clone()
         opciones = opciones | FOTONES
     } else { a.causticas = 0 }
-    let trazador = trazador_de(mut g, programas, opciones)?
+    let lamparas = if programas.luces_blender { funciones_lamparas(e.lamparas) } else { 0u32 }
+    let trazador = trazador_de(mut g, programas, opciones, lamparas)?
     let piel = g.tuberia(spv.piel)?
     let revelador = g.tuberia(spv.revelado)?
     let repartidor: Option<motor.gpu.Tuberia> = .None
@@ -436,7 +437,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let cristales = if con_fotones { no * 16 } else { 0u64 }
     let luces = mult(cam_mov + 80 + cristales, 64)
     let total = mult(luces + MAX_LUCES * 72 + TAM_TRAMOS, 64)
-    let r = Reparto { vk, insts, mats, luces, huesos, formas, humos, cam_mov, total, opciones }
+    let r = Reparto { vk, insts, mats, luces, huesos, formas, humos, cam_mov, total, opciones, lamparas }
     let panorama: u64 = 0
     if e.panorama.pixeles.len() > 0 {
         // La tabla para buscar va justo detrás de los píxeles (cielo.glsl)

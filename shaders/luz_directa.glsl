@@ -31,6 +31,9 @@ vec3 paso(vec3 o, vec3 d, float t) {
 }
 
 #include "lamparas.glsl"
+#ifdef LUCES_BLENDER
+uint g_rebote_luz;
+#endif
 
 // Si la luz de `d` puede llegar: por delante o, en una lámina fina, también por detrás. Las dos normales tienen que estar de acuerdo.
 bool llega(int modo, vec3 ng, vec3 n, vec3 d, Capas c) {
@@ -81,9 +84,21 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
   vec3 L = vec3(0.); vec3 o = wo * B;
   if (CON_LAMPARAS) for (uint i = 0u; i < T_.n_lamparas; ++i) {
     vec3 d; float t, pl;
+#ifdef LUCES_BLENDER
+    LamparaG l = lampara(i);
+    if (L_TOPES && !recibe_lampara(l.tipo, g_rebote_luz)) continue;
+    vec3 luz = toma_lampara_blender(l, p, d, t, pl);
+#else
     vec3 luz = toma_lampara(lampara(i), p, d, t, pl);
+#endif
     if (lum(luz) <= 0. || !llega(modo, ng, B[2], d, c)) continue;
     float pb; vec3 f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
+#ifdef LUCES_BLENDER
+    if (L_SIN_SOMBRAS && (l.tipo & L_SIN_SOMBRA) != 0u) {
+      if (lum(f) > 0.) L += f * luz * peso_luz(pl, pb);
+      continue;
+    }
+#endif
     if (lum(f) > 0.) L += f * luz * peso_luz(pl, pb) * paso(inicio_sombra(modo, p, ng, d), d, t);
   }
   if (lum(T_.sol_color) > 0.) {

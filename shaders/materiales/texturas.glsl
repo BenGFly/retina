@@ -243,6 +243,15 @@ float opacidad(rayQueryEXT q, Inst I, uint k, uint mat, Mat m) {
   if ((m.marcas & M_ALFA) == 0u) return 1.;
   vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, false);
   uvec3 t = indices_de(I, k);
+#ifdef LUCES_BLENDER
+  if ((m.marcas & M_UNA_CARA) != 0u) {
+    Verts v = Verts(I.verts);
+    vec3 p = v.d[t.x].p;
+    vec3 n = cross(v.d[t.y].p - p, v.d[t.z].p - p);
+    bool dorso = dot(n, rayQueryGetIntersectionObjectRayDirectionEXT(q, false)) > 0.;
+    if (dorso != ((m.marcas & M_DORSO) != 0u)) return 0.;
+  }
+#endif
   float a = m.patron == 10u ? alfa_vertices(I, t, b) : 1.;
   if (CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
     Mapas mapas = mapas_de(mat);

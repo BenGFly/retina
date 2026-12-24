@@ -2,7 +2,9 @@
 // El orden de los campos tiene que coincidir con las estructuras de `shaders/comun.glsl`.
 namespace motor
 
-priv fn escribe_material(mut z: motor.nativo.Zona, entrada: Material) needs { std.Unsafe } {
+priv fn escribe_material(mut z: motor.nativo.Zona, entrada: Material, blender: bool)
+needs { std.Unsafe } fails { motor.gpu.Error } {
+    if !blender && requiere_luces_blender(entrada) { fail faltan_luces_blender() }
     let m = if entrada.pelo is .Some(p) { datos_de_pelo(p) } else { entrada }
     z.vec3(m.base)
     z.f32(m.rugosidad)
@@ -24,6 +26,10 @@ priv fn escribe_material(mut z: motor.nativo.Zona, entrada: Material) needs { st
     if m.usa_alfa() { marcas = marcas | 16 }
     if m.hoja > 0.0 { marcas = marcas | 32 }
     if m.hoja_independiente { marcas = marcas | 64 }
+    if m.cara_emisora != .Ambas { marcas = marcas | 128 }
+    if m.cara_emisora == .Dorso { marcas = marcas | 256 }
+    if m.direccion_emision == .Reflejo { marcas = marcas | 512 }
+    if m.direccion_emision == .Incidente { marcas = marcas | 1024 }
     z.u32(marcas)
     z.f32(m.a_la_vista)
     z.vec3(m.tela)
@@ -183,10 +189,14 @@ priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32>)
         let malla = e.mallas[e.objetos[k_o].malla]
         let material = e.objetos[k_o].material
         let con_mapas = e.materiales[material.to_u64()].con_texturas()
+        // La prueba de cara usa la normal local. Si hay una reflexión en la
+        // transformación, el producto vectorial en el mundo tiene el signo opuesto.
+        let invierte = e.materiales[material.to_u64()].cara_emisora != .Ambas &&
+                       o.x_axis.cross(o.y_axis).dot(o.z_axis) < 0.0
         for k in 0..malla.n_triangulos() {
             let a = malla.indices[k * 3].to_u64()
-            let b = malla.indices[k * 3 + 1].to_u64()
-            let c = malla.indices[k * 3 + 2].to_u64()
+            let b = malla.indices[k * 3 + (if invierte { 2u64 } else { 1u64 })].to_u64()
+            let c = malla.indices[k * 3 + (if invierte { 1u64 } else { 2u64 })].to_u64()
             let p = o.transform_point3(malla.punto(a))
             let prob = fuerza[i].to_f64() / suma
             acum += prob
@@ -278,7 +288,8 @@ priv fn escribe_cam_mov(mut z: motor.nativo.Zona, c0: Camara, c1: Camara) needs 
 }
 
 /// Deja en el búfer de subida todo lo que cambia en un instante.
-priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, tiempo: f32, cam_mov: Option<(Camara, Camara)> = .None) -> u32 needs { std.Unsafe } fails { motor.gpu.Error } {
+priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, tiempo: f32, cam_mov: Option<(Camara, Camara)> = .None) -> u32
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let base = r.subida.mapa
     let dir = r.escena.dir
     if e.humos.len() * 96 > r.r.cam_mov - r.r.humos {
@@ -294,7 +305,8 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     let n_faroles = if (r.r.opciones & FAROLES) != 0 { escribe_faroles(mut zq, e, mut inicio) } else { 0u32 }
     if e.lamparas.len() > 0 {
         if (r.r.opciones & LAMPARAS) == 0 { fail motor.gpu.Error { donde: "reserva las lámparas antes de Render.nuevo", codigo: 0 } }
-        escribe_lamparas(mut zq, e.lamparas)?
+        let nuevas = escribe_lamparas(mut zq, e.lamparas, r.spv.luces_blender)?
+        amplia_lamparas(mut r, nuevas)?
     }
     if zq.uso + r.filtro.len() * 4 > zq.tam {
         fail motor.gpu.Error { donde: "no cabe el filtro tras las lámparas", codigo: 0 }
@@ -319,7 +331,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
         if (r.r.opciones | funciones_de(m)) != r.r.opciones {
             fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, barniz, translucido, farol y mapa de emisión antes de Render.nuevo, o llama a Render.adapta", codigo: 0 }
         }
-        escribe_material(mut zm, m)
+        escribe_material(mut zm, m, r.spv.luces_blender)?
     }
     if r.imagenes.len() > 0 {
         for m in e.materiales { escribe_mapas(mut zm, m, r.imagenes)? }

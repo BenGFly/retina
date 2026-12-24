@@ -1,0 +1,152 @@
+namespace motor
+
+test "las opciones sin efecto no activan el trazador de Blender" {
+    let e = Escena.nueva()
+    e.lamparas.push(Lampara { tipo: .Punto, luz: math.Vec3.ONE, disco: true, sin_mis: true, visible_camara: true })
+    e.lamparas.push(Lampara { tipo: .Sol, luz: math.Vec3.ONE, caida: .Lineal, suavizado: 1.0 })
+    e.lamparas.push(Lampara { tipo: .Rectangulo, luz: math.Vec3.ONE, u: math.Vec3.X, v: math.Vec3.Y, radio: 0.1, disco: true })
+    assert !e.luces_blender() && funciones_lamparas(e.lamparas) == 1
+    e.lamparas[0].radio = 0.1
+    assert e.luces_blender() && funciones_lamparas(e.lamparas) == 1 + 8 + 32 + 64
+}
+
+test "la especialización distingue discos, luces mixtas y los límites sin fijar su valor" {
+    let e = Escena.nueva()
+    let l = Lampara { tipo: .Punto, luz: math.Vec3.ONE, radio: 0.1, disco: true }
+    e.lamparas.push(l)
+    e.lamparas.push(l)
+    assert funciones_lamparas(e.lamparas) == 8
+    e.lamparas[1].disco = false
+    assert funciones_lamparas(e.lamparas) == 9
+    e.lamparas[1].rebotes = 1
+    assert funciones_lamparas(e.lamparas) == 1033
+    e.lamparas[1].rebotes = 1023
+    assert funciones_lamparas(e.lamparas) == 1033
+    e.lamparas[0].sin_sombra = true
+    e.lamparas[1].caida = .Constante
+    e.lamparas[1].suavizado = 1.0
+    assert funciones_lamparas(e.lamparas) == 1033 + 16 + 256 + 512
+}
+
+test "las tarjetas con una cara o con cielo necesitan la variante incluso sin lámparas" {
+    let e = Escena.nueva()
+    let k = e.material(Material {})
+    assert !e.luces_blender()
+    e.materiales[k.to_u64()].cara_emisora = .Dorso
+    assert e.luces_blender()
+    e.materiales[k.to_u64()].cara_emisora = .Ambas
+    e.materiales[k.to_u64()].direccion_emision = .Incidente
+    assert e.luces_blender()
+}
+
+test "el material de una tarjeta conserva cara y coordenadas en la palabra 22" {
+    let materiales = [Material {}, Material { cara_emisora: .Frente }, Material { cara_emisora: .Dorso }
+        Material { direccion_emision: .Reflejo }, Material { direccion_emision: .Incidente }
+        Material { cara_emisora: .Dorso, direccion_emision: .Reflejo }]
+    let marcas = [0u32, 16+128, 16+128+256, 512, 1024, 16+128+256+512]
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(112)
+            defer z.cierra()
+            for i in 0..materiales.len() {
+                z.uso = 0
+                let mal = try { escribe_material(mut z, materiales[i], false)?; false } catch {
+                    motor.gpu.Error { donde, .. } => donde.contains("Shaders.lee_para")
+                }
+                assert mal == (i != 0)
+                if mal {
+                    assert z.uso == 0
+                    escribe_material(mut z, materiales[i], true)?
+                }
+                assert z.uso == 112 && motor.nativo.lee_u32(z.base + 88) == marcas[i]
+            }
+        }
+    }
+}
+
+test "una escala negativa invierte aristas y UV solo al distinguir las dos caras" {
+    let e = Escena.nueva()
+    let m = Malla.vacia()
+    motor.formas.vertice(mut m, math.Vec3.ZERO, math.Vec3.Z, 0.0, 0.0)
+    motor.formas.vertice(mut m, math.Vec3.X, math.Vec3.Z, 1.0, 0.0)
+    motor.formas.vertice(mut m, math.Vec3.Y, math.Vec3.Z, 0.0, 1.0)
+    m.indices = [0, 1, 2]
+    let k = e.malla(m)
+    let cara = e.material(Material { emision: math.Vec3.ONE, cara_emisora: .Dorso })
+    let dos = e.material(Material { emision: math.Vec3.ONE })
+    let reflejo = math.Transform.from_scale(math.Vec3.new(-2.0, 3.0, 1.0))
+    let _ = e.objeto(k, cara, reflejo)
+    let _ = e.objeto(k, cara, math.Transform.IDENTITY)
+    let _ = e.objeto(k, dos, reflejo)
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(3 * 72 + TAM_TRAMOS)
+            defer z.cierra()
+            let inicio: Vec<i32> = []
+            assert escribe_luces(mut z, e, mut inicio) == 3
+            for i in 0..3u64 {
+                let p = z.base + 72 * i
+                let x = if i == 1 { 1.0f32 } else { -2.0 }
+                let y = if i == 1 { 1.0f32 } else { 3.0 }
+                let b = if i == 0 { 24u64 } else { 12u64 }
+                let c = 36 - b
+                assert motor.nativo.lee_f32(p + b) == x && motor.nativo.lee_f32(p + b + 4) == 0.0
+                assert motor.nativo.lee_f32(p + c) == 0.0 && motor.nativo.lee_f32(p + c + 4) == y
+                assert motor.nativo.lee_f32(p + 44) == (if i == 0 { 0.0 } else { 1.0 })
+                assert motor.nativo.lee_f32(p + 56) == (if i == 0 { 0.0 } else { 1.0 })
+            }
+        }
+    }
+}
+
+test "las lámparas sin ajustes de Blender conservan los 80 bytes originales" {
+    let e = Escena.nueva()
+    let l = Lampara { tipo: .Foco, luz: math.Vec3.new(10.0, 11.0, 12.0), posicion: math.Vec3.new(1.0, 2.0, 3.0)
+        radio: 0.125, direccion: math.Vec3.Y, alcance: 8.0, u: math.Vec3.X, v: math.Vec3.Z
+        borde: 0.875, transicion: 0.125, suave: true }
+    e.lamparas.push(l)
+    assert !e.luces_blender()
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(80)
+            defer z.cierra()
+            let funciones = escribe_lamparas(mut z, e.lamparas, false)?
+            assert funciones == 0
+            let antes = [1.0f32, 2.0, 3.0, 0.125, 0.0, 1.0, 0.0, 8.0, 10.0, 11.0, 12.0, 0.0,
+                         1.0, 0.0, 0.0, 0.875, 0.0, 0.0, 1.0, -0.125]
+            assert z.uso == 80
+            for i in 0..20u64 {
+                let valor = if i == 11 { 1u32 } else { std.f32.to_bits(antes[i]) }
+                assert motor.nativo.lee_u32(z.base + 4*i) == valor
+            }
+        }
+    }
+}
+
+test "el suavizado no pisa el radio del disco ni los lados del panel" {
+    let e = Escena.nueva()
+    e.lamparas.push(Lampara { tipo: .Punto, luz: math.Vec3.ONE, radio: 0.18, disco: true, suavizado: 1.0, rebotes: 1 })
+    e.lamparas.push(Lampara { tipo: .Rectangulo, luz: math.Vec3.ONE, u: math.Vec3.X, v: math.Vec3.Y
+        suavizado: 0.005, caida: .Lineal, sin_sombra: true, sin_mis: true, visible_camara: true, rebotes: 0 })
+    assert e.luces_blender()
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(160)
+            defer z.cierra()
+            let fallo = try { escribe_lamparas(mut z, e.lamparas, false)?; false } catch { motor.gpu.Error { .. } => true }
+            assert fallo && z.uso == 0
+            let funciones = escribe_lamparas(mut z, e.lamparas, true)?
+            assert funciones == funciones_lamparas(e.lamparas)
+            assert funciones == 1 + 8 + 16 + 32 + 64 + 128 + 512 + 1024
+            assert z.uso == 160
+            assert motor.nativo.lee_u32(z.base + 12) == std.f32.to_bits(0.18)
+            assert motor.nativo.lee_u32(z.base + 44) == 8 + 512 + 2048
+            assert motor.nativo.lee_u32(z.base + 48) == std.f32.to_bits(1.0)
+            let p = z.base + 80
+            assert motor.nativo.lee_u32(p + 12) == std.f32.to_bits(0.005)
+            assert motor.nativo.lee_u32(p + 44) == 3 + 16 + 32 + 64 + 128 + 512 + 1024
+            assert motor.nativo.lee_u32(p + 48) == std.f32.to_bits(1.0)
+            assert motor.nativo.lee_u32(p + 68) == std.f32.to_bits(1.0)
+        }
+    }
+}

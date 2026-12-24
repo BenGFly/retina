@@ -1,0 +1,192 @@
+// Compara las opciones de las luces de Blender con Cycles, una por imagen, sobre un suelo, una pared, una chapa y una tapa que da sombra.
+// Los valores de la tabla son de Cycles 5.2 en la misma escena con 8192 muestras por píxel.
+//   motor.comprueba_luces [carpeta|-] [casos]   con carpeta, guarda además cada imagen en luz lineal; los casos van con comas
+namespace motor.comprueba_luces
+
+const CASOS: [str; 18] = ["esfera", "disco", "foco", "lineal", "constante", "suavizado", "panel", "sin_sombra", "rebotes0", "rebotes1", "sin_mis", "visible", "frente", "dorso", "reflejo", "incidente", "plastico", "tulipa"]
+
+// Media de rojo, verde y azul en ocho zonas de 40 × 40 píxeles, cuatro por fila, desde (0, 10).
+const CYCLES: [f32; 144] = [
+    0.06183, 0.25146, 0.15761, 0.03353, 0.14353, 0.24852, 0.13307, 0.05017, // esfera
+    0.06080, 0.24305, 0.15421, 0.03313, 0.14073, 0.23809, 0.13006, 0.04959, // disco
+    0.00175, 0.04014, 0.01100, 0.00202, 0.00068, 0.12911, 0.05686, 0.00084, // foco
+    0.14736, 0.44908, 0.33549, 0.09713, 0.31158, 0.40908, 0.27935, 0.14415, // lineal
+    0.35732, 0.84240, 0.73558, 0.28864, 0.68834, 0.72302, 0.61567, 0.42190, // constante
+    0.05213, 0.18579, 0.12723, 0.02959, 0.11753, 0.17378, 0.10574, 0.04440, // suavizado
+    0.25231, 0.87580, 0.62270, 0.14536, 0.77319, 1.11821, 0.72073, 0.27820, // panel
+    0.06352, 0.25935, 0.16422, 0.03463, 0.14415, 0.36859, 0.18621, 0.05413, // sin_sombra
+    0.04984, 0.21776, 0.13246, 0.02614, 0.12986, 0.22057, 0.08395, 0.03605, // rebotes0
+    0.05969, 0.24440, 0.15204, 0.03218, 0.14048, 0.23993, 0.12117, 0.04713, // rebotes1
+    0.11836, 0.57852, 0.32954, 0.05608, 0.40375, 0.80871, 0.39997, 0.10547, // sin_mis
+    0.00390, 0.73901, 2.11995, 0.00357, 0.03134, 0.14804, 0.16908, 0.02733, // visible
+    0.00065, 2.16953, 0.01044, 0.00029, 0.01240, 0.02649, 0.00540, 0.00160, // frente
+    0.03911, 0.31877, 0.12831, 0.00911, 0.03084, 0.13668, 0.07301, 0.00890, // dorso
+    0.01132, 0.57438, 0.03398, 0.00233, 0.01291, 0.04738, 0.01964, 0.00257, // reflejo
+    0.00887, 0.39550, 0.03896, 0.00295, 0.01055, 0.04321, 0.02423, 0.00305, // incidente
+    0.02036, 0.22889, 0.92095, 0.06187, 0.04962, 0.16807, 0.40730, 0.09663, // plastico
+    0.02062, 0.23395, 0.70559, 0.06295, 0.04993, 0.16858, 0.40671, 0.09695 // tulipa
+]
+
+// Coordenadas de Blender (Z hacia arriba) a las de glTF, que son las que espera `direccion_emision`.
+priv fn b(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, z, -y) }
+
+// Una luz pequeña que se refleja en los plásticos: (0.5, 1.0, 1.4) en Blender.
+const BOMBILLA: math.Vec3 = math.Vec3 { x: 0.5, y: 1.4, z: -1.0 }
+
+// Un rectángulo con su centro y dos medios lados. La cara de delante mira hacia u × v.
+priv fn cuadro(mut e: motor.Escena, p: math.Vec3, u: math.Vec3, v: math.Vec3, m: motor.Material) -> u64 {
+    let g = motor.Malla.vacia()
+    let n = u.cross(v).normalize_or_zero()
+    motor.formas.vertice(mut g, p.sub(u).sub(v), n, 0.0, 1.0)
+    motor.formas.vertice(mut g, p.add(u).sub(v), n, 1.0, 1.0)
+    motor.formas.vertice(mut g, p.add(u).add(v), n, 1.0, 0.0)
+    motor.formas.vertice(mut g, p.sub(u).add(v), n, 0.0, 0.0)
+    g.indices = [0, 1, 2, 0, 2, 3]
+    e.objeto(e.malla(g), e.material(m), math.Transform.IDENTITY)
+}
+
+priv fn mate(c: math.Vec3) -> motor.Material { motor.Material { base: c, ior: 1.0, rugosidad: 1.0 } }
+
+/// Un cielo de colores muy distintos, de 16 × 8.
+priv fn cielo() -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..8 {
+        for x in 0..16 {
+            for c in 0..3 { pixels.push(((x * 73 + y * 151 + c * 89 + x * y * 31) % 256).to_u8()) }
+            pixels.push(255)
+        }
+    }
+    image.Image { w: 16, h: 8, pixels }
+}
+
+priv fn escena() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let _ = cuadro(mut e, b(0.0, 0.0, 0.0), b(2.5, 0.0, 0.0), b(0.0, 2.0, 0.0), mate(math.Vec3.splat(0.7)))
+    let _ = cuadro(mut e, b(0.0, 1.5, 1.0), b(2.5, 0.0, 0.0), b(0.0, 0.0, 1.0), mate(math.Vec3.new(0.8, 0.5, 0.3)))
+    let _ = cuadro(mut e, b(-0.3, -0.1, 0.7), b(0.35, 0.0, 0.0), b(0.0, 0.35, 0.0), mate(math.Vec3.splat(0.5)))
+    let _ = cuadro(mut e, b(1.1, -0.2, 0.02), b(0.6, 0.0, 0.0), b(0.0, 0.8, 0.0), motor.Material { base: math.Vec3.splat(0.8), metal: 1.0, rugosidad: 0.3 })
+    // Las cuatro tarjetas van en el mismo sitio. En cada imagen se ve una o ninguna.
+    let foto = e.imagen(cielo())
+    foto.texeles = .Originales
+    foto.srgb_despues = true
+    for k in 0..4 {
+        let m = motor.Material { base: math.Vec3.ZERO, ior: 1.0, emision: math.Vec3.splat(4.0) }
+        if k < 2 {
+            m.cara_emisora = if k == 0 { .Frente } else { .Dorso }
+        } else {
+            m.direccion_emision = if k == 2 { .Reflejo } else { .Incidente }
+            m.mapa_emision = foto
+        }
+        let o = cuadro(mut e, b(-0.5, 0.5, 1.1), b(0.5, 0.0, 0.0), b(0.0, 0.25, 0.45), m)
+        e.objetos[o].visible = false
+    }
+    // Dos plásticos, uno al lado del otro, donde se refleja la luz. Y seis caras que la rodean sin dar sombra, como la tulipa de una lámpara.
+    for k in 0..2 {
+        let o = cuadro(mut e, b(-0.2 + k.to_f32(), -0.85, 0.04), b(0.5, 0.0, 0.0), b(0.0, 0.3, 0.0), motor.Material { base: math.Vec3.new(0.3, 0.12, 0.05), rugosidad: 0.2 + 0.2 * k.to_f32() })
+        e.objetos[o].visible = false
+    }
+    let caras: Vec<(math.Vec3, math.Vec3, math.Vec3)> = [
+        (b(0.2, 0.0, 0.0), b(0.0, 0.2, 0.0), b(0.0, 0.0, 0.2)), (b(-0.2, 0.0, 0.0), b(0.0, 0.0, 0.2), b(0.0, 0.2, 0.0)), (b(0.0, 0.2, 0.0), b(0.0, 0.0, 0.2), b(0.2, 0.0, 0.0))
+        (b(0.0, -0.2, 0.0), b(0.2, 0.0, 0.0), b(0.0, 0.0, 0.2)), (b(0.0, 0.0, 0.2), b(0.2, 0.0, 0.0), b(0.0, 0.2, 0.0)), (b(0.0, 0.0, -0.2), b(0.0, 0.2, 0.0), b(0.2, 0.0, 0.0))
+    ]
+    for (p, u, v) in caras {
+        let o = cuadro(mut e, BOMBILLA.add(p), u, v, mate(math.Vec3.splat(0.8)))
+        e.objetos[o].visible = false
+        e.objetos[o].da_sombra = false
+    }
+    e.camara = motor.Camara { ojo: b(0.0, -4.0, 2.2), mira: b(0.0, 0.2, 0.6), fov: 40.0 }
+    e.cielo = motor.Cielo { cenit: math.Vec3.ZERO, horizonte: math.Vec3.ZERO, suelo: math.Vec3.ZERO, luz_sol: math.Vec3.ZERO }
+    e
+}
+
+priv fn panel(mut l: motor.Lampara, hacia: math.Vec3, ancho: f32, alto: f32, vatios: f32) {
+    l.direccion = hacia.normalize_or_zero()
+    let x = l.direccion.cross(math.Vec3.Y).normalize_or_zero()
+    l.u = x.scale(ancho)
+    l.v = x.cross(l.direccion).scale(alto)
+    l.luz = math.Vec3.splat(vatios)
+}
+
+/// La luz de cada caso, de 60 W. En las tarjetas, ninguna.
+priv fn lampara(caso: str) -> motor.Lampara {
+    let l = motor.Lampara { tipo: .Punto, posicion: b(-0.4, -0.2, 1.6), luz: math.Vec3.splat(60.0 / 12.56637061), radio: 0.1, disco: true }
+    match caso {
+        "esfera" => { l.radio = 0.3; l.disco = false }
+        "disco" => { l.radio = 0.3 }
+        "foco" => {
+            l.tipo = .Foco
+            l.radio = 0.2
+            l.direccion = b(0.2, 0.1, -1.0).normalize_or_zero()
+            l.borde = std.f32.cos(37.5 * 3.14159265 / 180.0)
+            l.transicion = (1.0 - l.borde) * 0.4
+            l.suave = true
+        }
+        "lineal" => { l.caida = .Lineal }
+        "constante" => { l.caida = .Constante }
+        "suavizado" => { l.suavizado = 1.0 }
+        "panel" => {
+            l.tipo = .Rectangulo
+            l.caida = .Lineal
+            l.suavizado = 0.5
+            panel(mut l, b(0.0, 0.3, -1.0), 1.0, 0.6, 60.0)
+        }
+        "sin_sombra" => { l.sin_sombra = true }
+        "rebotes0" => { l.rebotes = 0 }
+        "rebotes1" => { l.rebotes = 1 }
+        "sin_mis" => {
+            l.tipo = .Rectangulo
+            l.sin_mis = true
+            panel(mut l, b(0.0, 0.3, -1.0), 1.0, 0.6, 60.0)
+        }
+        "visible" => {
+            l.tipo = .Elipse
+            l.visible_camara = true
+            l.posicion = b(0.2, 0.9, 1.1)
+            panel(mut l, b(0.0, -1.0, -0.2), 1.0, 0.6, 20.0)
+        }
+        "plastico" => { l.radio = 0.02; l.posicion = BOMBILLA }
+        "tulipa" => { l.radio = 0.02; l.posicion = BOMBILLA }
+        _ => { l = motor.Lampara { tipo: .Punto, luz: math.Vec3.ZERO } }
+    }
+    l
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let e = escena()
+                e.lamparas.push(lampara(CASOS[0]))
+                let a = motor.Ajustes { ancho: 160, alto: 100, trozos: 32, muestras: 8, rebotes: 8, exacto: true, limpiar: false, estabiliza: 0, filtro_pixel: .Harris, validar: true }
+                let r = motor.Render.nuevo(a, e, motor.Shaders.lee_para("shaders", true)?)?
+                defer r.cierra()
+                std.sys.Stdio.write_out("Trazador ${r.g.camino.nombre()}, validación de Vulkan activa\n")?
+                let mal: u8 = 0
+                for i in 0..CASOS.len() {
+                    if args.len() > 1 && !",${args[1]},".contains(",${CASOS[i]},") { continue }
+                    e.lamparas[0] = lampara(CASOS[i])
+                    for k in 0..4 { e.objetos[4 + k].visible = i == 12 + k }
+                    for k in 8..16 { e.objetos[k].visible = i == 17 || (i == 16 && k < 10) }
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    if args.len() > 0 && args[0] != "-" { std.sys.Fs.write("${args[0]}/${CASOS[i]}.pfm", r.pfm()?)? }
+                    // Ocho zonas de 40 × 40. La luz se compara con la media de la imagen: una zona a oscuras no tiene por qué cuadrar en proporción.
+                    let media: f32 = 0.0
+                    let peor: f32 = 0.0
+                    for z in 0..8 { media += CYCLES[i * 8 + z] / 8.0 }
+                    for z in 0..8 {
+                        let v = r.luz_en((z % 4).to_u32() * 40, 10 + (z / 4).to_u32() * 40, 40)?
+                        peor = std.num.max(peor, std.f32.abs((v.x + v.y + v.z) / 3.0 - CYCLES[i * 8 + z]) / media)
+                    }
+                    let bien = peor < 0.005
+                    if !bien { mal += 1 }
+                    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} ${CASOS[i]}: a ${peor * 100.0} % de Cycles en la peor zona\n")?
+                }
+                mal
+            } catch {
+                motor.gpu.Error { donde, codigo } => { std.sys.Stdio.eprintln("$donde ($codigo)"); 99u8 }
+                _ => ?
+            }
+        }
+    }
+}

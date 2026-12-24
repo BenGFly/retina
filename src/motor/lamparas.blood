@@ -4,6 +4,10 @@ namespace motor
 @derive(Copy, Eq)
 pub enum ClaseLampara { Punto, Foco, Sol, Rectangulo, Elipse }
 
+/// Cómo baja la luz con la distancia (el nodo Light Falloff de Blender): con el cuadrado, como en la realidad, en línea recta o nada.
+@derive(Copy, Eq)
+pub enum CaidaLampara { Cuadratica, Lineal, Constante }
+
 @derive(Copy)
 pub struct Lampara {
     pub tipo: ClaseLampara
@@ -23,27 +27,98 @@ pub struct Lampara {
     pub borde: f32 = 0.0
     pub transicion: f32 = 0.0
     pub suave: bool = false
+    // De aquí en adelante, opciones de las luces de Blender. Necesitan los programas de `Shaders.lee_para`.
+    /// Un disco que siempre mira al punto iluminado, en vez de una esfera (Soft Falloff en Blender). Solo en punto y foco.
+    pub disco: bool = false
+    pub caida: CaidaLampara = .Cuadratica
+    /// Se suma al cuadrado de la distancia, para que de cerca no deslumbre (Smooth en ese nodo).
+    pub suavizado: f32 = 0.0
+    /// Último rebote que recibe una muestra directa. El primero es el cero.
+    pub rebotes: u32 = 1024
+    /// Su luz directa atraviesa lo que haya en medio.
+    pub sin_sombra: bool = false
+    /// No sale en los reflejos (Multiple Importance desactivado).
+    pub sin_mis: bool = false
+    /// La cámara ve la lámpara.
+    pub visible_camara: bool = false
 }
 
 priv const TAM_LAMPARA: u64 = 80
 
+// Los tres bits bajos siguen identificando el tipo. Los demás son cero en
+// las fichas antiguas. El cero en el límite significa que no hay límite.
+priv fn marcas_lampara(l: Lampara) -> u32 {
+    let m = 0u32
+    // Un punto sin radio no se puede ver ni acertar por reflexión. El sol
+    // está en el infinito y la caída con la distancia no le afecta.
+    let superficie = l.tipo == .Rectangulo || l.tipo == .Elipse || l.radio > 0.0
+    if l.disco && l.radio > 0.0 && (l.tipo == .Punto || l.tipo == .Foco) { m = m | 8 }
+    if l.sin_sombra { m = m | 16 }
+    if l.sin_mis && superficie { m = m | 32 }
+    if l.visible_camara && superficie { m = m | 64 }
+    if l.tipo != .Sol {
+        m = m | match l.caida { .Cuadratica => 0u32, .Lineal => 128u32, .Constante => 256u32 }
+        if l.suavizado > 0.0 { m = m | 512 }
+    }
+    if l.rebotes < 1024 { m = m | ((l.rebotes + 1) << 10) }
+    m
+}
+
+// Constante de especialización 1 del trazador de Blender. El bit 0 indica
+// que hay alguna lámpara que no es un disco. Los límites de rebotes pueden
+// variar sin recompilar la tubería, basta con saber si alguno está activo.
+priv fn funciones_lampara(marcas: u32) -> u32 {
+    let otras = if (marcas & 8) == 0 { 1u32 } else { 0 }
+    (marcas & 1023) | otras | (if marcas >= 1024 { 1024u32 } else { 0 })
+}
+
+priv fn funciones_lamparas(luces: Vec<Lampara>) -> u32 {
+    let bits = 0u32
+    for l in luces { bits = bits | funciones_lampara(marcas_lampara(l)) }
+    bits
+}
+
+priv fn requiere_luces_blender(m: Material) -> bool {
+    m.cara_emisora != .Ambas || m.direccion_emision != .Uv
+}
+
+/// Si alguna lámpara o tarjeta usa una opción de Blender que solo entienden los programas de `Shaders.lee_para`.
+pub fn Escena.luces_blender(e: Escena) -> bool {
+    for l in e.lamparas { if marcas_lampara(l) != 0 { return true } }
+    for m in e.materiales { if requiere_luces_blender(m) { return true } }
+    false
+}
+
+priv fn faltan_luces_blender() -> motor.gpu.Error {
+    motor.gpu.Error { donde: "carga la variante de lámparas con Shaders.lee_para antes de Render.nuevo", codigo: 0 }
+}
+
 // En el mismo orden que LamparaG en lamparas.glsl. La tabla sigue a los faroles
 // que realmente se usan, no al máximo que se reservó al cargar la escena.
-priv fn escribe_lamparas(mut z: motor.nativo.Zona, luces: Vec<Lampara>)
+priv fn escribe_lamparas(mut z: motor.nativo.Zona, luces: Vec<Lampara>, blender: bool) -> u32
 needs { std.Unsafe } fails { motor.gpu.Error } {
     if z.uso + luces.len() * TAM_LAMPARA > z.tam {
         fail motor.gpu.Error { donde: "reserva las lámparas antes de Render.nuevo", codigo: 0 }
     }
+    let funciones = 0u32
     for l in luces {
+        let marcas = marcas_lampara(l)
+        if !blender && marcas != 0 { fail faltan_luces_blender() }
+        if blender { funciones = funciones | funciones_lampara(marcas) }
+        // El panel no usa el radio y el punto no usa los lados. Aprovechamos
+        // esos huecos y conservamos la posición de la tabla del filtro.
+        let panel = l.tipo == .Rectangulo || l.tipo == .Elipse
+        let tipo = match l.tipo { .Punto => 0u32, .Foco => 1u32, .Sol => 2u32, .Rectangulo => 3u32, .Elipse => 4u32 }
         z.vec3(l.posicion)
-        z.f32(l.radio)
+        z.f32(if panel && (marcas & 512) != 0 { l.suavizado } else { l.radio })
         z.vec3(l.direccion.normalize_or_zero())
         z.f32(l.alcance)
         z.vec3(l.luz)
-        z.u32(match l.tipo { .Punto => 0u32, .Foco => 1u32, .Sol => 2u32, .Rectangulo => 3u32, .Elipse => 4u32 })
-        z.vec3(l.u)
+        z.u32(tipo | marcas)
+        z.vec3(if !panel && (marcas & 512) != 0 { math.Vec3.new(l.suavizado, l.u.y, l.u.z) } else { l.u })
         z.f32(l.borde)
         z.vec3(l.v)
         z.f32(if l.suave { -l.transicion } else { l.transicion })
     }
+    funciones
 }

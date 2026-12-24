@@ -124,6 +124,15 @@ pub fn Patron.numero(p: Patron) -> u32 {
 @derive(Copy, Eq)
 pub enum Alfa { Opaco, Mezcla, Recorte }
 
+/// Una tarjeta de luz de una sola cara deja pasar los rayos por la otra.
+@derive(Copy, Eq)
+pub enum CaraEmisora { Ambas, Frente, Dorso }
+
+/// Con qué se busca el color en `mapa_emision`: las UV, la dirección del reflejo o la de quien mira. En las dos últimas, la imagen es un
+/// cielo entero: `u` da la vuelta y `v` va de arriba (0) abajo (1).
+@derive(Copy, Eq)
+pub enum CoordenadasEmision { Uv, Reflejo, Incidente }
+
 @derive(Copy)
 pub struct Material {
     /// En una malla de hebras la fibra describe el material completo.
@@ -177,6 +186,9 @@ pub struct Material {
     /// Color y emisión se leen en sRGB y se multiplican por base y emision en luz lineal.
     pub mapa_base: Textura = Textura {}
     pub mapa_emision: Textura = Textura {}
+    /// Estas dos necesitan los programas de `Shaders.lee_para`.
+    pub cara_emisora: CaraEmisora = .Ambas
+    pub direccion_emision: CoordenadasEmision = .Uv
     /// Datos lineales. Verde multiplica la rugosidad y azul el metal, como en glTF.
     pub mapa_metal_rugosidad: Textura = Textura {}
     /// Normal en espacio tangente. Rojo hacia +U y verde hacia la primera fila (−V).
@@ -189,7 +201,7 @@ pub struct Material {
     pub escala_normal_barniz: f32 = 1.0
 }
 
-pub fn Material.usa_alfa(m: Material) -> bool { m.alfa != .Opaco || m.opacidad < 1.0 }
+pub fn Material.usa_alfa(m: Material) -> bool { m.alfa != .Opaco || m.opacidad < 1.0 || m.cara_emisora != .Ambas }
 pub fn Material.transparente(m: Material) -> bool { m.fino || m.llama || m.sin_sombra || m.usa_alfa() }
 pub fn Material.con_texturas(m: Material) -> bool {
     m.mapa_base.imagen != 0 || m.mapa_emision.imagen != 0 || m.mapa_metal_rugosidad.imagen != 0 || m.mapa_normal.imagen != 0 ||

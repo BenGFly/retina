@@ -73,6 +73,12 @@ shaders() {
   # The path tracer again, for the ray tracing pipeline, without and with reordering.
   shader trazador_rayos trazador -S rgen -DRAYOS
   shader trazador_ser trazador -S rgen -DRAYOS -DSER
+  # And the programs that also read the lights of Blender.
+  shader trazador_luces trazador -DLUCES_BLENDER
+  shader trazador_rayos_luces trazador -DLUCES_BLENDER -S rgen -DRAYOS
+  shader trazador_ser_luces trazador -DLUCES_BLENDER -S rgen -DRAYOS -DSER
+  shader fotones_luces fotones -DLUCES_BLENDER
+  shader movimiento_luces movimiento -DLUCES_BLENDER
   rm -r "$OUT"
   return $bad
 }

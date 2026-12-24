@@ -97,8 +97,17 @@ float peso_luz(float p, float q) {
   return 1. / (1. + r * r);
 }
 
+#ifdef LUCES_BLENDER
+#include "lamparas_blender.glsl"
+#endif
+
 vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf) {
   vec3 q = l.p - p;
+#ifdef LUCES_BLENDER
+  uint marcas = l.tipo;
+  if (L_FUNCIONES != 1u) l.tipo &= L_TIPO;
+  if (es_disco(marcas, l.radio)) return golpe_disco(l, marcas, q, d, limite, pdf);
+#endif
   if (l.tipo >= 3u) {
     float c = -dot(l.eje, d), area = area_lampara(l);
     if (c <= 0. || area <= 0.) return vec3(0.);
@@ -108,6 +117,9 @@ vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf) {
     vec3 n = cross(l.u, l.v);
     vec2 a = vec2(dot(cross(x, l.v), n), dot(cross(l.u, x), n)) / dot(n, n);
     if (l.tipo == 4u ? dot(a, a) > .25 : max(abs(a.x), abs(a.y)) > .5) return vec3(0.);
+#ifdef LUCES_BLENDER
+    if (L_CAIDA) l.luz *= caida_lampara(l, marcas, t);
+#endif
     return l.luz * (peso_luz(pdf, t * t / (c * area)) / (PI * area));
   }
   if (l.radio <= 0.) return vec3(0.);
@@ -118,13 +130,28 @@ vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf) {
   }
   float t = distancia_bola(q, d, l.radio);
   if (t <= 0. || t >= limite) return vec3(0.);
+#ifdef LUCES_BLENDER
+  if (L_CAIDA) l.luz *= caida_lampara(l, marcas, t);
+#endif
   float d2 = dot(q,q), r2 = l.radio * l.radio;
   float ancho = d2 <= r2 ? 2. : ancho_cono(r2 / d2);
   return l.luz * (apertura(l, d, d2) * peso_luz(pdf, 1. / (2. * PI * ancho)) / (PI * r2));
 }
 
+#ifdef LUCES_BLENDER
+vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, bool camara) {
+  vec3 suma = vec3(0.);
+  for (uint i = 0u; i < T_.n_lamparas; ++i) {
+    LamparaG l = lampara(i);
+    if (L_VISIBLES && camara ? (l.tipo & L_CAMARA) == 0u : L_DIRECTAS && (l.tipo & L_SIN_MIS) != 0u) continue;
+    suma += golpe_lampara(l, p, d, limite, pdf);
+  }
+  return suma;
+}
+#else
 vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf) {
   vec3 suma = vec3(0.);
   for (uint i = 0u; i < T_.n_lamparas; ++i) suma += golpe_lampara(lampara(i), p, d, limite, pdf);
   return suma;
 }
+#endif

@@ -10,6 +10,15 @@ float altura(uint pat, vec3 p) {
   if (pat == 4u) return fbm(p * 3., 3) + .15 * ruido(p * 40.);
   return fbm(p, 4);
 }
+#ifdef LUCES_BLENDER
+// Coordenadas Reflection de Cycles (Apache-2.0, Copyright 2011-2022 Blender
+// Foundation). Véase THIRD_PARTY.md. La ficha pasa de (X,Y,Z) a (X,Z,-Y).
+vec2 direccion_emision(uint marcas, vec3 n, vec3 d) {
+  vec3 r = (marcas & M_REFLEJO) != 0u ? reflect(d, n) : -d;
+  float a = dot(r.xz, r.xz) > 0. ? atan(-r.z, r.x) : 0.;
+  return vec2(.5 + a / (2. * PI), acos(clamp(r.y, -1., 1.)) / PI);
+}
+#endif
 Sup superficie(Golpe g, vec3 d) {
   Mat m = Mats(T_.mats).d[g.mat];
   Sup s; s.base = m.base; s.emision = m.emision; s.rug = m.rugosidad; s.metal = m.metal; s.trans = m.transmision; s.sss = m.sss;
@@ -65,7 +74,15 @@ Sup superficie(Golpe g, vec3 d) {
     gr = g.o2w * gr * m.relieve;
     s.n = normalize(s.n - (gr - s.n * dot(gr, s.n)));
   }
-  if (CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) aplica_mapas(s, mapas_de(g.mat), g);
+  if (CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
+#ifdef LUCES_BLENDER
+    if (CON_EMISION_MAPA && (m.marcas & (M_REFLEJO | M_INCIDENTE)) != 0u) {
+      g.tex = direccion_emision(m.marcas, g.ns, d);
+      g.huella_tex = vec2(0.);
+    }
+#endif
+    aplica_mapas(s, mapas_de(g.mat), g);
+  }
   if (CON_SUELO && m.patron == 15u) mosca(s, g, d);   // retoca lo que traen las imágenes
   return s;
 }
@@ -74,6 +91,10 @@ Sup superficie(Golpe g, vec3 d) {
 vec3 emision_fuente(uint mat, vec2 uv, vec3 nl, vec3 d) {
   mat &= ~MUESTRA_LUZ;
   Mat m = Mats(T_.mats).d[mat];
+#ifdef LUCES_BLENDER
+  if (CON_ALFA && (m.marcas & M_UNA_CARA) != 0u &&
+      (dot(nl, d) > 0.) != ((m.marcas & M_DORSO) != 0u)) return vec3(0.);
+#endif
   vec3 E = m.emision;
   if (CON_FINO_LLAMA && m.patron == 9u) {
     float v = uv.y, c = abs(dot(nl, d));
@@ -83,6 +104,9 @@ vec3 emision_fuente(uint mat, vec2 uv, vec3 nl, vec3 d) {
   }
   if (CON_EMISION_MAPA && CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
     Mapas t = mapas_de(mat);
+#ifdef LUCES_BLENDER
+    if ((m.marcas & (M_REFLEJO | M_INCIDENTE)) != 0u) uv = direccion_emision(m.marcas, nl, d);
+#endif
     if (t.emision != 0ul) E *= emision_mapa(t, uv, vec2(0.));
   }
   return E;

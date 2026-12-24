@@ -3,6 +3,7 @@ namespace motor
 
 /// Los programas de la gráfica ya compilados (`shaders.ps1`).
 pub struct Shaders {
+    luces_blender: bool = false
     trazador: Vec<u8>
     rayos: Vec<u8> = []
     ser: Vec<u8> = []
@@ -18,21 +19,29 @@ pub struct Shaders {
 }
 
 pub fn Shaders.lee(carpeta: str) -> Shaders needs { std.sys.Fs } fails { std.sys.IoError } {
+    Shaders.lee_para(carpeta, false)?
+}
+
+/// Con `luces`, lee los programas que entienden las luces de Blender. `Escena.luces_blender` dice si la escena los necesita: en las
+/// demás, los de siempre dan la misma imagen.
+pub fn Shaders.lee_para(carpeta: str, luces: bool) -> Shaders needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = if luces { "_luces" } else { "" }
     Shaders {
-        trazador: std.sys.Fs.read("$carpeta/trazador.spv")?
+        luces_blender: luces
+        trazador: std.sys.Fs.read("$carpeta/trazador${s}.spv")?
         // Un paquete de cálculo no necesita los generadores de rayos.
         // Si falta el elegido, programas_para falla con el nombre del archivo.
-        rayos: std.sys.Fs.read("$carpeta/trazador_rayos.spv") ?? []
-        ser: std.sys.Fs.read("$carpeta/trazador_ser.spv") ?? []
+        rayos: std.sys.Fs.read("$carpeta/trazador_rayos${s}.spv") ?? []
+        ser: std.sys.Fs.read("$carpeta/trazador_ser${s}.spv") ?? []
         piel: std.sys.Fs.read("$carpeta/piel.spv")?
         revelado: std.sys.Fs.read("$carpeta/revelado.spv")?
-        movimiento: std.sys.Fs.read("$carpeta/movimiento.spv")?
+        movimiento: std.sys.Fs.read("$carpeta/movimiento${s}.spv")?
         estabiliza: std.sys.Fs.read("$carpeta/estabiliza.spv")?
         reparte: std.sys.Fs.read("$carpeta/reparte.spv") ?? []
         ruleta: std.sys.Fs.read("$carpeta/ruleta.spv") ?? []
         guia: std.sys.Fs.read("$carpeta/guia.spv") ?? []
         cache: std.sys.Fs.read("$carpeta/cache.spv") ?? []
-        fotones: std.sys.Fs.read("$carpeta/fotones.spv") ?? []
+        fotones: std.sys.Fs.read("$carpeta/fotones${s}.spv") ?? []
     }
 }
 
@@ -59,10 +68,11 @@ priv fn corresponde(b: [u8], camino: motor.gpu.Camino) -> bool {
 
 // Solo se guarda el trazador efectivo para adaptar la escena o calcular su clave.
 priv fn programas_para(spv: Shaders, camino: motor.gpu.Camino, archivar: bool) -> Shaders fails { motor.gpu.Error } {
+    let s = if spv.luces_blender { "_luces" } else { "" }
     let (archivo, codigo) = match camino {
-        .Calculo => ("trazador.spv", spv.trazador.clone())
-        .Rayos => ("trazador_rayos.spv", spv.rayos.clone())
-        .Ser => ("trazador_ser.spv", spv.ser.clone())
+        .Calculo => ("trazador${s}.spv", spv.trazador.clone())
+        .Rayos => ("trazador_rayos${s}.spv", spv.rayos.clone())
+        .Ser => ("trazador_ser${s}.spv", spv.ser.clone())
         .Automatico => { fail motor.gpu.Error { donde: "no se eligió el trazador al abrir la gráfica", codigo: 0 } }
     }
     if codigo.len() == 0 {
@@ -71,7 +81,8 @@ priv fn programas_para(spv: Shaders, camino: motor.gpu.Camino, archivar: bool) -
     if !corresponde(codigo.view_of(), camino) {
         fail motor.gpu.Error { donde: "$archivo no corresponde al camino ${camino.nombre()}. Recompila con ./shaders.ps1", codigo: 0 }
     }
-    Shaders { trazador: move codigo, movimiento: spv.movimiento.clone(), piel: if archivar { spv.piel.clone() } else { [] }, revelado: [], estabiliza: [] }
+    Shaders { luces_blender: spv.luces_blender, trazador: move codigo, movimiento: spv.movimiento.clone()
+        piel: if archivar { spv.piel.clone() } else { [] }, revelado: [], estabiliza: [] }
 }
 
 // Mismos bits que en geometria.glsl.
@@ -180,7 +191,7 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
     let t0 = std.perf.now_ns()
     let todas = r.r.opciones | faltan
     r.g.termina_envios()?
-    let nuevo = trazador_de(mut r.g, r.spv, todas)?
+    let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
     let movimiento = if r.estable.movimiento.activa() {
         r.g.tuberia_con_curvas(r.spv.movimiento, todas, r.g.barridas) catch { err => {
             r.g.suelta_tuberia(nuevo)
@@ -206,8 +217,21 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
 }
 
 /// El trazador que mejor le va a esta gráfica.
-priv fn trazador_de(mut g: motor.gpu.Gpu, spv: Shaders, opciones: u32) -> motor.gpu.Tuberia
+priv fn trazador_de(mut g: motor.gpu.Gpu, spv: Shaders, opciones: u32, lamparas: u32) -> motor.gpu.Tuberia
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    if g.camino != .Calculo { return g.tuberia_rayos(spv.trazador, opciones, g.barridas)? }
-    g.tuberia_con_curvas(spv.trazador, opciones, g.barridas)?
+    if g.camino != .Calculo { return g.tuberia_rayos(spv.trazador, opciones, g.barridas, lamparas)? }
+    g.tuberia_con_curvas(spv.trazador, opciones, g.barridas, lamparas)?
+}
+
+// Una pose puede encender por primera vez la visibilidad a cámara o cambiar
+// de disco a esfera. Conservamos las funciones ya activas en las demás poses.
+priv fn amplia_lamparas(mut r: Render, nuevas: u32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let todas = r.r.lamparas | nuevas
+    if todas == r.r.lamparas { return }
+    r.g.termina_envios()?
+    let nuevo = trazador_de(mut r.g, r.spv, r.r.opciones, todas)?
+    r.g.suelta_tuberia(r.trazador)
+    r.trazador = nuevo
+    r.r.lamparas = todas
 }

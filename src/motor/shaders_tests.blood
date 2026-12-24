@@ -51,5 +51,23 @@ test "falta un generador o se copió el de cálculo en su lugar" {
     let cambiado = try { let _ = programas_para(spv, .Rayos, false)?; false } catch {
         motor.gpu.Error { donde, .. } => donde.contains("trazador_rayos.spv")
     }
-    assert ausente && cambiado
+    spv.luces_blender = true
+    let de_blender = try { let _ = programas_para(spv, .Ser, false)?; false } catch {
+        motor.gpu.Error { donde, .. } => donde.contains("trazador_ser_luces.spv")
+    }
+    assert ausente && cambiado && de_blender
+}
+
+test "los programas con luces de Blender solo se leen si se piden" {
+    provide { std.sys.MemFs } {
+        let nombres = ["trazador", "trazador_luces", "movimiento", "movimiento_luces", "piel", "revelado", "estabiliza"]
+        for i in 0..nombres.len() {
+            let b: Vec<u8> = [i.to_u8()]
+            std.sys.Fs.write_atomic("/${nombres[i]}.spv", b.view_of())?
+        }
+        let comun = Shaders.lee("/")?
+        let especial = Shaders.lee_para("/", true)?
+        assert !comun.luces_blender && comun.trazador[0] == 0 && comun.movimiento[0] == 2
+        assert especial.luces_blender && especial.trazador[0] == 1 && especial.movimiento[0] == 3 && especial.piel[0] == 4
+    }
 }

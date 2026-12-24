@@ -77,7 +77,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[cara].huesos = [math.Transform.IDENTITY]
     for i in 1..e.objetos.len() { e.objetos[i].visible = false }
     let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 64, rebotes: 0, limpiar: false, validar: true }
-    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee_para("shaders", true)?)?
     defer r.cierra()
     let mal: u8 = 0
     for n in [1u64, 3] {
@@ -90,6 +90,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[0].en_camara = false
     mal += mira("una capa oculta a la cámara", centro(mut r, mut e)?, 0.25, 0.0001)?
     e.objetos[0].en_camara = true
+    for i in 1..3 { e.objetos[i].visible = false }
+    e.materiales[0].opacidad = 1.0
+    e.materiales[0].cara_emisora = .Frente
+    mal += mira("tarjeta de frente", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.materiales[0].cara_emisora = .Dorso
+    mal += mira("transparencia por la cara opuesta", centro(mut r, mut e)?, 1.0, 0.0001)?
+    e.materiales[0] = negro_mate
     for i in 0..3 { e.objetos[i].visible = false }
     e.objetos[velo].visible = true
     mal += mira("factor × vértice × mapa", centro(mut r, mut e)?, 1.0 - 0.25 * 128.0 / 255.0, 0.001)?
@@ -153,6 +160,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let fija = centro(mut r, mut e)?
     assert fija > 0.1
     mal += mira("alfa de la fuente directa", fuente, fija, 0.0001)?
+    e.materiales[combinado.to_u64()].cara_emisora = .Frente
+    mal += mira("la tarjeta no ilumina por detrás", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.materiales[combinado.to_u64()].cara_emisora = .Dorso
+    mal += mira("emisión trasera", centro(mut r, mut e)?, fija, 0.0001)?
+    e.objetos[velo].t = sitio(0.0, 5.0, 9.0).mul(math.Transform.from_scale(v3(-1.0, 1.0, 1.0)))
+    mal += mira("emisión trasera con escala reflejada", centro(mut r, mut e)?, fija, 0.002)?
+    e.objetos[velo].t = sitio(0.0, 5.0, 9.0)
+    e.materiales[combinado.to_u64()].cara_emisora = .Ambas
     r.a.rebotes = 1
     let limpia = centro(mut r, mut e)?
     assert limpia > 0.1

@@ -125,6 +125,9 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       reorderThreadEXT(clase, 6u); }
 #endif
     bool al_cielo = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; float largo = al_cielo ? 1e6 : rayQueryGetIntersectionTEXT(q, true);
+#ifdef LUCES_BLENDER
+    if (L_TOPES) g_rebote_luz = reb;
+#endif
     if (CON_CACHE) huella += largo * abre;
     if (CON_HUMO) {
       HumoG h; float t = -1.; if (CON_CAJAS) { if (fin) T *= cruza_humo(o, d, largo); else t = choca_humo(o, d, largo, h); }
@@ -140,8 +143,13 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
         continue;
       }
     }
+#ifdef LUCES_BLENDER
+    if (CON_LAMPARAS && (L_VISIBLES || !(recto && reb == 0u)) && caustica != 2u) {
+      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, L_VISIBLES && recto && reb == 0u);
+#else
     if (CON_LAMPARAS && !(recto && reb == 0u) && caustica != 2u) {
       vec3 luz = T * reflejo_lamparas(o, d, largo, pdf);
+#endif
       luz = recorta(luz, reb);
       L += luz;
     }

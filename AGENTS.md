@@ -86,7 +86,7 @@ The engine is split so several agents can work on it without touching the same f
 | GLB import | `glb`, `glb_json`, `glb_datos`, `glb_mallas`, `glb_materiales`, `glb_luces`, `glb_animacion`, `glb_tandas` (how much is read at once) |
 | GLB export | `saca_glb` and `saca_glb_*` |
 | Live session | `abierto`, `ordenes`, `cambios`, `zona`, `capturas`, `guardado`, `clave` |
-| Light on the GPU | `shaders/trazador.comp` (the path of a ray) and its parts: `azar`, `geometria`, `cielo`, `lamparas`, `reflejo`, `luz_directa`, `piel_luz`, `volumen`, `cache` (light shared between rays), `fotones` (caustics) |
+| Light on the GPU | `shaders/trazador.comp` (the path of a ray) and its parts: `azar`, `geometria`, `cielo`, `lamparas`, `lamparas_blender` (settings of the lights of Blender, only in the programs that end in `_luces`), `reflejo`, `luz_directa`, `piel_luz`, `volumen`, `cache` (light shared between rays), `fotones` (caustics) |
 | Materials on the GPU | `shaders/materiales/`: `base` (shared), `patrones` (dispatch), one file per special material |
 
 The structures in `shaders/comun.glsl` and what `instante.blood` writes follow the same order: change both or neither. `movimiento.spv` and `estabiliza.spv` always travel together.

@@ -144,30 +144,34 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.tuberia_con_curvas(spirv, opciones, false, propia)?
 }
 
+// Cálculo y rayos leen las mismas constantes en el trazador.
+priv fn constantes_programa(mut z: motor.nativo.Zona, opciones: u32, propia: u32) -> u64 needs { std.Unsafe } {
+    if opciones == 0 && propia == 0 { return 0 }
+    let cuantas = if propia != 0 { 2u32 } else { 1u32 }
+    let dato = z.alinea(4)
+    z.u32(opciones)
+    z.u32(propia)
+    let campo = z.alinea(8)
+    for i in 0..cuantas {
+        z.u32(i) // constantID
+        z.u32(4 * i) // offset
+        z.u64(4) // sizeof(uint32_t)
+    }
+    let especializacion = z.alinea(8)
+    z.u32(cuantas)
+    z.u64(campo)
+    z.u64(4 * cuantas.to_u64())
+    z.u64(dato)
+    especializacion
+}
+
 pub fn Gpu.tuberia_con_curvas(mut g: Gpu, spirv: [u8], opciones: u32, barridas: bool, propia: u32 = 0) -> Tuberia
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let modulo = modulo_de(mut g, spirv)?
     defer suelta_modulo(g, modulo)
     let sal = g.z.ceros(8)
     let entrada = g.z.texto("main")
-    let especializacion: u64 = 0
-    if opciones != 0 || propia != 0 {
-        let cuantas = if propia != 0 { 2u32 } else { 1u32 }
-        let dato = g.z.alinea(4)
-        g.z.u32(opciones)
-        g.z.u32(propia)
-        let campo = g.z.alinea(8)
-        for i in 0..cuantas {
-            g.z.u32(i) // constantID
-            g.z.u32(4 * i) // offset
-            g.z.u64(4) // sizeof(uint32_t)
-        }
-        especializacion = g.z.alinea(8)
-        g.z.u32(cuantas)
-        g.z.u64(campo)
-        g.z.u64(4 * cuantas.to_u64())
-        g.z.u64(dato)
-    }
+    let especializacion = constantes_programa(mut g.z, opciones, propia)
     let anterior: u64 = 0
     if barridas {
         anterior = g.z.st(ST_BANDERAS2, 0)
