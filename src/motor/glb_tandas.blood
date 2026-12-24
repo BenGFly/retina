@@ -1,0 +1,49 @@
+// Cuánto trabajo del GLB se hace a la vez. Un archivo de pocos kilobytes puede declarar mallas y fotos enormes:
+// leerlas todas a la vez multiplicaría la memoria por el número de hilos.
+namespace motor.glb
+
+/// Memoria que puede pedir una tanda: dieciséis veces el archivo, y nunca menos de 256 MiB.
+priv fn tope_tanda(archivo: u64) -> u64 { std.num.max(256 * 1048576, archivo * 16) }
+
+/// Fin de la tanda que empieza en `desde`. Siempre entra una pieza, aunque ella sola pase del tope.
+priv fn fin_tanda(costes: [u64], desde: u64, tope: u64) -> u64 {
+    let suma = costes[desde]
+    let fin = desde + 1
+    while fin < costes.len() && suma + costes[fin] <= tope {
+        suma += costes[fin]
+        fin += 1
+    }
+    fin
+}
+
+priv fn bytes_acceso(d: Datos, k: Option<u64>) -> u64 {
+    let .Some(i) = k else { return 0 }
+    if i >= d.accesos.len() { return 0 }
+    let n = componentes(d.accesos[i].forma)
+    // Por encima de este tamaño, sitio() lo rechaza sin reservar nada.
+    if n == 0 || d.accesos[i].count > 0x1000_0000 / n { return 0 }
+    d.accesos[i].count * n * 4
+}
+
+/// Memoria que pide leer una primitiva, contando lo que se tira al acabar. Vale lo que declara el archivo, sea verdad o no.
+priv fn bytes_parte(d: Datos, p: JParte) -> u64 {
+    let a = p.attributes
+    let pos = bytes_acceso(d, a.p)
+    let n = pos / 12
+    let indices = bytes_acceso(d, p.indices)
+    // 32 bytes del vértice terminado y 8 de su color o su UV antes de montarlo
+    let suma = pos + n * 40 + bytes_acceso(d, a.n) + bytes_acceso(d, a.c) + bytes_acceso(d, a.uv) + bytes_acceso(d, a.j) + bytes_acceso(d, a.w) + bytes_acceso(d, a.radio)
+    suma += if (p.mode ?? 4) == 4 { indices } else { indices * 4 }
+    // Posición y normal de cada forma, y las dos juntas en 12 bytes
+    if p.targets is .Some(formas) { suma += formas.len() * n * 36 }
+    suma
+}
+
+/// Memoria que pide descodificar una foto. Si la cabecera no dice el tamaño, llena ella sola la tanda.
+priv fn bytes_foto(d: Datos, foto: JImagen, tope: u64) -> u64 {
+    let .Some(k) = foto.vista else { return tope }
+    let inicio = inicio_vista(d, k) catch { Error { .. } => return 0 }
+    let .Some(c) = image.probe(d.b.view_of()[inicio..inicio + d.vistas[k].largo], image.Caps.default()) else { return tope }
+    // Los píxeles y, antes, los mismos datos sin comprimir
+    c.w.to_u64() * c.h.to_u64() * 8
+}

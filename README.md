@@ -155,6 +155,12 @@ python benchmark/feria.py corre before
 python benchmark/feria.py compara before after
 ```
 
+[`benchmark/carga.py`](benchmark/carga.py) compares how long two versions take to open a GLB, and checks that the picture is the same:
+
+```sh
+python benchmark/carga.py 5 ../before . scene.glb --imagen
+```
+
 ## Run it
 
 You need Blood 0.0.19, Clang 16 or newer, the Vulkan SDK, [Open Image Denoise](https://www.openimagedenoise.org/) 2.5 and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.

@@ -1,0 +1,72 @@
+/// Las tandas, contra archivos de pocos bytes que declaran mallas y fotos enormes.
+namespace motor.glb
+
+priv fn declara(move accesos: Vec<JAcceso>) -> Datos { Datos { cuantiza: false, b: [], bin: 0, largo: 0, accesos, vistas: [] } }
+
+priv fn sin_datos(count: u64, move forma: str) -> JAcceso { JAcceso { vista: .None, salto: .None, numero: 5126, count, forma, normalized: .None, sparse: .None } }
+
+priv fn puntos(p: u64) -> JParte {
+    let a = JAtributos { p: .Some(p), n: .None, c: .None, uv: .None, j: .None, w: .None, radio: .None }
+    JParte { attributes: a, indices: .None, material: .None, targets: .None, mode: .None }
+}
+
+priv fn mayor_tanda(costes: Vec<u64>, tope: u64) -> u64 {
+    let mayor: u64 = 0
+    let ini: u64 = 0
+    while ini < costes.len() {
+        let fin = fin_tanda(costes.view_of(), ini, tope)
+        assert fin > ini
+        let suma: u64 = 0
+        for i in ini..fin { suma += costes[i] }
+        mayor = std.num.max(mayor, suma)
+        ini = fin
+    }
+    assert ini == costes.len()
+    mayor
+}
+
+test "las tandas llevan todas las piezas, no pasan del tope y la que no cabe va sola" {
+    let c: Vec<u64> = [3, 4, 3, 1, 20, 1, 9, 1]
+    let v = c.view_of()
+    assert fin_tanda(v, 0, 10) == 3 && fin_tanda(v, 3, 10) == 4 && fin_tanda(v, 4, 10) == 5 && fin_tanda(v, 5, 10) == 7 && fin_tanda(v, 7, 10) == 8
+    assert mayor_tanda(c, 10) == 20 && mayor_tanda([1, 2, 3], 10) == 6
+}
+
+test "un GLB de dos kilobytes con 24 mallas de dos millones de vértices no las reserva a la vez" {
+    let d = declara(move [sin_datos(2_000_000, "VEC3")])
+    let costes: Vec<u64> = []
+    let todo: u64 = 0
+    for _ in 0..24 {
+        costes.push(bytes_parte(d, puntos(0)))
+        todo += costes[0]
+    }
+    // 12 bytes por posición, 32 por vértice terminado y 8 por su color
+    assert costes[0] == 2_000_000 * 52
+    let tope = tope_tanda(2176)
+    assert todo > 4 * tope && mayor_tanda(costes, tope) <= tope
+}
+
+test "un archivo grande de verdad se lee entero a la vez" {
+    // 24 mallas de un millón de vértices con sus datos ocupan 288 MB
+    let costes: Vec<u64> = Vec.filled(24, 52_000_000)
+    assert fin_tanda(costes.view_of(), 0, tope_tanda(288_000_000)) == 24
+}
+
+test "un tamaño que se rechaza sin reservar no cuenta, ni un acceso que no existe" {
+    let d = declara(move [sin_datos(0xFFFF_FFFF_FFFF, "VEC3"), sin_datos(10, "RARA")])
+    assert bytes_parte(d, puntos(0)) == 0 && bytes_parte(d, puntos(1)) == 0 && bytes_parte(d, puntos(7)) == 0
+}
+
+test "las fotos cuentan por el tamaño de su cabecera y, si no se lee, llenan la tanda" {
+    let png = image.png_encode(image.Image { w: 3, h: 2, pixels: Vec.filled(24, 255) })?
+    let largo = png.len()
+    let vista = JVista { buffer: .None, target: .None, salto: .None, largo, paso: .None }
+    let d = Datos { cuantiza: false, b: png, bin: 0, largo, accesos: [], vistas: [vista] }
+    let foto = JImagen { vista: .Some(0), tipo: .None, uri: .None }
+    assert bytes_foto(d, foto, 999) == 3 * 2 * 8
+    d.b[1] = 0
+    assert bytes_foto(d, foto, 999) == 999
+    assert bytes_foto(d, JImagen { vista: .None, tipo: .None, uri: .Some("data:image/png;base64,") }, 999) == 999
+    // Una vista que no existe se rechaza antes de descodificar nada
+    assert bytes_foto(d, JImagen { vista: .Some(5), tipo: .None, uri: .None }, 999) == 0
+}

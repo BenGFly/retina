@@ -255,7 +255,7 @@ priv fn tubos(m: Malla) -> Malla needs { std.tasks.Tasks } {
             }
         }
     }
-    // Cuenta exacta de índices (6*6 por tramo + 6*3 por raíz + 6*3 por punta)
+    // Cada tramo lleva 36 índices, y 18 más si es raíz o punta: 48 bastan desde tres tramos por hebra
     let cap_idx = m.indices.len() * 48
     a.indices = Vec.with_capacity(cap_idx)
     for k in m.indices {

@@ -74,12 +74,20 @@ priv fn predescodifica_imagenes(d: Datos, jm: [JMaterial], mut im: Imagenes) nee
         if j.mapa_normal is .Some(b) { anota_foto(im, b, mut vistas, mut lista) }
     }
     if lista.len() <= 1 { return }
-    let res = std.tasks.par_map_dynamic(lista.view_of(), 1, { idx => try lee_foto(d, im.fotos[idx], idx) })
-    let k = lista.len()
-    while k > 0 {
-        k -= 1
-        let item = res.pop() catch { NotFound { .. } => break }
-        im.predec[lista[k]] = .Some(move item)
+    let tope = tope_tanda(d.b.len())
+    let costes: Vec<u64> = Vec.with_capacity(lista.len())
+    for i in lista { costes.push(bytes_foto(d, im.fotos[i], tope)) }
+    let ini: u64 = 0
+    while ini < lista.len() {
+        let fin = fin_tanda(costes.view_of(), ini, tope)
+        let res = std.tasks.par_map_dynamic(lista.view_of()[ini..fin], 1, { idx => try lee_foto(d, im.fotos[idx], idx) })
+        let k = fin
+        while k > ini {
+            k -= 1
+            let item = res.pop() catch { NotFound { .. } => break }
+            im.predec[lista[k]] = .Some(move item)
+        }
+        ini = fin
     }
 }
 

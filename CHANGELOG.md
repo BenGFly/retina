@@ -20,13 +20,14 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - GLB: lights and more materials are read, and a scene can be saved as GLB.
 - Compiled GPU programs are kept on disk, so a scene opens faster the second time. `RETINA_CACHE_TUBERIAS=0` turns it off.
 - Thirteen small scenes to measure noise, in [`src/cortos/ruidos`](src/cortos/ruidos).
+- [`cortos.carga`](src/cortos/carga.blood) measures how long a GLB takes to open, and [`benchmark/carga.py`](benchmark/carga.py) compares two versions.
 - Checks on every pull request, a pull request template and this file.
 
 ### Changed
 
 - With `exacto: true`, Retina gives neighbouring frames less weight when a glossy surface moves or turns. This reduces smearing on highlights. It misses motion confined to the reflected object and skips shadow-casting glass with transmission above 0.5. Normal mode keeps the previous weights.
-- Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.7 to 0.5 seconds, and a chess set with 33 textures from 8.1 to 2.9. The pictures are identical. Compiled programs are 16 to 32 % larger.
-- **Breaks films written in code:** `Render.nuevo`, `Glb.lee` and `Glb.abre` now need `std.tasks.Tasks`. In your `main`, change `provide { std.Unsafe }` to `provide { std.Unsafe, std.tasks.PoolTasks }`.
+- Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.7 to 0.5 seconds, and a chess set with 33 textures from 8.1 to 2.9. The pictures are identical. Compiled programs are 13 to 39 % larger.
+- **Breaks films written in code:** `Render.nuevo`, `Glb.lee` and `Glb.abre` now need `std.tasks.Tasks`. In your `main`, change `provide { std.Unsafe }` to `provide { std.Unsafe, std.tasks.PoolTasks }`. If you call `Glb.lee` or `Glb.abre` outside that block, wrap the call and its `catch` in `provide { std.tasks.PoolTasks } { … }`. Your own functions that call any of these must add `std.tasks.Tasks` to their `needs`.
 - Fast objects no longer look like a row of copies: each step inside the shutter fills its own stretch of the path. Their outer edges and shadows are clean too. Fur that moves very fast still shows copies.
 - The limit for bright bounced light goes from 12 to 100, and bounces from 6 to 12. Reflections and light through glass are brighter, with some more grain of their own.
 - Better choice of lamps when there are many.

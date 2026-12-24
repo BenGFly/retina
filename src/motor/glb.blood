@@ -216,18 +216,21 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
             tareas.push(TareaParte { malla: mi, parte: pi, mat_k: k, mat })
         }
     }
-    if tareas.len() > 1 {
-        let bloque = if tareas.len() > 512 { std.num.max(1u64, tareas.len() / 64) } else { 1 }
-        let hechas = std.tasks.par_map_dynamic(tareas.view_of(), bloque, { t =>
+    let costes: Vec<u64> = Vec.with_capacity(tareas.len())
+    for t in tareas { costes.push(bytes_parte(d, jmallas[t.malla].primitives[t.parte])) }
+    let tope = tope_tanda(d.b.len())
+    let ini: u64 = 0
+    while ini < tareas.len() {
+        let fin = fin_tanda(costes.view_of(), ini, tope)
+        let bloque = if fin - ini > 512 { (fin - ini) / 64 } else { 1 }
+        let hechas = std.tasks.par_map_dynamic(tareas.view_of()[ini..fin], bloque, { t =>
             try lee_parte(d, jmallas[t.malla].primitives[t.parte], e.materiales[t.mat.to_u64()], alfa_rugosidad)
         })
-        for ti in 0..tareas.len() {
+        for ti in ini..fin {
             let t = tareas[ti]
-            let item = std.mem.replace(mut hechas[ti], .Err(Error { que: "" }))
+            let item = std.mem.replace(mut hechas[ti - ini], .Err(Error { que: "" }))
             match move item {
-                .Ok(malla) => {
-                    sitios[t.malla].push((e.malla(move malla), t.mat))
-                }
+                .Ok(malla) => { sitios[t.malla].push((e.malla(move malla), t.mat)) }
                 .Err(Error { que }) => {
                     let nombre = jmallas[t.malla].name.clone() ?? "(sin nombre)"
                     let motivo = "$que (malla $nombre, material ${materiales[t.mat_k]})"
@@ -236,19 +239,7 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
                 }
             }
         }
-    } else if tareas.len() == 1 {
-        let t = tareas[0]
-        let p = jmallas[t.malla].primitives[t.parte]
-        let res = try lee_parte(d, p, e.materiales[t.mat.to_u64()], alfa_rugosidad)
-        match res {
-            .Ok(malla) => { sitios[t.malla].push((e.malla(move malla), t.mat)) }
-            .Err(Error { que }) => {
-                let nombre = jmallas[t.malla].name.clone() ?? "(sin nombre)"
-                let motivo = "$que (malla $nombre, material ${materiales[t.mat_k]})"
-                if !tolerante { fail Error { que: motivo } }
-                l.avisos.push("Se omite una primitiva: $motivo")
-            }
-        }
+        ini = fin
     }
     let piezas: Vec<Pieza> = []
     let camaras: Vec<CamaraGlb> = []

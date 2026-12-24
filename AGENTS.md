@@ -81,7 +81,7 @@ The engine is split so several agents can work on it without touching the same f
 | Scene, as a film sees it | `escena`, `formas` |
 | From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `crudos` |
 | Denoise, steady video, final colour | `limpia`, `estabiliza` (before and after denoising), `revela` |
-| GLB import | `glb`, `glb_json`, `glb_datos`, `glb_mallas`, `glb_materiales`, `glb_luces`, `glb_animacion` |
+| GLB import | `glb`, `glb_json`, `glb_datos`, `glb_mallas`, `glb_materiales`, `glb_luces`, `glb_animacion`, `glb_tandas` (how much is read at once) |
 | GLB export | `saca_glb` and `saca_glb_*` |
 | Live session | `abierto`, `ordenes`, `cambios`, `zona`, `capturas`, `guardado`, `clave` |
 | Light on the GPU | `shaders/trazador.comp` (the path of a ray) and its parts: `azar`, `geometria`, `cielo`, `lamparas`, `reflejo`, `luz_directa`, `piel_luz`, `volumen`, `cache` (light shared between rays), `fotones` (caustics) |

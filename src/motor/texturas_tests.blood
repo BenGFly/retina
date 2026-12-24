@@ -154,3 +154,29 @@ test "la pirámide y el empaquetado paralelo coinciden bit a bit en imágenes gr
         for i in 0..(128u64 * 128) { assert capa_d[out_n1 + i] == ref_d[off_d + i] }
     }
 }
+
+priv fn foto_azar(w: u32, h: u32, sin_rojo: bool) -> image.Image {
+    let px: Vec<u8> = []
+    let z: u32 = w * 7919 + h * 104729 + 1
+    for i in 0..w.to_u64() * h.to_u64() * 4 {
+        z = z ^ (z << 13); z = z ^ (z >> 17); z = z ^ (z << 5)
+        px.push(if sin_rojo && i % 4 == 0 { 0 } else { (z & 255).to_u8() })
+    }
+    image.Image { w, h, pixels: px }
+}
+
+test "los niveles salen como con el código en serie de a8b18c8, también con lados impares" {
+    let h: u64 = 0xCBF29CE484222325
+    provide { std.tasks.PoolTasks } {
+        let srgb = tabla_srgb()
+        let lados: Vec<(u32, u32)> = [(1, 1), (1, 300), (5, 3), (257, 255), (640, 333), (1023, 7), (513, 1025)]
+        for par in lados {
+            let (w, alto) = par
+            for c in [(motor.gpu.COLOR_SRGB, false), (motor.gpu.DATOS_RGB, false), (motor.gpu.RUG_METAL, true)] {
+                let (formato, sin_rojo) = c
+                for x in empaqueta_capa(foto_azar(w, alto, sin_rojo), formato, srgb) { h = (h ^ x.to_u64()).wrapping_mul(0x100000001B3) }
+            }
+        }
+    }
+    assert h == 16783426524997708904
+}

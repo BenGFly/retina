@@ -177,3 +177,27 @@ test "los tubos paralelos coinciden bit a bit con el tramo en serie al cruzar bl
         }
     }
 }
+
+priv fn suma(h: u64, v: u32) -> u64 { (h ^ v.to_u64()).wrapping_mul(0x100000001B3) }
+
+test "los tubos salen como con el código en serie de a8b18c8, con hebras de 2, 7 y 1500 puntos" {
+    let h: u64 = 0xCBF29CE484222325
+    for largo in [2u32, 7, 1500] {
+        let m = Malla.vacia()
+        for s in 0..9000 / largo {
+            let pts: Vec<math.Vec3> = []
+            for k in 0..largo {
+                let y = if s % 3 == 0 { k.to_f32() * 0.125 } else { ((k * 3) % 8).to_f32() * 0.125 }
+                pts.push(math.Vec3.new(((k * 5 + s) % 16).to_f32() * 0.0625, y, ((k * k + s) % 32).to_f32() * 0.03125))
+            }
+            let _ = m.hebra(pts, 0.02, 0.005)
+        }
+        for i in 0..m.n_vertices() { m.huesos.push(i.to_u32()); m.pesos.push((i * 3).to_u32()) }
+        let a = provide { std.tasks.PoolTasks } { tubos(m) }
+        for x in a.vertices { h = suma(h, std.f32.to_bits(x)) }
+        for x in a.indices { h = suma(h, x) }
+        for x in a.huesos { h = suma(h, x) }
+        for x in a.pesos { h = suma(h, x) }
+    }
+    assert h == 1367062668172727347
+}
