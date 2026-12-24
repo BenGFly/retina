@@ -26,5 +26,6 @@ void main() {
     // normales: cofactores de la parte 3x3
     v.n = v.n.x * cross(vec3(a.y, b.y, c.y), vec3(a.z, b.z, c.z)) + v.n.y * cross(vec3(a.z, b.z, c.z), vec3(a.x, b.x, c.x)) + v.n.z * cross(vec3(a.x, b.x, c.x), vec3(a.y, b.y, c.y));
   }
-  v.n = normalize(v.n); Salida(pc.salida).d[i] = v;
+  if (any(notEqual(v.n, vec3(0.)))) v.n = normalize(v.n);
+  Salida(pc.salida).d[i] = v;
 }

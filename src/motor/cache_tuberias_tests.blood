@@ -1,0 +1,127 @@
+// Pruebas de CPU para el empaquetado, invalidación e integridad de la caché de tuberías en disco.
+namespace motor
+
+priv fn identidad_prueba() -> motor.gpu.IdentidadGpu {
+    motor.gpu.IdentidadGpu {
+        fabricante: 0x10DE
+        dispositivo: 0x1EB8
+        controlador: 0x9120_8000
+        uuid0: 0x1122_3344
+        uuid1: 0x5566_7788
+        uuid2: 0x99AA_BBCC
+        uuid3: 0xDDEE_FF00
+    }
+}
+
+priv fn shaders_prueba() -> Shaders {
+    Shaders {
+        trazador: [1u8, 2, 3, 4]
+        rayos: [5u8, 6, 7, 8]
+        ser: [9u8, 10, 11, 12]
+        piel: [13u8, 14]
+        revelado: [15u8, 16]
+        movimiento: [17u8, 18]
+        estabiliza: [19u8, 20]
+    }
+}
+
+test "cache de tuberias: ida y vuelta exacta y cabecera de 64 bytes" {
+    let id = identidad_prueba()
+    let clave = clave_shaders_tuberias(shaders_prueba(), .Rayos, false)
+    let datos: [u8; 7] = [0x20, 0x00, 0x00, 0x00, 0xAB, 0xCD, 0xEF]
+    let paq = empaqueta_cache_tuberias(id, clave, datos)
+    assert paq.len() == CAB_CACHE_TUB + 7
+    let .Some(out) = desempaqueta_cache_tuberias(paq.view_of(), id, clave) else { assert false }
+    assert out.len() == 7
+    for i in 0..7u64 { assert out[i] == datos[i] }
+}
+
+test "cache de tuberias: invalida al cambiar grafica, controlador, uuid o shaders" {
+    let id = identidad_prueba()
+    let spv = shaders_prueba()
+    let clave = clave_shaders_tuberias(spv, .Rayos, false)
+    let datos: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+    let paq = empaqueta_cache_tuberias(id, clave, datos)
+
+    // Cambia vendorID, deviceID, driverVersion o cualquiera de los 4 bloques del UUID
+    assert desempaqueta_cache_tuberias(paq.view_of(), motor.gpu.IdentidadGpu { fabricante: 0x1002, ..id }, clave).is_none()
+    assert desempaqueta_cache_tuberias(paq.view_of(), motor.gpu.IdentidadGpu { dispositivo: 0x2684, ..id }, clave).is_none()
+    assert desempaqueta_cache_tuberias(paq.view_of(), motor.gpu.IdentidadGpu { controlador: id.controlador + 1, ..id }, clave).is_none()
+    assert desempaqueta_cache_tuberias(paq.view_of(), motor.gpu.IdentidadGpu { uuid0: id.uuid0 ^ 1, ..id }, clave).is_none()
+    assert desempaqueta_cache_tuberias(paq.view_of(), motor.gpu.IdentidadGpu { uuid3: id.uuid3 ^ 1, ..id }, clave).is_none()
+
+    // Cambia un byte de cualquier shader, el camino o barridas
+    let spv2 = shaders_prueba()
+    spv2.rayos[2] = spv2.rayos[2] ^ 1
+    let clave2 = clave_shaders_tuberias(spv2, .Rayos, false)
+    assert clave2 != clave
+    assert desempaqueta_cache_tuberias(paq.view_of(), id, clave2).is_none()
+    assert clave_shaders_tuberias(spv, .Ser, false) != clave
+    assert clave_shaders_tuberias(spv, .Rayos, true) != clave
+}
+
+test "cache de tuberias: ignora archivos vacios, truncados o corrompidos" {
+    let id = identidad_prueba()
+    let clave = clave_shaders_tuberias(shaders_prueba(), .Calculo, false)
+    let datos: [u8; 16] = [10, 20, 30, 40, 50, 60, 70, 80, 1, 2, 3, 4, 5, 6, 7, 8]
+    let paq = empaqueta_cache_tuberias(id, clave, datos)
+
+    let vacio: [u8; 0] = []
+    assert desempaqueta_cache_tuberias(vacio, id, clave).is_none()
+    // Solo cabecera sin cuerpo
+    assert desempaqueta_cache_tuberias(paq.view_of()[0..CAB_CACHE_TUB], id, clave).is_none()
+    // Truncado a mitad del cuerpo
+    assert desempaqueta_cache_tuberias(paq.view_of()[0..paq.len() - 1], id, clave).is_none()
+    // Byte extra al final
+    let largo = paq.clone()
+    largo.push(0)
+    assert desempaqueta_cache_tuberias(largo.view_of(), id, clave).is_none()
+    // Magic alterado
+    let mal_magic = paq.clone()
+    mal_magic[0] = mal_magic[0] ^ 1
+    assert desempaqueta_cache_tuberias(mal_magic.view_of(), id, clave).is_none()
+    // Versión alterada
+    let mal_ver = paq.clone()
+    mal_ver[4] = 2
+    assert desempaqueta_cache_tuberias(mal_ver.view_of(), id, clave).is_none()
+    // Un solo bit volteado en el cuerpo de Vulkan
+    let corrupto = paq.clone()
+    corrupto[CAB_CACHE_TUB + 5] = corrupto[CAB_CACHE_TUB + 5] ^ 0x80
+    assert desempaqueta_cache_tuberias(corrupto.view_of(), id, clave).is_none()
+}
+
+test "cache de tuberias: carpeta por entorno y apagado explicito" {
+    assert carpeta_desde(.Some("0"), .Some("C:/App"), .None, .Some("/xdg"), .Some("/home/u"), false).is_none()
+    assert carpeta_desde(.Some("no"), .None, .None, .Some("/xdg"), .None, false).is_none()
+    assert carpeta_desde(.Some("false"), .None, .None, .None, .Some("/home/u"), false).is_none()
+    assert carpeta_desde(.Some("  "), .None, .None, .None, .Some("/home/u"), false).is_none()
+    let .Some(p1) = carpeta_desde(.Some("/mi/cache"), .None, .None, .None, .None, false) else { assert false }
+    assert p1 == "/mi/cache"
+    let .Some(p2) = carpeta_desde(.None, .None, .None, .Some("/xdg"), .Some("/home/u"), false) else { assert false }
+    assert p2.contains("/xdg") && p2.contains("tuberias")
+    let .Some(p3) = carpeta_desde(.None, .None, .None, .None, .Some("/home/u"), false) else { assert false }
+    assert p3.contains(".cache") && p3.contains("tuberias")
+    let .Some(p4) = carpeta_desde(.None, .Some("C:/Local"), .None, .None, .None, true) else { assert false }
+    assert p4.contains("Local") && p4.contains("tuberias")
+}
+
+test "cache de tuberias: escritura atomica y recuperacion sobre archivo danado" {
+    provide { std.sys.MemFs } {
+        let id = identidad_prueba()
+        let clave = clave_shaders_tuberias(shaders_prueba(), .Rayos, false)
+        let dir = "/cache/tuberias"
+        std.sys.Fs.make_dir_all(dir)?
+        let ruta = std.path.join(dir, nombre_cache_tuberias(id, .Rayos, false))
+        // Archivo dañado previo se rechaza limpiamente
+        std.sys.Fs.write_atomic(ruta, [0xDEu8, 0xAD, 0xBE, 0xEF])?
+        let roto = std.sys.Fs.read(ruta)?
+        assert desempaqueta_cache_tuberias(roto.view_of(), id, clave).is_none()
+        // Al reescribir de forma atómica con un paquete bueno, vuelve a leerse exacto
+        let buenos: [u8; 5] = [11, 22, 33, 44, 55]
+        let paq = empaqueta_cache_tuberias(id, clave, buenos)
+        std.sys.Fs.write_atomic(ruta, paq.view_of())?
+        let leido = std.sys.Fs.read(ruta)?
+        let .Some(out) = desempaqueta_cache_tuberias(leido.view_of(), id, clave) else { assert false }
+        assert out.len() == 5 && out[0] == 11 && out[4] == 55
+    }
+}

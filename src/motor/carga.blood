@@ -87,7 +87,7 @@ priv fn comprueba_uv(mat: Material, uv_aparte: bool) fails { motor.gpu.Error } {
 }
 
 pub fn Render.nuevo(pide: Ajustes, e: Escena, spv: Shaders) -> Render
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env } fails { motor.gpu.Error } {
     // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
     let detalle = std.num.clamp(pide.detalle, 1, 4)
     let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, ..pide }
@@ -112,6 +112,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     let g = motor.gpu.Gpu.abre_con_camino(a.validar, pelo && a.hebras != .Tubos, a.camino)?
     g.comprueba_tamano(a.ancho, a.alto)?
+    let cache_tub = abre_cache_disco(mut g, spv, a.cache_tuberias)
     let programas = programas_para(spv, g.camino, a.archivar)?
     if (opciones & IMAGENES) != 0 && a.filtro_imagenes != .Directo && !admite_capas(programas.trazador.view_of()) {
         fail motor.gpu.Error { donde: "trazador incompatible con el filtro de imágenes. Recompila con ./shaders.ps1", codigo: 0 }
@@ -256,7 +257,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if a.limpiar { limpiador = .Some(motor.limpia.Limpiador.abre(mut g, planos, a.ancho, a.alto)?) }
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
     let estable = prepara_estable(mut g, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
-    let render = Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, spv: move programas, crudos: [], imagen }
+    guarda_cache_disco(mut g, mut cache_tub)
+    let render = Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
     if a.archivar {
         render.claves = .Some(claves_de(e, render.spv, opciones))
         let cuantos = 2 * render.estable.radio.to_u32() + 1

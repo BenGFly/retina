@@ -77,6 +77,37 @@ test "las luces puntuales heredan la pose y se miden en unidades de Blender" {
     assert !g.camara(mut e, "otra") && cerca(e.camara.ojo.x, 2.0)
 }
 
+test "sin normales, tira y abanico conservan la orientación y las UV de cada esquina" {
+    let a = "{'bufferView':0,'componentType':5126,'count':4,'type':'VEC3'}"
+    let uv = "{'bufferView':0,'byteOffset':48,'componentType':5126,'count':4,'type':'VEC2'}"
+    let fan = "{'bufferView':0,'byteOffset':80,'componentType':5121,'count':4,'type':'SCALAR'}"
+    let atributos = "'attributes':{'POSITION':0,'TEXCOORD_0':1}"
+    let m = "{'primitives':[{$atributos,'mode':5},{$atributos,'indices':2,'mode':6}]}"
+    let j = "{'nodes':[{'mesh':0}],'meshes':[$m],'accessors':[$a,$uv,$fan],'bufferViews':[{'buffer':0,'byteLength':84}]}"
+    let b: Vec<u8> = []
+    mete(mut b, [0.0f32,0.0,0.0, 1.0,0.0,0.0, 0.0,1.0,0.0, 1.0,1.0,0.0])
+    mete(mut b, [0.0f32,0.0, 1.0,0.0, 0.0,1.0, 1.0,1.0])
+    mete_u32(mut b, 0x02030100)
+    let e = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(glb(std.text.replace(j, "'", "\""), b), mut e, false)?
+    assert e.mallas.len() == 2
+    for parte in e.mallas {
+        assert parte.n_vertices() == 4 && parte.n_triangulos() == 2 && parte.normales_planas()
+        for k in 0..2u64 {
+            let a = parte.punto(parte.indices[3*k].to_u64())
+            let b = parte.punto(parte.indices[3*k+1].to_u64())
+            let c = parte.punto(parte.indices[3*k+2].to_u64())
+            assert cerca(b.sub(a).cross(c.sub(a)).z, 1.0)
+        }
+        for i in 0..4u64 {
+            let p = parte.punto(i)
+            let q = parte.coordenadas(i)
+            assert cerca(p.x, q.x) && cerca(p.y, q.y)
+        }
+    }
+    assert e.mallas[0].indices[3] == 2 && e.mallas[1].indices[3] == 0
+}
+
 test "lee la malla, el material y la forma" {
     let e = motor.Escena.nueva()
     let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
@@ -87,6 +118,35 @@ test "lee la malla, el material y la forma" {
     assert (e.mallas[0].formas[7] & 0xFFFF) == 65536 - 16384
     let k = g.material("rojo") ?? 99
     assert k == 0 && cerca(e.materiales[k].rugosidad, 0.25) && cerca(e.materiales[k].metal, 0.0) && cerca(e.materiales[k].base.y, 0.0)
+}
+
+test "las curvas cúbicas respetan las tangentes por segundo y normalizan los giros" {
+    let texto = "{\"nodes\":[{\"name\":\"Camino\"}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"},{\"bufferView\":0,\"byteOffset\":8,\"componentType\":5126,\"count\":6,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":80,\"componentType\":5126,\"count\":6,\"type\":\"VEC4\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":176}],\"animations\":[{\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"translation\"}},{\"sampler\":1,\"target\":{\"node\":0,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":0,\"output\":1,\"interpolation\":\"CUBICSPLINE\"},{\"input\":0,\"output\":2,\"interpolation\":\"CUBICSPLINE\"}]}]}"
+    let bin: Vec<u8> = []
+    mete(mut bin, [0.0f32, 2.0])
+    // Posiciones 0 y 2, con tangente de salida 2. A mitad del tramo
+    // el término de la derivada añade 0,125 × 2 s × 2 m/s.
+    mete(mut bin, [0.0f32,0.0,0.0, 0.0,0.0,0.0, 2.0,0.0,0.0])
+    mete(mut bin, [0.0f32,0.0,0.0, 2.0,0.0,0.0, 0.0,0.0,0.0])
+    mete(mut bin, [0.0f32,0.0,0.0,0.0, 0.0,0.0,0.0,1.0, 0.0,0.0,0.0,0.0])
+    mete(mut bin, [0.0f32,0.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,0.0])
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(glb(texto, bin), mut e, false)?
+    g.pose(mut e, 1.0)
+    let p = g.sitio("Camino") ?? math.Transform.IDENTITY
+    assert cerca(p.translation.x, 1.5) && cerca(p.x_axis.y, 1.0) && cerca(p.x_axis.length(), 1.0)
+    g.pose(mut e, 10.0)
+    let q = g.sitio("Camino") ?? math.Transform.IDENTITY
+    assert cerca(q.translation.x, 2.0) && cerca(q.x_axis.x, -1.0)
+}
+
+test "una curva sin sus tangentes se descarta con el nombre del nodo" {
+    let texto = std.text.replace(JSON, "{\"input\":3,\"output\":4}", "{\"input\":3,\"output\":4,\"interpolation\":\"CUBICSPLINE\"}")
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.abre(archivo(texto), mut e)?
+    assert g.avisos.len() == 1 && g.avisos[0].contains("hijo")
+    g.pose(mut e, 0.5)
+    assert cerca(e.objetos[0].pesos_formas[0], 0.5)
 }
 
 test "a mitad de la animación todo está a medio camino" {

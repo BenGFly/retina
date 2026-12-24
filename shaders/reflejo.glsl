@@ -14,6 +14,47 @@ vec3 microcara(vec3 wo, float a, vec2 u) {  // normales visibles (Heitz 2018 / D
 
 // Luz que se pierde al no seguir los rebotes entre microcaras (ajuste numérico, error máximo del 5 %)
 float falta(float m, float r) { return clamp(r * r * ((4.5484 + m * (-14.7372 + m * (-4.3544 + m * (36.6339 + m * -22.3166)))) + r * ((-18.5726 + m * (95.4703 + m * (-94.5762 + m * (-25.8431 + m * 43.7039)))) + r * ((24.7141 + m * (-149.6453 + m * (215.8791 + m * (-71.4378 + m * -16.4274)))) + r * (-10.6595 + m * (71.2991 + m * (-121.4040 + m * (64.9681 + m * -6.5566))))))), 0., .7); }
+// Ajustes de las integrales de GGX de pruebas/horno.py. u resuelve el cambio
+// rápido a ras de superficie cuando el coseno es del orden de la rugosidad al cuadrado.
+float energia_ggx(float r, float u) {
+  float r2 = r*r, u2 = u*u;
+  float p0 = 0.24321751 + u2*(0.80410446 + u*(-2.5893523 + u*1.5412265));
+  float p1 = u2*(3.7876707 + u*(-8.7397552 + u*4.9967844));
+  float p2 = -2.3319132 + u*(-3.234179 + u*(11.161163 + u*-6.0677389));
+  float p3 = 12.167949 + u*-7.5224052;
+  float p = p0 + r*(p1 + r*(p2 + r*(p3 + r*(-13.806341 + r*(7.4890079 + u*6.5576881)))));
+  float q = 1. + 1.0776793*u2*u2*u2 + 3.4829511*r2*r2*r*u;
+  return 1. - clamp(u*p/q, 0., .7);
+}
+
+// Media de (F - F0)/(1 - F0) con normales visibles. Las salidas bajo la
+// superficie valen cero. El enmascaramiento se aplica aparte en energia_ggx.
+float fresnel_medio(float x, float v, float t) {
+  float t2 = t*t, t3 = t2*t, x2 = x*x;
+  float p0 = 0.26262771 + t*(-16.103803 + t2*(142.84719 + t*(-202.35668 + t2*79.059439)))
+           + v*(-6.7420953 + t*(13.219255 + t3*-29.807385) + v*(15.857637
+           + v*(-20.517787 + v*(14.790275 + t2*-24.997532 + v*t*11.966026))));
+  float p1 = t*(88.193735 + t*(-71.799007 + t*-95.925346)) + v*(62.91119 + v*(-37.975888 + v*v*v*-30.354891));
+  float p2 = t3*191.76922 + v*(-63.32686 + v*(78.30631 + v*67.005871));
+  float p = p0 + x*(p1 + x*(p2 + x*(120.43933 + x2*-62.177787)));
+  float q = 1. + x2*(v*(12.543168*t + 75.909789*v) + x*(27.983789 + 63.738071*t + 32.700414*x));
+  return clamp(x2*p/q, 0., 1.);
+}
+
+// Principled neutro de Cycles 5.3.1. La primera componente es el albedo
+// direccional de la capa. La segunda compensa los rebotes entre microcaras.
+vec2 capa_dielectrica(float r, float m, float eta, float t) {
+  float a = r*r, v = m + a, u = m/(v + .0001);
+  float x = 1. - sqrt(v/(v + sqrt(t)*(1.-t)*(1.-t) + .0001));
+  float E = energia_ggx(r, u);
+  float S = fresnel_medio(x, 1. - u, t);
+  float media = 1. / (1. + a*a*(4.9632424 + r*(-9.1404337 + r*(8.3568218 + r*-2.7366586))));
+  float f0 = t*t, f = max(f0, (eta - 1.) / (4.08567 + 1.00071*eta));
+  float multiple = f*media / (1. - f*(1. - media));
+  float total = E + (1. - E)*multiple;
+  return vec2(mix(f0, 1., S)*total, total/E);
+}
+
 // Pelusilla de las telas: un coseno deformado (Zeltner, Burley y Chiang 2022, el «microfiber» de Blender),
 // con los ajustes de MaterialX. `luz` es la parte de la luz que devuelve y `a`, `b`, la deformación.
 struct Pelusa { vec3 color; float a, b, resto; };
@@ -35,22 +76,38 @@ vec3 toma_pelusa(Pelusa p, vec3 o, vec2 u) {
   return vec3(t * w.x + vec2(-t.y, t.x) * w.y, w.z);
 }
 // Superficie opaca en su sistema local (n = z): pelusa + barniz + reflejo + difuso
-struct Capas { vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
+struct Capas { vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
 Capas capas(Sup s, float co) {
   Capas c; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = s.barniz;
   float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
-  float fa = falta(co, s.rug); c.mas = 1. + c.f0 * fa / (1. - fa);
-  // el reflejo guarda siempre un mínimo de reparto: en un material negro del todo saldrían pesos disparatados
-  float wc = c.bz * schlick(vec3(.04), co).x, ws = max(lum(schlick(c.f0, co)), 1e-3) * (1. - wc), wd = lum(c.dif) * (1. - wc), wh = CON_HOJA ? lum(c.pasa) * (1. - wc) : 0.;
-  // Con dos índices iguales no hay interfaz. Schlick, incluso partiendo
-  // de cero, inventaría un reflejo al mirar de canto. Cycles 5.3.1 omite
-  // esta capa (intern/cycles/kernel/svm/closure.h, 363-377, Apache-2.0).
-  if (EXACTO && s.ior == 1. && s.metal == 0. && all(equal(c.f0, vec3(0.)))) ws = 0.;
+  c.eta = 0.; c.albedo = 0.;
+  float wc = c.bz * schlick(vec3(.04), co).x, ws, resto = 1.;
+  if (EXACTO && s.metal == 0. && s.ior >= 1. && !(CON_SUELO && s.f0.x >= 0.)) {
+    // Si los índices coinciden no hay interfaz, tampoco de canto.
+    c.mas = vec3(1.);
+    if (s.ior > 1.) {
+      vec2 capa = capa_dielectrica(s.rug, co, s.ior, r);
+      c.eta = s.ior; c.albedo = capa.x; c.mas = vec3(capa.y);
+    }
+    ws = c.albedo;
+    resto = 1. - c.albedo;
+  } else {
+    float fa = falta(co, s.rug);
+    c.mas = 1. + c.f0 * fa / (1. - fa);
+    ws = max(lum(schlick(c.f0, co)), 1e-3);
+  }
+  ws *= 1. - wc;
+  float wd = lum(c.dif) * (1. - wc) * resto;
+  float wh = CON_HOJA ? lum(c.pasa) * (1. - wc) * resto : 0.;
   float t = max(wc + ws + wd + wh, 1e-6), k = 1.; c.pt = 0.;
   if (CON_TELA) { c.pelo = pelusa(s.tela, s.tela_rug, co); c.pt = lum(c.pelo.color); c.pt /= max(c.pt + c.pelo.resto * t, 1e-6); k = 1. - c.pt; }
   c.pc = k * wc / t; c.ps = k * ws / t; c.pd = k * wd / t; if (CON_HOJA) c.ph = k * wh / t; return c;
 }
-vec3 reflejo_base(Capas c, float co) { return EXACTO && c.ps == 0. ? vec3(0.) : schlick(c.f0, co); }
+// También lo usan la ruleta, las hojas y la dispersión bajo la piel.
+vec3 reflejo_base(Capas c, float co) {
+  if (EXACTO && c.eta > 0.) return vec3(c.albedo);
+  return EXACTO && c.ps == 0. ? vec3(0.) : schlick(c.f0, co);
+}
 // Devuelve color*coseno; `pd` queda con la probabilidad de haber elegido esa dirección
 vec3 evalua(Capas c, vec3 o, vec3 i, float sin_difuso, out float pdf) {
   pdf = 0.;
@@ -59,13 +116,16 @@ vec3 evalua(Capas c, vec3 o, vec3 i, float sin_difuso, out float pdf) {
   if (i.z <= 0. || o.z <= 0.) return vec3(0.);
   vec3 h = normalize(o + i); float oh = max(dot(o, h), 0.);
   float lo = lam(o.z, c.a), D = D_ggx(h.z, c.a), G2 = 1. / (1. + lo + lam(i.z, c.a));
-  vec3 F = reflejo_base(c, oh); float Fc = 0., bar = 0.;
+  // El reflejo usa la microcara. Al difuso le llega lo que deja pasar toda la capa.
+  vec3 capa = reflejo_base(c, oh);
+  vec3 F = EXACTO && c.eta > 0. ? max(c.f0, vec3(fresnel(min(oh, 1.), c.eta))) : capa;
+  float Fc = 0., bar = 0.;
   if (c.bz > 0.) {
     float lc = lam(o.z, c.ac), Dc = D_ggx(h.z, c.ac); Fc = c.bz * schlick(vec3(.04), oh).x;
     bar = Fc * Dc / (4. * o.z * (1. + lc + lam(i.z, c.ac))); pdf += c.pc * Dc / ((1. + lc) * 4. * o.z);
   }
   pdf += c.ps * D / ((1. + lo) * 4. * o.z) + c.pd * i.z / PI;
-  vec3 f = vec3(bar) + (1. - Fc) * (F * c.mas * D * G2 / (4. * o.z) + c.dif * (1. - F) * (1. - sin_difuso) * i.z / PI);
+  vec3 f = vec3(bar) + (1. - Fc) * (F * c.mas * D * G2 / (4. * o.z) + c.dif * (1. - capa) * (1. - sin_difuso) * i.z / PI);
   if (CON_TELA && c.pt > 0.) { float r = peina(c.pelo, o, i); f = f * c.pelo.resto + c.pelo.color * r; pdf += c.pt * r; }
   return f;
 }

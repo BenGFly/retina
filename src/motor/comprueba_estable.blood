@@ -78,7 +78,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 }
 
 priv fn prueba(ancho: u32, alto: u32, previos: u32) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
     std.sys.Stdio.write_out("Resolución ${ancho}×$alto, $previos vecinos antes de limpiar, validación de Vulkan activa\n")?
     let e = escena(ancho, alto)
     let spv = motor.Shaders.lee("shaders")?
@@ -129,10 +129,10 @@ priv fn columna(d: [u8], x: u64) -> f32 {
 
 // La arista falsa puede aparecer dos o tres columnas antes de la silueta geométrica.
 // En el centro cambia poco incluso si se endurece uno de los lados.
-priv fn pendiente_mayor(d: [u8]) -> f32 {
-    let a = columna(d, 87)
+priv fn pendiente_mayor(d: [u8], desde: u64 = 87, hasta: u64 = 105) -> f32 {
+    let a = columna(d, desde)
     let salto = 0.0f32
-    for x in 88..105 {
+    for x in desde + 1..hasta {
         let b = columna(d, x)
         salto = std.num.max(salto, std.f32.abs(b - a))
         a = b
@@ -140,8 +140,7 @@ priv fn pendiente_mayor(d: [u8]) -> f32 {
     salto
 }
 
-priv fn prueba_lente(spv: motor.Shaders) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } fails { std.sys.IoError, motor.gpu.Error } {
+priv fn panel_blanco() -> motor.Escena {
     let e = motor.Escena.nueva()
     let panel = e.malla(cuadro(4.0, 2.0))
     let luz = e.material(motor.Material { base: math.Vec3.ZERO, emision: math.Vec3.splat(0.65), adorno: true })
@@ -149,6 +148,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } fails 
     let cielo = math.Vec3.splat(0.24)
     e.cielo = motor.Cielo { cenit: cielo, horizonte: cielo, suelo: cielo }
     e.revelado = motor.Revelado { resplandor: 0.0, vineta: 0.0, grano: 0.0 }
+    e
+}
+
+priv fn prueba_lente(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = panel_blanco()
     e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: 90.0, foco: 4.0, lente: 0.5 }
     ante_lente(0.0, mut e)
     let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 1, muestras: 128, rebotes: 0, obturador: 0.0, semilla_fija: true, validar: true }
@@ -166,10 +171,41 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } fails 
     if bien { 0 } else { 1 }
 }
 
+// El mismo recorrido en pantalla, una vez moviendo el panel y otra moviendo la cámara.
+// En F5 el borde pasa por las columnas 84, 92, 100 y 108. Medimos el último salto,
+// dentro del panel en la postura que se usa para seguir los puntos.
+priv fn avanza(s: f32, mut e: motor.Escena, camara: bool) {
+    let x = (24.0 * s - 5.25) * (64.0 / 24.0)
+    let ojo = if camara { -x } else { 0.0 }
+    e.camara = motor.Camara { ojo: v3(ojo, 0.0, 4.0), mira: v3(ojo, 0.0, 0.0), fov: 90.0 }
+    let t = math.Transform.from_translation(v3(if camara { 2.0f32 } else { 2.0 + x }, 0.0, 0.0))
+    e.objetos[0].huesos = [t, t]
+}
+
+priv fn prueba_paso(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+    let mal: u8 = 0
+    for camara in [false, true] {
+        let e = panel_blanco()
+        avanza(0.0, mut e, camara)
+        let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 4, muestras: 8, rebotes: 0, obturador: 0.5, semilla_fija: true, validar: true }
+        let sin = motor.Render.nuevo(a, e, spv)?
+        let con = motor.Render.nuevo(motor.Ajustes { estabiliza: 1, previos: 0, ..a }, e, spv)?
+        let _ = sin.fotograma(mut e, 5, { s, mut x => avanza(s, mut x, camara) })?
+        let _ = con.fotograma(mut e, 5, { s, mut x => avanza(s, mut x, camara) })?
+        let antes = pendiente_mayor(sin.imagen.view_of(), 102, 113)
+        let luego = pendiente_mayor(con.imagen.view_of(), 102, 113)
+        let bien = if camara { std.f32.abs(antes - luego) < 1.0 } else { antes > 3.0 && luego < antes * 0.7 }
+        if !bien { mal += 1 }
+        std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} salto al mover ${if camara { "la cámara" } else { "el panel" }}, de $antes a $luego sobre 255\n")?
+    }
+    mal
+}
+
 // Trazar al doble y reducir tiene que dar la misma imagen, con el mismo resplandor, que trazar a tamaño final. Solo pueden
 // cambiar los bordes del panel. Con vecinos se comprueba además que el tamaño de dentro no se escapa a la salida.
 priv fn prueba_detalle(spv: motor.Shaders) -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
     let mal: u8 = 0
     for resplandor in [0.0f32, 0.3] {
         let e = escena(256, 128)
@@ -192,18 +228,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } fails 
 }
 
 priv fn pruebas() -> u8
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
     let mal = prueba(128, 64, 0)?
     // Un número impar de píxeles deja al descubierto fallos de alineación entre planos.
     mal += prueba(128, 64, 1)?
     mal += prueba(259, 109, 0)?
     mal += prueba(258, 109, 1)?
     mal += prueba_lente(motor.Shaders.lee("shaders")?)?
+    mal += prueba_paso(motor.Shaders.lee("shaders")?)?
     mal += prueba_detalle(motor.Shaders.lee("shaders")?)?
     mal
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     provide { std.Unsafe } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             pruebas() catch {

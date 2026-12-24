@@ -1,6 +1,16 @@
 // Evaluación de los canales de animación, los huesos y las expresiones de un GLB.
 namespace motor.glb
 
+// Las tangentes son derivadas por segundo. Su peso depende de la duración
+// del tramo. En glTF cada clave cúbica guarda entrada, valor y salida.
+priv fn hermite(c: Canal, k: u64, j: u64, x: u64, f: f32, dt: f32) -> f32 {
+    let a = (k * 3 + 1) * c.n + x
+    let b = (j * 3 + 1) * c.n + x
+    let q = 1.0 - f
+    q*q*((1.0 + 2.0*f)*c.valores[a] + f*dt*c.valores[a + c.n]) +
+        f*f*((1.0 + 2.0*q)*c.valores[b] - q*dt*c.valores[b - c.n])
+}
+
 /// Coloca todo como está en el segundo `t` de la animación.
 pub fn Glb.pose(mut g: Glb, mut e: motor.Escena, t: f32) {
     // En qué tramo de cada lista de tiempos cae `t`
@@ -27,6 +37,23 @@ pub fn Glb.pose(mut g: Glb, mut e: motor.Escena, t: f32) {
         let ultimo = g.tiempos[c.tiempos].len() - 1
         let i1 = std.num.min(i + 1, ultimo)
         let f = if c.escalon && f0 < 1.0 { 0.0f32 } else { f0 }
+        if c.cubico {
+            let dt = g.tiempos[c.tiempos][i1] - g.tiempos[c.tiempos][i]
+            if c.parte == .Formas {
+                for x in 0..c.n { g.nodos[c.nodo].formas[x] = hermite(c, i, i1, x, f, dt) }
+            } else {
+                let x = hermite(c, i, i1, 0, f, dt)
+                let y = hermite(c, i, i1, 1, f, dt)
+                let z = hermite(c, i, i1, 2, f, dt)
+                if c.parte == .Giro {
+                    let w = hermite(c, i, i1, 3, f, dt)
+                    let largo = std.f32.sqrt(x*x + y*y + z*z + w*w)
+                    g.nodos[c.nodo].c.r = if largo > 1.0e-12 { math.Quat.from_xyzw(x/largo, y/largo, z/largo, w/largo) } else { math.Quat.IDENTITY }
+                } else if c.parte == .Sitio { g.nodos[c.nodo].c.t = math.Vec3.new(x, y, z) }
+                else { g.nodos[c.nodo].c.s = math.Vec3.new(x, y, z) }
+            }
+            continue
+        }
         let p = i * c.n
         let q = i1 * c.n
         match c.parte {

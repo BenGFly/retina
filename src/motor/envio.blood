@@ -6,6 +6,27 @@ priv fn par(mut d: Vec<u32>, v: u64) {
     d.push((v >> 32).to_u32())
 }
 
+// En el bloque de constantes de trazador.comp, `ronda` queda en el byte 32. Las direcciones de 8 bytes van en múltiplos de 8
+// incluso en modo scalar: el hueco que quedaría lo ocupa `cache_px`. Los fotones solo se mandan si los hay.
+priv fn parametros_ronda(mut d: Vec<u32>, numero: u32, cache_px: u32, ruleta: u64, guia: u64, cache: u64, fotones: u64, cuantos: u32) {
+    d.push(numero)
+    d.push(cache_px)
+    par(mut d, ruleta)
+    par(mut d, guia)
+    par(mut d, cache)
+    if fotones != 0 { par(mut d, fotones); d.push(cuantos) }
+}
+
+test "las direcciones que siguen a la ronda empiezan en el byte 40 del trazador" {
+    let d: Vec<u32> = Vec.filled(8, 0)
+    parametros_ronda(mut d, 7, 16, 0x1122_3344_5566_7788u64, 0, 0, 0, 99)
+    assert d.len() == 16 && d[8] == 7 && d[9] == 16
+    assert d[10] == 0x5566_7788 && d[11] == 0x1122_3344
+    let f: Vec<u32> = Vec.filled(8, 0)
+    parametros_ronda(mut f, 0, 16, 0, 0, 0, 0x1u64, 99)
+    assert f.len() == 19 && f[16] == 1 && f[17] == 0 && f[18] == 99
+}
+
 /// Apunta la orden de doblar la malla del objeto `i` con los huesos y las expresiones que se le digan.
 priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, sale: u64) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
     let m = r.mallas[e.objetos[i].malla]
@@ -114,11 +135,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             }
             par(mut d, 0)
             par(mut d, r.cola_reparto.dir)
-            d.push(0); d.push(r.a.cache)
-            par(mut d, ruleta)
-            par(mut d, guia)
-            par(mut d, cache)
-            if fotones != 0 { par(mut d, fotones); d.push(r.a.causticas) }
+            parametros_ronda(mut d, 0, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
             r.g.vincula(r.banco)
             r.g.traza(r.trazador, d, zw, zh)
             r.g.barrera()
@@ -134,16 +151,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
                         r.g.rellena(r.cola_reparto, out_off + 12, 4, 0)
                         r.g.barrera()
                     }
-                    let dk: Vec<u32> = Vec.with_capacity(16)
+                    let dk: Vec<u32> = Vec.with_capacity(19)
                     par(mut dk, r.escena.dir)
                     dk.push(z.x0); dk.push(z.y0)
                     par(mut dk, r.cola_reparto.dir + in_off)
                     par(mut dk, if mas { r.cola_reparto.dir + out_off } else { 0 })
-                    dk.push(ronda); dk.push(r.a.cache)   // las direcciones de 8 bytes van en múltiplos de 8
-                    par(mut dk, ruleta)
-                    par(mut dk, guia)
-                    par(mut dk, cache)
-                    if fotones != 0 { par(mut dk, fotones); dk.push(r.a.causticas) }
+                    parametros_ronda(mut dk, ronda, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
                     r.g.vincula(r.banco)
                     r.g.traza_indirecto(r.trazador, dk, r.cola_reparto, in_off)
                     r.g.barrera()
@@ -161,11 +174,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         } else {
             par(mut d, 0)
             par(mut d, 0)
-            d.push(0); d.push(r.a.cache)
-            par(mut d, ruleta)
-            par(mut d, guia)
-            par(mut d, cache)
-            if fotones != 0 { par(mut d, fotones); d.push(r.a.causticas) }
+            parametros_ronda(mut d, 0, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
             r.g.vincula(r.banco)
             r.g.traza(r.trazador, d, zw, zh)
         }

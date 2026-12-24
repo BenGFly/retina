@@ -23,17 +23,42 @@ vec2 corte(HumoG h, vec3 o, vec3 d, float t) {
   vec3 i = 1. / d, p = (a - o) * i, q = (b - o) * i, c = min(p, q), l = max(p, q);
   return vec2(max(max(c.x, c.y), max(c.z, 0.)), min(min(l.x, l.y), min(l.z, t)));
 }
+// En una bola el contorno solo disminuye al alejarse del centro. Entre los dos
+// extremos de la cuerda, su valor en el punto más cercano acota toda la densidad.
+// Trabajamos desde la entrada en la caja para no restar dos distancias grandes.
+float cuerda(HumoG h, vec3 o, vec3 d, inout vec2 c) {
+  vec3 v = d / h.medio, a = (o + c.x * d - h.centro) / h.medio;
+  float vv = dot(v, v), cerca = -dot(a, v) / vv;
+  vec3 x = a + cerca * v; float r2 = dot(x, x);
+  if (r2 >= 1.) return 0.;
+  float mitad = sqrt((1. - r2) / vv), centro = c.x + cerca;
+  c = vec2(max(c.x, centro - mitad), min(c.y, centro + mitad));
+  return min(1., sm(sqrt(r2), 1., .4) + .00001);   // margen de redondeo
+}
 const uint PASOS_HUMO = 4096u;   // solo por seguridad
-// Primer choque con una mota antes de `t`, o -1. Cada humo se sigue por separado y gana el más cercano.
+// Primer choque con una mota antes de `t`, o -1. Hasta el primer intento se
+// reparten juntos la distancia óptica y el sorteo de la mota. Si se acaba una
+// caja antes, lo que falta sigue la misma ley exponencial en la siguiente.
+// Incluso si se solapan, cada caja puede adelantar el choque de las anteriores.
 float choca_humo(vec3 o, vec3 d, float t, out HumoG cual) {
   float fin = -1.;
+  uint inicio = g_dim;
+  vec2 u = azar2(); float falta = -log(1. - u.x), acepta = u.y;
+  g_dim = inicio;
   for (uint i = 0u; i < T_.n_humos; i++) {
     HumoG h = Humos(T_.humos).d[i]; if (h.densidad <= 0.) continue;
-    vec2 c = corte(h, o, d, t); float s = c.x;
+    g_dim++;   // la luz de después conserva su dimensión aunque el rayo no toque el humo
+    vec2 c = corte(h, o, d, t); if (c.x >= c.y) continue;
+    float tope = h.forma == 1u ? cuerda(h, o, d, c) : 1.;
+    if (tope <= 0. || c.x >= c.y) continue;
+    float s = c.x, densidad = h.densidad * tope;
     for (uint n = 0u; n < PASOS_HUMO; n++) {
-      s -= log(1. - (n == 0u ? azar1() : azar())) / h.densidad; if (!(s < c.y)) break;
-      vec3 x = o + d * s - h.centro; float u = azar(), e = contorno(h, x);
-      if (u < e && u < e * remolinos(h, x)) { t = s; fin = s; cual = h; break; }
+      float tramo = (c.y - s) * densidad;
+      if (falta >= tramo) { falta -= tramo; break; }
+      s += falta / densidad;
+      float r = acepta * tope; falta = -log(1. - azar()); acepta = azar();
+      vec3 x = o + d * s - h.centro; float e = contorno(h, x);
+      if (r < e && r < e * remolinos(h, x)) { t = s; fin = s; cual = h; break; }
     }
   }
   return fin;

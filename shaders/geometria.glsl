@@ -14,6 +14,7 @@ vec3 coseno(vec2 u) { float r = sqrt(u.x), f = 2. * PI * u.y; return vec3(r * co
 
 // Los bits de funciones() en render.blood permiten eliminar lo que la escena no utiliza.
 layout(constant_id = 0) const uint OPCIONES = 0u;
+const bool CON_NORMALES_PLANAS = (OPCIONES & 536870912u) != 0u;
 const bool CON_TEXTURAS = (OPCIONES & 1u) != 0u;
 const bool CON_ALFA = (OPCIONES & 2u) != 0u;
 const bool CON_CORNEA = (OPCIONES & 4u) != 0u;
@@ -65,7 +66,10 @@ Golpe detalle(rayQueryEXT q) {
   g.p = M * vec4(w * A.p + b.x * B.p + b.y * C.p, 1.);
   vec3 no = cross(B.p - A.p, C.p - A.p);
   g.ng = normalize(no * mat3(W));
-  g.ns = normalize((w * A.n + b.x * B.n + b.y * C.n) * mat3(W));
+  // Sin NORMAL glTF pide normales planas. Usar los bordes actuales cubre
+  // también huesos y formas sin duplicar todos los vértices de la malla.
+  if (CON_NORMALES_PLANAS && all(equal(A.n, vec3(0.)))) g.ns = g.ng;
+  else g.ns = normalize((w * A.n + b.x * B.n + b.y * C.n) * mat3(W));
   g.uv = w * vec2(A.u, A.v) + b.x * vec2(B.u, B.v) + b.y * vec2(C.u, C.v);
   g.pr = w * Verts(I.reposo).d[t.x].p + b.x * Verts(I.reposo).d[t.y].p + b.y * Verts(I.reposo).d[t.z].p;
   g.mat = I.mats != 0ul ? Uints(I.mats).d[k] : I.material;

@@ -27,6 +27,11 @@ pub fn Malla.n_triangulos(m: Malla) -> u64 { if m.curvas { 0 } else { m.indices.
 pub fn Malla.n_tramos(m: Malla) -> u64 { if m.curvas { m.indices.len() } else { 0 } }
 /// Si cambia de forma de un instante a otro.
 pub fn Malla.cambia(m: Malla) -> bool { m.huesos.len() > 0 || m.n_formas > 0 }
+/// Sin el atributo NORMAL, cada triángulo se sombrea con la normal de
+/// sus tres posiciones ya deformadas. La normal nula distingue esas mallas.
+pub fn Malla.normales_planas(m: Malla) -> bool {
+    !m.curvas && m.n_vertices() > 0 && m.vertices[4] == 0.0 && m.vertices[5] == 0.0 && m.vertices[6] == 0.0
+}
 pub fn Malla.con_huesos(m: Malla) -> bool { m.huesos.len() > 0 }
 pub fn Malla.punto(m: Malla, i: u64) -> math.Vec3 {
     math.Vec3.new(m.vertices[i * 8], m.vertices[i * 8 + 1], m.vertices[i * 8 + 2])

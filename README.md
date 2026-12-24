@@ -9,7 +9,7 @@ A GPU path tracer for animated films, written in <a href="https://github.com/ano
 
 Retina follows light ray by ray, like the renderers used for film, and does it on the graphics card with hardware ray tracing. The engine, the scenes and the animation are Blood. It talks to Vulkan directly, with no graphics library in between.
 
-Every frame above comes from one file: [`src/cortos/feria.blood`](src/cortos/feria.blood). No Blender, no imported models, no texture files.
+Every frame above comes from one file: [`src/cortos/feria.blood`](src/cortos/feria.blood). No Blender, no imported models, no texture files. To try it in another renderer, there are [three frames as GLB](https://github.com/BenGFly/retina/releases/tag/fair-glb), simplified.
 
 | | |
 |---|---|
@@ -51,10 +51,17 @@ Thirteen small scenes, each built around one thing that usually goes wrong ([`sr
 What changed:
 
 - **The sun of a sky photo was being lost.** That is a bug fix, and the reason for the −95 %.
-- **Neighbour frames are merged before denoising too** (`previos`), so the denoiser gets less noise without tracing more rays.
+- **Neighbour frames are merged before denoising too** (`previos`), so the denoiser gets less noise without tracing more rays. Off with `exacto: true`: around very bright lamps it did more harm than good.
 - **A light cache** (`cache`): bounced rays read the light that other rays of the same frame already found on matte surfaces. It pays in interiors. In cheap scenes it costs a little more than it gives back, and it is an approximation: `cache: 0` or `exacto: true` turns it off.
 - **Real light is no longer cut off.** The limit for bright bounced light was so low that reflections and light through glass came out dull. It went from 12 to 100, and bounces from 6 to 12. The glass, the candle and the terrace have some more grain of their own in exchange (between 17 % and 37 %, already counted in the table).
 - **Better choice of lamps** when there are many, and cheaper denoiser guides (17 ms less per frame).
+
+Added after that table, also at equal time:
+
+- **Fast objects no longer look like a row of copies.** Objects move in steps inside the shutter, and each step now fills its own stretch of the path. In the fast scene, error drops another 21 % and flicker another 23 %. The outermost edges still show fine teeth.
+- **Smoke** has 7 % less noise and 3 % less error.
+
+Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, opening a scene again went from 8-14 seconds to under one. On a PC where NVIDIA's driver already does this, it changes nothing.
 
 **New, and optional: caustics.** The bright patterns that glass and water throw were mostly missing. `causticas: 163840` sends that many photons per step from the lights through the glass. In the same time, error drops another 38 % on the water drops and 37 % on the glass. It is off by default because the drops flicker 6 % more, and the patterns are still softer than they should be.
 
@@ -116,14 +123,14 @@ This is the honest version. Same `.blend`, same Tesla T4, both cleaned with Open
 
 | Shot | Engine | Time per frame | Error | Flicker |
 |---|---|---|---|---|
-| Corridor, 40 light bulbs | Retina | 1383 ms | **0.0204** | **0.0207** |
-| | Cycles, adaptive | 1362 ms | 0.0270 | 0.0270 |
-| Gallery, side window | Retina | 510 ms | **0.0037** | **0.0036** |
-| | Cycles, fixed | 532 ms | 0.0048 | 0.0046 |
-| Glossy spheres | Retina | 98 ms | 0.0039 | 0.0024 |
-| | Cycles, fixed | 99 ms | **0.0010** | **0.0008** |
+| Corridor, 40 light bulbs | Retina | 870 ms | **0.0203** | **0.0207** |
+| | Cycles, adaptive | 839 ms | 0.0299 | 0.0299 |
+| Gallery, side window | Retina | 501 ms | **0.0037** | **0.0036** |
+| | Cycles, fixed | 506 ms | 0.0049 | 0.0047 |
+| Glossy spheres | Retina | 106 ms | 0.0016 | 0.0013 |
+| | Cycles, fixed | 103 ms | **0.0010** | **0.0008** |
 
-So: in those two diffuse interiors Retina gives a cleaner, steadier video in the same time. With glossy plastic it loses, and more rays do not fix it: our coat does not match Blender's yet. Other things to know before quoting this:
+Retina uses the same settings in the three shots: `exacto: true`, 512 samples and two neighbour frames on each side. So: in those two diffuse interiors it gives a cleaner, steadier video in the same time. On the spheres it loses, because merging neighbour frames smears reflections that move. Without neighbours, and with the time they cost spent on rays, it wins there too (103 ms, 0.0008 and 0.0006), but you would have to know that beforehand. Other things to know before quoting this:
 
 - It is three short shots on one card. **It does not make Retina a faster Cycles.**
 - Without denoising and with the same number of samples, Cycles has less error in all 19 of our test scenes. Retina traces more samples in the same time and merges neighbour frames; Cycles denoises each frame on its own.
@@ -162,7 +169,7 @@ This is days old, on top of a language that is itself pre-alpha. It makes finish
 - **Materials**: only part of Blender's Principled BSDF is covered. Node graphs have to be baked to textures or rewritten.
 - **Scenes**: they are written in code or brought in as GLB from code. A program that renders any GLB and a Blender add-on are being built.
 - **Caustics** are optional, a bit soft, and flicker slightly.
-- **Motion blur** is continuous for the camera, but objects still move in discrete steps inside the shutter.
+- **Motion blur** is continuous for the camera. Objects still move in steps inside the shutter, and hiding them needs at least one neighbour frame; it does not cover fur yet.
 - **Shortcuts**: films use a few to save time (the light cache, a brightness limit, scales without fine relief on bounced light). `exacto: true` turns all of them off, and anything that renders Blender scenes will use it by default.
 - **Hardware**: only NVIDIA has been tried, and there is no user interface.
 

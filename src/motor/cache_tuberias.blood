@@ -1,0 +1,182 @@
+// Caché persistente en disco de las tuberías compiladas de Vulkan (VkPipelineCache).
+//
+// Cada archivo lleva una cabecera propia de 64 bytes con la identidad de la gráfica, la versión
+// del controlador, el UUID de caché de Vulkan, la firma de todos los SPIR-V cargados y un hash
+// del contenido. Si cambia cualquiera de ellos o el archivo está dañado o truncado, se ignora en
+// silencio y se reconstruye sin fallar. Se escribe siempre de forma atómica.
+namespace motor
+
+priv const MAGIC_CACHE_TUB: u32 = 0x4350_5452   // "RTPC"
+priv const VER_CACHE_TUB: u32 = 1
+priv const CAB_CACHE_TUB: u64 = 64
+priv const MAX_CACHE_TUB: u64 = 134_217_728     // 128 MiB
+priv const SEMILLA_CACHE_TUB: u64 = 0x5254_5043_0000_0001
+
+priv struct CacheDisco {
+    carpeta: str = ""
+    ruta: str = ""
+    clave: u64 = 0
+    hash: u64 = 0
+    tam: u64 = 0
+}
+
+priv fn lee_u32_le(b: [u8], o: u64) -> u32 {
+    b[o].to_u32() | (b[o + 1].to_u32() << 8) | (b[o + 2].to_u32() << 16) | (b[o + 3].to_u32() << 24)
+}
+
+priv fn lee_u64_le(b: [u8], o: u64) -> u64 {
+    lee_u32_le(b, o).to_u64() | (lee_u32_le(b, o + 4).to_u64() << 32)
+}
+
+priv fn hash_datos_cache(datos: [u8]) -> u64 {
+    std.hash.wyhash(datos, SEMILLA_CACHE_TUB)
+}
+
+priv fn mezcla_u64(h: u64, x: u64) -> u64 {
+    std.hash.wymix(h ^ x, 0xA076_1D64_78BD_642F).wrapping_add(0xE703_7ED1_A0B4_28DB)
+}
+
+priv fn mezcla_bytes(h: u64, v: [u8]) -> u64 {
+    std.hash.wyhash(v, mezcla_u64(h, v.len()))
+}
+
+/// Firma de todos los programas SPIR-V cargados junto con el camino y el modo de hebras.
+priv fn clave_shaders_tuberias(spv: Shaders, camino: motor.gpu.Camino, barridas: bool) -> u64 {
+    let h: u64 = 0x4341_4E44_494C_0001
+    h = mezcla_u64(h, match camino { .Automatico => 0u64, .Calculo => 1, .Rayos => 2, .Ser => 3 })
+    h = mezcla_u64(h, if barridas { 1u64 } else { 0 })
+    h = mezcla_bytes(h, spv.trazador.view_of())
+    h = mezcla_bytes(h, spv.rayos.view_of())
+    h = mezcla_bytes(h, spv.ser.view_of())
+    h = mezcla_bytes(h, spv.piel.view_of())
+    h = mezcla_bytes(h, spv.revelado.view_of())
+    h = mezcla_bytes(h, spv.movimiento.view_of())
+    h = mezcla_bytes(h, spv.estabiliza.view_of())
+    h = mezcla_bytes(h, spv.reparte.view_of())
+    h = mezcla_bytes(h, spv.ruleta.view_of())
+    h = mezcla_bytes(h, spv.guia.view_of())
+    h = mezcla_bytes(h, spv.cache.view_of())
+    h = mezcla_bytes(h, spv.fotones.view_of())
+    h
+}
+
+/// Envuelve el bloque de Vulkan con la cabecera de 64 bytes para guardarlo en disco.
+priv fn empaqueta_cache_tuberias(id: motor.gpu.IdentidadGpu, clave: u64, datos: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(CAB_CACHE_TUB + datos.len())
+    b.push_u32_le(MAGIC_CACHE_TUB)
+    b.push_u32_le(VER_CACHE_TUB)
+    b.push_u32_le(id.fabricante)
+    b.push_u32_le(id.dispositivo)
+    b.push_u32_le(id.controlador)
+    b.push_u32_le(id.uuid0)
+    b.push_u32_le(id.uuid1)
+    b.push_u32_le(id.uuid2)
+    b.push_u32_le(id.uuid3)
+    b.push_u64_le(clave)
+    b.push_u32_le(0)
+    b.push_u64_le(datos.len())
+    b.push_u64_le(hash_datos_cache(datos))
+    assert b.len() == CAB_CACHE_TUB
+    b.push_bytes(datos)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Valida la cabecera y la integridad del archivo. Si no encaja o está dañado, devuelve `.None`.
+priv fn desempaqueta_cache_tuberias(bytes: [u8], id: motor.gpu.IdentidadGpu, clave: u64) -> Option<Vec<u8>> {
+    if bytes.len() <= CAB_CACHE_TUB || bytes.len() - CAB_CACHE_TUB > MAX_CACHE_TUB { return .None }
+    if lee_u32_le(bytes, 0) != MAGIC_CACHE_TUB || lee_u32_le(bytes, 4) != VER_CACHE_TUB { return .None }
+    let leida = motor.gpu.IdentidadGpu {
+        fabricante: lee_u32_le(bytes, 8)
+        dispositivo: lee_u32_le(bytes, 12)
+        controlador: lee_u32_le(bytes, 16)
+        uuid0: lee_u32_le(bytes, 20)
+        uuid1: lee_u32_le(bytes, 24)
+        uuid2: lee_u32_le(bytes, 28)
+        uuid3: lee_u32_le(bytes, 32)
+    }
+    if leida != id { return .None }
+    if lee_u64_le(bytes, 36) != clave { return .None }
+    if lee_u32_le(bytes, 44) != 0 { return .None }
+    let tam = lee_u64_le(bytes, 48)
+    let esperado = lee_u64_le(bytes, 56)
+    if tam == 0 || tam != bytes.len() - CAB_CACHE_TUB { return .None }
+    let cuerpo = bytes[CAB_CACHE_TUB..bytes.len()]
+    if hash_datos_cache(cuerpo) != esperado { return .None }
+    let out: Vec<u8> = Vec.with_capacity(tam)
+    for x in cuerpo { out.push(x) }
+    .Some(out)
+}
+
+priv fn carpeta_desde(override: Option<str>, localappdata: Option<str>, temp: Option<str>, xdg: Option<str>, home: Option<str>, windows: bool) -> Option<str> {
+    if override is .Some(v) {
+        let t = v.trim()
+        if t.len() == 0 || t == "0" || t == "no" || t == "false" || t == "off" { return .None }
+        return .Some(t)
+    }
+    if windows {
+        if localappdata is .Some(d) {
+            if d.trim().len() > 0 { return .Some(std.path.join(std.path.join(d, "retina"), "tuberias")) }
+        }
+        if temp is .Some(d) {
+            if d.trim().len() > 0 { return .Some(std.path.join(std.path.join(d, "retina"), "tuberias")) }
+        }
+        return .None
+    }
+    if xdg is .Some(d) {
+        if d.trim().len() > 0 { return .Some(std.path.join(std.path.join(d, "retina"), "tuberias")) }
+    }
+    if home is .Some(d) {
+        if d.trim().len() > 0 { return .Some(std.path.join(std.path.join(std.path.join(d, ".cache"), "retina"), "tuberias")) }
+    }
+    .None   // sin carpeta propia no se guarda: en /tmp escribe cualquiera
+}
+
+priv fn carpeta_cache_tuberias() -> Option<str> needs { std.sys.Env } {
+    carpeta_desde(
+        std.sys.Env.var("RETINA_CACHE_TUBERIAS"),
+        std.sys.Env.var("LOCALAPPDATA"),
+        std.sys.Env.var("TEMP"),
+        std.sys.Env.var("XDG_CACHE_HOME"),
+        std.sys.Env.var("HOME"),
+        std.os.target() is .Windows
+    )
+}
+
+priv fn nombre_cache_tuberias(id: motor.gpu.IdentidadGpu, camino: motor.gpu.Camino, barridas: bool) -> str {
+    let modo = match camino { .Automatico => "auto", .Calculo => "calc", .Rayos => "rayos", .Ser => "ser" }
+    "t_${id.fabricante}_${id.dispositivo}_${id.controlador}_${modo}_${if barridas { 1u32 } else { 0 }}.vkcache"
+}
+
+/// Abre la caché de tuberías de Vulkan si está activada, cargando el archivo previo cuando es válido.
+priv fn abre_cache_disco(mut g: motor.gpu.Gpu, spv: Shaders, activa: bool) -> CacheDisco
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env } {
+    if !activa { return CacheDisco {} }
+    let .Some(carpeta) = carpeta_cache_tuberias() else { return CacheDisco {} }
+    let clave = clave_shaders_tuberias(spv, g.camino, g.barridas)
+    let ruta = std.path.join(carpeta, nombre_cache_tuberias(g.identidad, g.camino, g.barridas))
+    let previo: Vec<u8> = std.sys.Fs.read(ruta) catch { std.sys.IoError { .. } => [] }
+    if desempaqueta_cache_tuberias(previo.view_of(), g.identidad, clave) is .Some(datos) {
+        let hash = hash_datos_cache(datos.view_of())
+        let tam = datos.len()
+        g.abre_cache_tuberias(datos.view_of())
+        return CacheDisco { carpeta, ruta, clave, hash, tam }
+    }
+    let vacio: [u8; 0] = []
+    g.abre_cache_tuberias(vacio)
+    CacheDisco { carpeta, ruta, clave, hash: 0, tam: 0 }
+}
+
+/// Persiste de forma atómica la caché de Vulkan solo si ha crecido o cambiado respecto a lo leído.
+priv fn guarda_cache_disco(mut g: motor.gpu.Gpu, mut c: CacheDisco)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } {
+    if c.ruta.len() == 0 { return }
+    let datos = g.datos_cache_tuberias()
+    if datos.len() == 0 { return }
+    let hash = hash_datos_cache(datos.view_of())
+    if hash == c.hash && datos.len() == c.tam { return }
+    let paquete = empaqueta_cache_tuberias(g.identidad, c.clave, datos.view_of())
+    std.sys.Fs.make_dir_all(c.carpeta) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.write_atomic(c.ruta, paquete.view_of()) catch { std.sys.IoError { .. } => return }
+    c.hash = hash
+    c.tam = datos.len()
+}

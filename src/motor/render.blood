@@ -65,6 +65,8 @@ pub struct Ajustes {
     pub reparto: u32 = 1
     /// Ruido que se da por bueno en un píxel sin limpiar, en partes de blanco ya revelado.
     pub fallo: f32 = 0.03
+    /// Guarda y reutiliza las tuberías compiladas de Vulkan en disco (`RETINA_CACHE_TUBERIAS=0` la apaga).
+    pub cache_tuberias: bool = true
     /// Calcula las claves y reserva un crudo por fotograma de la ventana para guardarlos en disco.
     pub archivar: bool = false
     pub validar: bool = false
@@ -133,6 +135,7 @@ pub struct Render {
     salida: motor.gpu.Bufer
     limpiador: Option<motor.limpia.Limpiador>
     estable: Estable
+    cache_tub: CacheDisco = CacheDisco {}
     /// Lo trazado de los últimos fotogramas, para rehacer solo un trozo o volver a limpiar sin trazar. Vacío si no se reserva.
     crudos: Vec<Crudo>
     claves: Option<Claves> = .None

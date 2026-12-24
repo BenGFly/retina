@@ -14,7 +14,8 @@
 #include "estable.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 const int MAX_RADIO = 4, MAX = 2 * MAX_RADIO + 1;
-layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque; } pc;   // lente: su radio en píxeles a un metro; enfoque: 1 / distancia enfocada
+// Lente en píxeles a un metro, enfoque en inversos de metro y tramo en partes de fotograma por instante.
+layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque, tramo; } pc;
 layout(buffer_reference, scalar) buffer Palabras { uint d[]; };
 layout(constant_id = 0) const uint OPCIONES = 0u;
 const bool CON_PELO = (OPCIONES & 262144u) != 0u;   // solo con pelo fino (`detalle` 2 o más): en lo demás, lo de más abajo («lo desenfocado») cuesta tiempo y no quita temblor
@@ -41,7 +42,7 @@ uint64_t propio(uint64_t h) { return h + 36ul * N(); }   // su color sin limpiar
 uint emp_n(vec3 n) { uvec3 q = uvec3(clamp(n * .5 + .5, 0., 1.) * 1023. + .5); return q.x | (q.y << 10u) | (q.z << 20u); }
 vec3 des_n(uint u) { return vec3(u & 1023u, (u >> 10u) & 1023u, (u >> 20u) & 1023u) * (2. / 1023.) - 1.; }
 float lee_giro(uint g, int lado) { return float((g >> (uint(lado) * 8u)) & 255u) * (.5 / 255.); }
-float lee_desliza(uint g) { return unpackHalf2x16(g >> 16u).x; }
+float lee_desliza(uint g) { return unpackHalf2x16((g & ~SE_MUEVE) >> 16u).x; }
 uint64_t luz(uint64_t h) { return h; }
 uint64_t color(uint64_t h) { return h + 4ul * N(); }
 vec4 catmull(float t) { return .5 * vec4(t * (t * (2. - t) - 1.), t * t * (3. * t - 5.) + 2., t * (t * (4. - 3. * t) + 1.), t * t * (t - 1.)); }
@@ -67,6 +68,11 @@ float desliza(uint64_t h, ivec2 px) {
     if (length(vec2(o)) <= 1.5 + .3 * r) mayor = max(mayor, r / max(1., 2. * pc.lente * abs(pc.enfoque - 1. / max(min(q, z), 1e-3))));
   }
   return min(mayor, 1000.);
+}
+
+void guarda_desliza(uint64_t h, uint k, ivec2 px) {
+  uint g = pasos(h).d[k].giro & (SE_MUEVE | 0xFFFFu);
+  pasos(h).d[k].giro = g | (packHalf2x16(vec2(desliza(h, px), 0.)) << 16u);
 }
 
 bool cerca(uint sitio, float espera) { return abs(unpackHalf2x16(sitio & 0xFFFFu).x - espera) <= .05 * espera; }
@@ -190,7 +196,7 @@ void main() {
   if (pc.modo == 0u) {
     uint64_t h = pc.hueco[0]; vec3 a = ((pasos(h).d[k].sitio >> 16) & BRILLA) != 0u ? vec3(1.) : clamp(A.d[k], 0., 4.);
     uint ca = emp(a); Palabras(color(h)).d[k] = ca; Palabras(luz(h)).d[k] = emp(D.d[k] / (des(ca) + FONDO));   // se divide por el color ya redondeado: al multiplicar después, su error se va
-    pasos(h).d[k].giro = (pasos(h).d[k].giro & 0xFFFFu) | ((packHalf2x16(vec2(desliza(h, ivec2(px)), 0.)) & 0xFFFFu) << 16u);
+    guarda_desliza(h, k, ivec2(px));
     return;
   }
   if (pc.modo == 2u) {
@@ -199,7 +205,7 @@ void main() {
   }
   if (pc.modo == 5u) {
     uint64_t h = pc.hueco[0]; Palabras(color(h)).d[k] = emp(clamp(A.d[k], 0., 4.)); Palabras(normal(h)).d[k] = emp_n(Vec3s(pc.planos + 2ul * plano).d[k]);
-    pasos(h).d[k].giro = (pasos(h).d[k].giro & 0xFFFFu) | ((packHalf2x16(vec2(desliza(h, ivec2(px)), 0.)) & 0xFFFFu) << 16u);
+    guarda_desliza(h, k, ivec2(px));
     return;
   }
   if (pc.modo == 3u) {
@@ -258,5 +264,22 @@ void main() {
     for (int i = 1; i < n; i++) vale[i] *= solo * (1. - smoothstep(tope, 2. * tope, d[i]));
   }
   vec3 suma = vec3(0.); float peso = 0.; for (int i = 0; i < n; i++) { suma += vale[i] * tono[i]; peso += vale[i]; }
-  D.d[k] = suma / peso * c0;
+  vec3 este = suma / peso * c0;
+  // Si el objeto avanza varios píxeles entre dos posturas, su silueta se repite a ese paso.
+  // En cada postura falta integrar solo su tramo de obturador. En los bordes, donde se
+  // rechazan los dos vecinos, la luz y el color del propio fotograma siguen disponibles.
+  if ((pyo.giro & SE_MUEVE) != 0u && pc.tramo > 0.) {
+    // En el primer fotograma y junto a un corte vale solo el lado que pertenece a la toma.
+    bool antes = pc.radio > 0 && pc.hueco[pc.radio - 1] != 0ul;
+    bool despues = pc.radio > 0 && pc.hueco[pc.radio + 1] != 0ul;
+    vec2 tramo = (antes && despues ? v0 : antes ? -unpackHalf2x16(pyo.antes) : despues ? unpackHalf2x16(pyo.despues) : vec2(0.)) * pc.tramo;
+    float largo = length(tramo);
+    if (largo > 1.4) {
+      tramo *= min(1., 14. / largo);   // los ocho puntos no deben quedar a más de dos píxeles
+      vec3 media = vec3(0.);
+      for (int j = 0; j < 8; j++) media += entero(yo, vec2(px) + .5 + tramo * ((float(j) + .5) / 8. - .5));
+      este = mix(este, media / 8., smoothstep(1.4, 3.5, largo));
+    }
+  }
+  D.d[k] = este;
 }

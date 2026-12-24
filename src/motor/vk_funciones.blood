@@ -28,6 +28,9 @@ pub struct Funciones {
     suelta_tuberia: u64
     crea_trazado: u64
     crea_tuberia: u64
+    crea_cache: u64
+    lee_cache: u64
+    suelta_cache: u64
     usa_tuberia: u64
     empuja: u64
     despacha: u64

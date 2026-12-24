@@ -7,8 +7,21 @@ pub struct Error {
     pub codigo: i32
 }
 
+/// Identifica la gráfica y la versión del controlador para validar la caché de tuberías en disco.
+@derive(Copy, Eq)
+pub struct IdentidadGpu {
+    pub fabricante: u32 = 0
+    pub dispositivo: u32 = 0
+    pub controlador: u32 = 0
+    pub uuid0: u32 = 0
+    pub uuid1: u32 = 0
+    pub uuid2: u32 = 0
+    pub uuid3: u32 = 0
+}
+
 pub struct Gpu {
     pub nombre: str
+    pub identidad: IdentidadGpu = IdentidadGpu {}
     pub barridas: bool = false
     /// Camino elegido para el trazador de la escena. Nunca queda en Automatico.
     pub camino: Camino
@@ -21,6 +34,7 @@ pub struct Gpu {
     vallas: [u64; 2]
     ranura: u64 = 0
     trazado: u64
+    cache_tub: u64 = 0
     relojes: u64
     ns_por_tic: f32
     tipos: Vec<u32>
@@ -103,6 +117,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let props_f = coge(gipa, inst, "vkGetPhysicalDeviceProperties2", mut z)?
     let fis: u64 = 0
     let nombre = ""
+    let identidad = IdentidadGpu {}
     let periodo: f32 = 1.0
     for i in 0..motor.nativo.lee_u32(n).to_u64() {
         let d = motor.nativo.lee_u64(lista + i * 8)
@@ -113,6 +128,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         if fis == 0 || tipo == 2 {
             fis = d
             nombre = motor.nativo.lee_texto(p + motor.vk.POS_deviceName, 256)
+            identidad = IdentidadGpu {
+                fabricante: motor.nativo.lee_u32(p + motor.vk.POS_vendorID)
+                dispositivo: motor.nativo.lee_u32(p + motor.vk.POS_deviceID)
+                controlador: motor.nativo.lee_u32(p + motor.vk.POS_driverVersion)
+                uuid0: motor.nativo.lee_u32(p + motor.vk.POS_pipelineCacheUUID)
+                uuid1: motor.nativo.lee_u32(p + motor.vk.POS_pipelineCacheUUID + 4)
+                uuid2: motor.nativo.lee_u32(p + motor.vk.POS_pipelineCacheUUID + 8)
+                uuid3: motor.nativo.lee_u32(p + motor.vk.POS_pipelineCacheUUID + 12)
+            }
             periodo = motor.nativo.lee_f32(p + motor.vk.POS_timestampPeriod)
         }
     }
@@ -231,6 +255,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         suelta_tuberia: coge(g, disp, "vkDestroyPipeline", mut z)?
         crea_trazado: coge(g, disp, "vkCreatePipelineLayout", mut z)?
         crea_tuberia: coge(g, disp, "vkCreateComputePipelines", mut z)?
+        crea_cache: coge(g, disp, "vkCreatePipelineCache", mut z)?
+        lee_cache: coge(g, disp, "vkGetPipelineCacheData", mut z)?
+        suelta_cache: coge(g, disp, "vkDestroyPipelineCache", mut z)?
         usa_tuberia: coge(g, disp, "vkCmdBindPipeline", mut z)?
         empuja: coge(g, disp, "vkCmdPushConstants", mut z)?
         despacha: coge(g, disp, "vkCmdDispatch", mut z)?
@@ -303,5 +330,5 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         }
     } else { FuncionesRayos {} }
     z.vacia()
-    Gpu { nombre, barridas, camino: equipo.camino, rayos, disp, cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
+    Gpu { nombre, identidad, barridas, camino: equipo.camino, rayos, disp, cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
 }

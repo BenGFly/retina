@@ -72,10 +72,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             revelados.push(Revelado {})
         }
     }
+    let movimiento = if radio > 0 { g.tuberia_con_curvas(spv.movimiento, opciones, g.barridas)? } else { motor.gpu.Tuberia.vacia() }
+    let junta = if radio > 0 { g.tuberia_especializada(spv.estabiliza, opciones)? } else { motor.gpu.Tuberia.vacia() }
     Estable {
         radio, previos, limpio
-        movimiento: g.tuberia_con_curvas(spv.movimiento, opciones, g.barridas)?
-        junta: g.tuberia_especializada(spv.estabiliza, opciones)?
+        movimiento
+        junta
         subida, posturas, dobladas, huesos, formas, n_huesos, n_pesos, huecos, tiene, tomas, revelados
     }
 }
@@ -145,6 +147,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     d.push(std.f32.to_bits(piso))
     d.push(std.f32.to_bits(c.lente * r.a.alto.to_f32() * 0.5 / std.f32.tan(c.fov * 0.5 * 0.017453292)))
     d.push(std.f32.to_bits(1.0 / std.f32.max(if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }, 0.001)))
+    d.push(std.f32.to_bits(r.a.obturador / r.a.trozos.to_f32()))
     r.g.empieza()?
     r.g.despacha(r.estable.junta, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
     r.g.barrera()

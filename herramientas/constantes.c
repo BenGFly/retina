@@ -14,7 +14,7 @@ int main(void) {
   ST(APPLICATION_INFO) ST(INSTANCE_CREATE_INFO) ST(DEVICE_QUEUE_CREATE_INFO) ST(DEVICE_CREATE_INFO) ST(BUFFER_CREATE_INFO)
   ST(MEMORY_ALLOCATE_INFO) ST(MEMORY_ALLOCATE_FLAGS_INFO) ST(COMMAND_POOL_CREATE_INFO) ST(COMMAND_BUFFER_ALLOCATE_INFO)
   ST(COMMAND_BUFFER_BEGIN_INFO) ST(SUBMIT_INFO) ST(FENCE_CREATE_INFO) ST(SHADER_MODULE_CREATE_INFO) ST(PIPELINE_LAYOUT_CREATE_INFO)
-  ST(PIPELINE_SHADER_STAGE_CREATE_INFO) ST(COMPUTE_PIPELINE_CREATE_INFO) ST(MEMORY_BARRIER) ST(BUFFER_DEVICE_ADDRESS_INFO)
+  ST(PIPELINE_SHADER_STAGE_CREATE_INFO) ST(COMPUTE_PIPELINE_CREATE_INFO) ST(PIPELINE_CACHE_CREATE_INFO) ST(MEMORY_BARRIER) ST(BUFFER_DEVICE_ADDRESS_INFO)
   ST(ACCELERATION_STRUCTURE_CREATE_INFO_KHR) ST(ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR) ST(ACCELERATION_STRUCTURE_GEOMETRY_KHR)
   ST(ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR) ST(ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR)
   ST(ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR) ST(ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR)
@@ -37,14 +37,18 @@ int main(void) {
   C(VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR) C(VK_GEOMETRY_TYPE_TRIANGLES_KHR) C(VK_GEOMETRY_TYPE_INSTANCES_KHR) C(VK_GEOMETRY_OPAQUE_BIT_KHR)
   C(VK_FORMAT_R32G32B32_SFLOAT) C(VK_INDEX_TYPE_UINT32) C(VK_QUERY_TYPE_TIMESTAMP)
   C(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR)
-  T(VkInstanceCreateInfo) T(VkDeviceCreateInfo) T(VkBufferCreateInfo) T(VkMemoryAllocateInfo) T(VkComputePipelineCreateInfo)
+  T(VkInstanceCreateInfo) T(VkDeviceCreateInfo) T(VkBufferCreateInfo) T(VkMemoryAllocateInfo) T(VkComputePipelineCreateInfo) T(VkPipelineCacheCreateInfo)
   T(VkAccelerationStructureBuildGeometryInfoKHR) T(VkAccelerationStructureGeometryKHR) T(VkAccelerationStructureBuildSizesInfoKHR)
   T(VkAccelerationStructureCreateInfoKHR) T(VkPhysicalDeviceVulkan12Features) T(VkPhysicalDeviceFeatures2) T(VkSubmitInfo) T(VkPhysicalDeviceProperties2) T(VkPhysicalDeviceMemoryProperties)
   printf("// Posiciones (en bytes) dentro de estructuras que devuelve el controlador\n");
 #define O(s,f) printf("pub const POS_%s_%s: u64 = %zu\n", #s + 2, #f, offsetof(s,f));
   O(VkPhysicalDeviceVulkan12Features, bufferDeviceAddress) O(VkPhysicalDeviceVulkan12Features, scalarBlockLayout) O(VkPhysicalDeviceVulkan12Features, shaderInt8) O(VkPhysicalDeviceVulkan12Features, storageBuffer8BitAccess)
   printf("pub const POS_shaderInt64: u64 = %zu\n", offsetof(VkPhysicalDeviceFeatures2, features) + offsetof(VkPhysicalDeviceFeatures, shaderInt64));
+  printf("pub const POS_driverVersion: u64 = %zu\n", offsetof(VkPhysicalDeviceProperties2, properties) + offsetof(VkPhysicalDeviceProperties, driverVersion));
+  printf("pub const POS_vendorID: u64 = %zu\n", offsetof(VkPhysicalDeviceProperties2, properties) + offsetof(VkPhysicalDeviceProperties, vendorID));
+  printf("pub const POS_deviceID: u64 = %zu\n", offsetof(VkPhysicalDeviceProperties2, properties) + offsetof(VkPhysicalDeviceProperties, deviceID));
   printf("pub const POS_deviceName: u64 = %zu\n", offsetof(VkPhysicalDeviceProperties2, properties) + offsetof(VkPhysicalDeviceProperties, deviceName));
+  printf("pub const POS_pipelineCacheUUID: u64 = %zu\n", offsetof(VkPhysicalDeviceProperties2, properties) + offsetof(VkPhysicalDeviceProperties, pipelineCacheUUID));
   printf("pub const POS_timestampPeriod: u64 = %zu\n", offsetof(VkPhysicalDeviceProperties2, properties) + offsetof(VkPhysicalDeviceProperties, limits) + offsetof(VkPhysicalDeviceLimits, timestampPeriod));
   return 0;
 }

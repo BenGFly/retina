@@ -77,5 +77,14 @@ void main() {
     lejos[l] = hay ? clamp(h, 0., 5e4) : 6e4;
   }
   uint g0 = uint(clamp(giro.x * (255. / .5) + .5, 0., 255.)), g1 = uint(clamp(giro.y * (255. / .5) + .5, 0., 255.));
-  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]), packHalf2x16(lejos), (packHalf2x16(vec2(z, 0.)) & 0xFFFFu) | (quien << 16), g0 | (g1 << 8u));
+  // La cámara ya se mueve dentro de cada instante. Las posturas del objeto, en cambio, saltan de una a otra.
+  // Proyectamos su recorrido con la cámara quieta para distinguir quién causa el desplazamiento en pantalla.
+  uint propio = 0u;
+  if (hay && quien != PELO && lejos.x > 0. && lejos.y > 0.) {
+    vec3 viaje = p[1] - p[0];
+    vec2 campo = vec2(dot(viaje, T_.cam_x), dot(viaje, T_.cam_y)) - s * dot(viaje, T_.cam_z);
+    vec2 objeto = campo * (.5 * r.y / (z * T_.tan_fov));
+    if (length(objeto) > .5 * length(paso[1] - paso[0])) propio = SE_MUEVE;
+  }
+  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]), packHalf2x16(lejos), (packHalf2x16(vec2(z, 0.)) & 0xFFFFu) | (quien << 16), g0 | (g1 << 8u) | propio);
 }

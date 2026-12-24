@@ -11,14 +11,33 @@ priv fn lee_parte(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
     lee_malla(d, p, material, alfa_rugosidad)?
 }
 
+priv fn triangulable(modo: u64) -> bool { modo == 4 || modo == 5 || modo == 6 }
+
+/// Convierte tiras y abanicos. En una tira cambia el orden de cada pareja
+/// impar para que dos caras contiguas miren al mismo lado.
+priv fn triangula(modo: u64, indices: Vec<u32>) -> Vec<u32> fails { Error } {
+    if indices.len() < 3 { fail Error { que: "se necesitan tres índices para formar un triángulo" } }
+    let caras: Vec<u32> = Vec.with_capacity((indices.len() - 2) * 3)
+    for k in 2..indices.len() {
+        let invierte = modo == 5 && (k & 1) != 0
+        caras.push(if modo == 6 { indices[0] } else if invierte { indices[k - 1] } else { indices[k - 2] })
+        caras.push(if invierte { indices[k - 2] } else { indices[k - 1] })
+        caras.push(indices[k])
+    }
+    caras
+}
+
 priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad: bool) -> motor.Malla fails { Error } {
     let ip = match p.attributes.p { .Some(x) => x, .None => fail Error { que: "malla sin posiciones" } }
-    let inorm = match p.attributes.n { .Some(x) => x, .None => fail Error { que: "malla sin normales: expórtala con ellas" } }
     let pos = decimales(d, ip)?
-    let nor = decimales(d, inorm)?
+    if d.accesos[ip].forma != "VEC3" { fail Error { que: "se esperan posiciones VEC3" } }
     let n = pos.len() / 3
-    if d.accesos[ip].forma != "VEC3" || d.accesos[inorm].forma != "VEC3" || nor.len() != pos.len() {
-        fail Error { que: "posiciones y normales incompatibles" }
+    let nor: Vec<f32> = []
+    if p.attributes.n is .Some(inorm) {
+        nor = decimales(d, inorm)?
+        if d.accesos[inorm].forma != "VEC3" || nor.len() != pos.len() {
+            fail Error { que: "posiciones y normales incompatibles" }
+        }
     }
     let m = motor.Malla.vacia()
     // Dos primitivas pueden compartir material y solo una traer color: la otra va en blanco, como manda glTF.
@@ -63,9 +82,15 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
         m.vertices.push(pos[i * 3 + 1])
         m.vertices.push(pos[i * 3 + 2])
         m.vertices.push(u[i])
-        m.vertices.push(nor[i * 3])
-        m.vertices.push(nor[i * 3 + 1])
-        m.vertices.push(nor[i * 3 + 2])
+        if nor.len() == 0 {
+            m.vertices.push(0.0)
+            m.vertices.push(0.0)
+            m.vertices.push(0.0)
+        } else {
+            m.vertices.push(nor[i * 3])
+            m.vertices.push(nor[i * 3 + 1])
+            m.vertices.push(nor[i * 3 + 2])
+        }
         m.vertices.push(v[i])
     }
     if p.indices is .Some(k) {
@@ -74,6 +99,9 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
     } else {
         for i in 0..n { m.indices.push(i.to_u32()) }
     }
+    let modo = p.mode ?? 4
+    if modo != 4 { m.indices = triangula(modo, m.indices)? }
+    if m.indices.len() == 0 || m.indices.len() % 3 != 0 { fail Error { que: "triángulo incompleto" } }
     lee_huesos(d, p, n, mut m)?
     if p.targets is .Some(formas) {
         // Cada forma guarda cuánto se mueve cada vértice y cuánto gira su normal
@@ -81,6 +109,9 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
         let normales: Vec<Vec<f32>> = []
         let mayor: f32 = 1.0e-9
         for t in formas {
+            if nor.len() == 0 && (t.n is .Some(_)) {
+                fail Error { que: "la forma incluye NORMAL pero la malla carece de NORMAL" }
+            }
             let dp: Vec<f32> = if t.p is .Some(k) { decimales(d, k)? } else { Vec.filled(n * 3, 0.0) }
             let dn: Vec<f32> = if t.n is .Some(k) { decimales(d, k)? } else { Vec.filled(n * 3, 0.0) }
             if dp.len() != n * 3 || dn.len() != n * 3 { fail Error { que: "forma incompatible con las posiciones" } }

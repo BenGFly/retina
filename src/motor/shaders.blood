@@ -96,6 +96,7 @@ priv const PELO_FINO: u32 = 262144
 priv const LAMPARAS: u32 = 524288
 priv const EXACTO: u32 = 1048576
 priv const FILTRO_PIXEL: u32 = 16777216
+priv const NORMALES_PLANAS: u32 = 536870912
 
 /// La foto del cielo tiene partes que destacan (cielo.blood). Lo decide la carga, no la escena.
 priv const BUSCA_CIELO: u32 = 4194304
@@ -143,6 +144,7 @@ priv fn funciones(e: Escena) -> u32 {
     for m in e.materiales { bits = bits | funciones_de(m) }
     for m in e.mallas {
         if m.curvas { bits = bits | PELO }
+        if m.normales_planas() { bits = bits | NORMALES_PLANAS }
         // Si hay varios materiales en una instancia, la visibilidad de la córnea
         // se decide por triángulo. Con un solo material basta la máscara de Vulkan.
         if m.mats.len() > 0 && (bits & SIN_SOMBRA) != 0 { bits = bits | CORNEA_MIXTA }
@@ -154,17 +156,19 @@ priv fn funciones(e: Escena) -> u32 {
 priv const ADAPTABLES: u32 = SIN_SOMBRA | HUMO | SUELO | TELA | CORNEA_MIXTA | PATRONES_BASE | FINO_LLAMA | GRANOS | HOJA
 
 /// Rehace el trazador si la escena `e` usa algo que no llevaba. No quita nada: volver atrás no cuesta.
-pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { motor.gpu.Error } {
     let faltan = funciones(e) & ADAPTABLES & (r.r.opciones ^ 0xFFFF_FFFF)
     if faltan == 0 { return }
     let t0 = std.perf.now_ns()
     let todas = r.r.opciones | faltan
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, todas)?
-    let movimiento = r.g.tuberia_con_curvas(r.spv.movimiento, todas, r.g.barridas) catch { err => {
-        r.g.suelta_tuberia(nuevo)
-        fail err
-    } }
+    let movimiento = if r.estable.movimiento.activa() {
+        r.g.tuberia_con_curvas(r.spv.movimiento, todas, r.g.barridas) catch { err => {
+            r.g.suelta_tuberia(nuevo)
+            fail err
+        } }
+    } else { motor.gpu.Tuberia.vacia() }
     if r.causticas is .Some(c) {
         let t = r.g.tuberia_con_curvas(r.spv.fotones, todas, r.g.barridas) catch { err => {
             r.g.suelta_tuberia(nuevo)
@@ -179,6 +183,7 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
     r.trazador = nuevo
     r.estable.movimiento = movimiento
     r.r.opciones = todas
+    guarda_cache_disco(mut r.g, mut r.cache_tub)
     r.cuenta.adapta_ms = ms_desde(t0)
 }
 

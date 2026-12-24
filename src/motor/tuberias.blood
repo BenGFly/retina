@@ -9,6 +9,86 @@ pub struct Tuberia {
     memoria: Bufer = SIN_BUFER
 }
 
+pub fn Tuberia.vacia() -> Tuberia { Tuberia { id: 0 } }
+pub fn Tuberia.activa(t: Tuberia) -> bool { t.id != 0 }
+
+/// Abre una caché de tuberías de Vulkan a partir de datos previos (o vacía si están mal o faltan).
+/// Nunca falla: si el controlador rechaza los datos previos, reintenta vacía en silencio.
+pub fn Gpu.abre_cache_tuberias(mut g: Gpu, datos: [u8])
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    g.suelta_cache_tuberias()
+    let tam = datos.len()
+    let pide = tam + 128
+    if pide > g.z.capacidad() { g.z = motor.nativo.Zona.nueva(pide) }
+    g.z.vacia()
+    let ptr: u64 = 0
+    if tam > 0 {
+        ptr = g.z.ceros(tam)
+        let _ = motor.nativo.Win.copia_u8(ptr, datos, tam)
+    }
+    let sal = g.z.ceros(8)
+    let ci = g.z.st(motor.vk.ST_PIPELINE_CACHE_CREATE_INFO, 0)
+    g.z.u32(0)
+    g.z.u64(tam)
+    g.z.u64(ptr)
+    assert g.z.alinea(8) - ci == motor.vk.TAM_PipelineCacheCreateInfo
+    let r = motor.nativo.Llama.a4(g.f.crea_cache, g.disp, ci, 0, sal)
+    if r == 0 {
+        g.cache_tub = motor.nativo.lee_u64(sal)
+        g.z.vacia()
+        return
+    }
+    if tam > 0 {
+        g.z.vacia()
+        let sal2 = g.z.ceros(8)
+        let ci2 = g.z.st(motor.vk.ST_PIPELINE_CACHE_CREATE_INFO, 0)
+        g.z.u32(0)
+        g.z.u64(0)
+        g.z.u64(0)
+        if motor.nativo.Llama.a4(g.f.crea_cache, g.disp, ci2, 0, sal2) == 0 {
+            g.cache_tub = motor.nativo.lee_u64(sal2)
+        }
+    }
+    g.z.vacia()
+}
+
+/// Extrae los bytes actuales de la caché de tuberías para guardarlos en disco.
+pub fn Gpu.datos_cache_tuberias(mut g: Gpu) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    if g.cache_tub == 0 { return [] }
+    g.z.vacia()
+    let tam_p = g.z.ceros(8)
+    if motor.nativo.Llama.a4(g.f.lee_cache, g.disp, g.cache_tub, tam_p, 0) != 0 { return [] }
+    let tam = motor.nativo.lee_u64(tam_p)
+    if tam == 0 || tam > 134_217_728 { return [] }
+    let pide = tam + 128
+    if pide > g.z.capacidad() { g.z = motor.nativo.Zona.nueva(pide) }
+    g.z.vacia()
+    let tam_p2 = g.z.ceros(8)
+    std.ffi.MutPtr.from_raw<u64>(tam_p2).write(tam)
+    let dst = g.z.ceros(tam)
+    if motor.nativo.Llama.a4(g.f.lee_cache, g.disp, g.cache_tub, tam_p2, dst) != 0 {
+        g.z.vacia()
+        return []
+    }
+    let real = motor.nativo.lee_u64(tam_p2)
+    if real == 0 || real > tam {
+        g.z.vacia()
+        return []
+    }
+    let out: Vec<u8> = Vec.filled(real, 0)
+    let _ = motor.nativo.Win.trae_u8(mut out, dst, real)
+    g.z.vacia()
+    out
+}
+
+pub fn Gpu.suelta_cache_tuberias(mut g: Gpu) needs { motor.nativo.Llama } {
+    if g.cache_tub != 0 {
+        let _ = motor.nativo.Llama.a3(g.f.suelta_cache, g.disp, g.cache_tub, 0)
+        g.cache_tub = 0
+    }
+}
+
 // Vulkan solo necesita el código hasta que crea el módulo. Reutiliza el
 // espacio de trabajo de la gráfica también al especializar una escena abierta.
 priv fn modulo_de(mut g: Gpu, spirv: [u8]) -> u64
@@ -40,7 +120,7 @@ pub fn Gpu.termina_envios(g: Gpu) needs { motor.nativo.Llama } fails { Error } {
 
 /// La tubería y su tabla se retiran juntas, una vez terminados sus envíos.
 pub fn Gpu.suelta_tuberia(mut g: Gpu, t: Tuberia) needs { std.Unsafe, motor.nativo.Llama } {
-    let _ = motor.nativo.Llama.a3(g.f.suelta_tuberia, g.disp, t.id, 0)
+    if t.id != 0 { let _ = motor.nativo.Llama.a3(g.f.suelta_tuberia, g.disp, t.id, 0) }
     g.suelta(t.memoria)
 }
 
@@ -100,7 +180,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u64(0)
     g.z.u32(0)
     assert g.z.alinea(8) - p == motor.vk.TAM_ComputePipelineCreateInfo
-    mira("vkCreateComputePipelines", motor.nativo.Llama.a6(g.f.crea_tuberia, g.disp, 0, 1, p, 0, sal))?
+    mira("vkCreateComputePipelines", motor.nativo.Llama.a6(g.f.crea_tuberia, g.disp, g.cache_tub, 1, p, 0, sal))?
     Tuberia { id: motor.nativo.lee_u64(sal) }
 }
 

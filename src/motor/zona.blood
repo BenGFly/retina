@@ -60,7 +60,7 @@ priv fn por_dentro(z: Caja, detalle: u32) -> Caja { Caja { x0: z.x0 * detalle, y
 
 /// Elige la calidad y el trozo que pide la orden para los fotogramas de `desde` a `hasta`. Devuelve qué trozo se enseña.
 priv fn prepara(mut r: Render, mut e: Escena, orden: std.json.Cursor, serie: Ajustes, calidad_normal: str, antes: Original, cambios: Vec<Retoque>, desde: u32, hasta: u32, pose: (f32, mut Escena) -> ()) -> Caja
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Queja, std.json.Bad, motor.gpu.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Queja, std.json.Bad, motor.gpu.Error } {
     let calidad = orden.str_or("calidad", calidad_normal)?
     let (tz, mu, cr, es) = if calidad == "boceto" { (4u32, 2u32, 1u32, 0u32) } else if calidad == "prueba" { (serie.trozos, serie.muestras, serie.cristal, 0u32) }
         else if calidad == "final" { (serie.trozos, serie.muestras, serie.cristal, serie.estabiliza) } else { fail Queja { que: "calidad: boceto, prueba (un fotograma suelto) o final (con sus vecinos)" } }

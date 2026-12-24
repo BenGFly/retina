@@ -22,7 +22,7 @@ priv struct Piel { huesos: Vec<u64>, inversas: Vec<math.Transform> }
 @derive(Copy, Eq)
 priv enum Parte { Sitio, Giro, Tam, Formas }
 
-priv struct Canal { nodo: u64, parte: Parte, tiempos: u64, valores: Vec<f32>, n: u64, escalon: bool }
+priv struct Canal { nodo: u64, parte: Parte, tiempos: u64, valores: Vec<f32>, n: u64, escalon: bool, cubico: bool }
 
 @derive(Copy)
 priv struct Pieza { nodo: u64, objeto: u64, piel: i64, con_formas: bool }
@@ -182,12 +182,12 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
     let jmallas: Vec<JMalla> = j.meshes ?? []
     for m in jmallas {
         for p in m.primitives {
-            if (p.mode ?? 4) != 4 && !((p.mode ?? 4) == 1 && (p.attributes.radio is .Some(_))) { continue }
+            if !triangulable(p.mode ?? 4) && !((p.mode ?? 4) == 1 && (p.attributes.radio is .Some(_))) { continue }
             if p.material is .Some(i) {
                 if i >= materiales.len() - 1 { fail Error { que: "material $i inexistente" } }
             }
             let k = p.material ?? (materiales.len() - 1)
-            if (p.mode ?? 4) == 4 && (p.attributes.c is .Some(_)) { e.materiales[primer_material.to_u64() + k].patron = .Vertices }
+            if triangulable(p.mode ?? 4) && (p.attributes.c is .Some(_)) { e.materiales[primer_material.to_u64() + k].patron = .Vertices }
         }
     }
     let sitios: Vec<Vec<(u64, u32)>> = []
@@ -195,7 +195,7 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
         let partes: Vec<(u64, u32)> = []
         for p in m.primitives {
             let hebras = (p.mode ?? 4) == 1 && (p.attributes.radio is .Some(_))
-            if (p.mode ?? 4) != 4 && !hebras {
+            if !triangulable(p.mode ?? 4) && !hebras {
                 if tolerante {
                     let nombre = m.name.clone() ?? "(sin nombre)"
                     let modo = p.mode ?? 4
@@ -259,18 +259,54 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
             if nodo >= nodos.len() || (nodos[nodo].matriz is .Some(_)) {
                 fail Error { que: "la animación apunta a un nodo inexistente o con matriz fija" }
             }
+            let nombre = nodos[nodo].nombre.clone()
+            if c.sampler >= a.samplers.len() { fail Error { que: "canal sin muestreador en $nombre" } }
             let q = a.samplers[c.sampler]
             let modo = q.interpolation ?? "LINEAR"
-            if modo == "CUBICSPLINE" { fail Error { que: "curvas CUBICSPLINE: exporta con muestreo por fotograma" } }
+            let cubico = modo == "CUBICSPLINE"
+            if !cubico && modo != "LINEAR" && modo != "STEP" {
+                if !tolerante { fail Error { que: "interpolación $modo no admitida en $nombre" } }
+                l.avisos.push("Se omite el canal $modo de $nombre")
+                continue
+            }
+            if q.input >= de_acceso.len() { fail Error { que: "canal sin tiempos en $nombre" } }
             if de_acceso[q.input] < 0 {
+                let t = decimales(d, q.input)?
+                if d.accesos[q.input].forma != "SCALAR" || t.len() == 0 { fail Error { que: "tiempos no válidos en $nombre" } }
+                for i in 0..t.len() {
+                    if !std.f32.is_finite(t[i]) || (i > 0 && t[i] <= t[i - 1]) {
+                        fail Error { que: "tiempos no crecientes en $nombre" }
+                    }
+                }
                 de_acceso[q.input] = tiempos.len().to_i64()
-                tiempos.push(decimales(d, q.input)?)
+                tiempos.push(t)
             }
             let ti = de_acceso[q.input].to_u64()
             let valores = decimales(d, q.output)?
-            let parte: Parte = if c.target.path == "translation" { .Sitio } else if c.target.path == "rotation" { .Giro } else if c.target.path == "scale" { .Tam } else { .Formas }
-            let n = valores.len() / tiempos[ti].len()
-            canales.push(Canal { nodo, parte, tiempos: ti, valores, n, escalon: modo == "STEP" })
+            let parte: Parte = match c.target.path {
+                "translation" => .Sitio
+                "rotation" => .Giro
+                "scale" => .Tam
+                "weights" => .Formas
+                _ => {
+                    if !tolerante { fail Error { que: "canal de animación desconocido en $nombre" } }
+                    l.avisos.push("Se omite el canal ${c.target.path} de $nombre")
+                    continue
+                }
+            }
+            let n: u64 = match parte {
+                .Formas => nodos[nodo].formas.len()
+                .Giro => 4
+                _ => 3
+            }
+            let por_clave = if cubico { 3 * n } else { n }
+            let forma = match parte { .Formas => "SCALAR", .Giro => "VEC4", _ => "VEC3" }
+            if d.accesos[q.output].forma != forma || n == 0 || valores.len() != tiempos[ti].len() * por_clave {
+                if !tolerante { fail Error { que: "tamaño de canal incorrecto en $nombre" } }
+                l.avisos.push("Se omite el canal incompleto de $nombre")
+                continue
+            }
+            canales.push(Canal { nodo, parte, tiempos: ti, valores, n, escalon: modo == "STEP", cubico })
         }
     }
     let mundo: Vec<math.Transform> = Vec.filled(nodos.len(), math.Transform.IDENTITY)
