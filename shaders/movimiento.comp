@@ -9,12 +9,13 @@ layout(local_size_x = 8, local_size_y = 8) in;
 Toma T_;
 #include "geometria.glsl"
 #include "materiales/base.glsl"
-layout(push_constant, scalar) uniform P { uint64_t toma, posturas, sale; uint n; } pc;
+layout(push_constant, scalar) uniform P { uint64_t toma, posturas, sale; uint n, fases; uint64_t mapa; } pc;
 
 vec3 coloca(Postura m, vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(m.a, q), dot(m.b, q), dot(m.c, q)); }
 
 void main() {
   T_ = Toma(pc.toma); uvec2 px = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(px, T_.res))) return;
+  if (pc.mapa != 0ul && en_zona_paso(pc.mapa, px, T_.res) != (pc.fases > 1u)) return;
   vec2 r = vec2(T_.res), forma = vec2(r.x / r.y, -1.), c = vec2(px) + .5, s = (2. * c / r - 1.) * forma * T_.tan_fov;
   vec3 d = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
   rayQueryEXT q;
@@ -109,7 +110,7 @@ void main() {
   // La cámara ya se mueve dentro de cada instante. Las posturas del objeto, en cambio, saltan de una a otra.
   // Proyectamos su recorrido con la cámara quieta para distinguir quién causa el desplazamiento en pantalla.
   uint propio = 0u;
-  if (hay && quien != PELO && lejos.x > 0. && lejos.y > 0.) {
+  if (hay && (quien != PELO || pc.fases > 1u) && lejos.x > 0. && lejos.y > 0.) {
     vec3 viaje = p[1] - p[0];
     vec2 campo = vec2(dot(viaje, T_.cam_x), dot(viaje, T_.cam_y)) - s * dot(viaje, T_.cam_z);
     vec2 objeto = campo * (.5 * r.y / (z * T_.tan_fov));
@@ -117,6 +118,6 @@ void main() {
   }
   if ((g0 | g1) == 0u && max(length(paso[0]), length(paso[1])) <= .015) reflejo = 0u;
   Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]),
-    (packHalf2x16(lejos) & ~EMISOR) | emisor,
+    (packHalf2x16(lejos) & ~(EMISOR | CUBIERTO)) | emisor,
     (packHalf2x16(vec2(z, 0.)) & DISTANCIA) | reflejo | (quien << 16), g0 | (g1 << 8u) | propio);
 }

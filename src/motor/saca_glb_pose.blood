@@ -8,10 +8,14 @@ priv fn normalizado_glb(x: u32) -> f32 {
 }
 
 priv fn vertice_glb(m: Malla, o: Objeto, i: u64) -> (math.Vec3, math.Vec3) {
+    vertice_posado(m, o.huesos, o.pesos_formas, i)
+}
+
+priv fn vertice_posado(m: Malla, huesos: [math.Transform], pesos_formas: [f32], i: u64) -> (math.Vec3, math.Vec3) {
     let p = m.punto(i)
     let n = math.Vec3.new(m.vertices[8 * i + 4], m.vertices[8 * i + 5], m.vertices[8 * i + 6])
     for k in 0..m.n_formas.to_u64() {
-        let w = o.pesos_formas[k]
+        let w = pesos_formas[k]
         if std.f32.abs(w) < 1.0e-5 { continue }
         let j = 3 * (k * m.n_vertices() + i)
         let a = m.formas[j]
@@ -31,7 +35,7 @@ priv fn vertice_glb(m: Malla, o: Objeto, i: u64) -> (math.Vec3, math.Vec3) {
         for k in 0u32..4 {
             let w = ((m.pesos[i] >> (8 * k)) & 255).to_f32()
             if w == 0.0 { continue }
-            let h = o.huesos[((m.huesos[i] >> (8 * k)) & 255).to_u64()]
+            let h = huesos[((m.huesos[i] >> (8 * k)) & 255).to_u64()]
             x = x.add(h.x_axis.scale(w))
             y = y.add(h.y_axis.scale(w))
             z = z.add(h.z_axis.scale(w))

@@ -37,6 +37,9 @@ priv struct Estable {
     /// Qué fotograma hay en cada hueco, de qué toma es y cómo se revela.
     tiene: Vec<u64>
     tomas: Vec<u32>
+    /// Posturas por trozo de cada fotograma. Los vecinos pueden tener otra velocidad.
+    fases: Vec<u32>
+    mapas_paso: Vec<u64>
     revelados: Vec<Revelado>
 }
 
@@ -49,8 +52,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let huesos = mult(CAMARAS + 2 * no * 64, 64)
     let formas = mult(huesos + 2 * n_huesos * 48, 64)
     let total = formas + 2 * n_pesos * 4 + 16
-    let subida = g.bufer(if radio > 0 { total } else { 16 }, .Subida)?
-    let posturas = g.bufer(if radio > 0 { total } else { 16 }, .Grafica)?
+    // Al final quedan los mapas de los fotogramas de la ventana.
+    let tam = (if radio > 0 { total } else { 16 }) + bytes_paso(a) * (2 * radio + 1)
+    let subida = g.bufer(tam, .Subida)?
+    let posturas = g.bufer(tam, .Grafica)?
     let dobladas: Vec<u64> = []
     let huecos: Vec<motor.gpu.Bufer> = []
     let tiene: Vec<u64> = []
@@ -75,7 +80,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let movimiento = if radio > 0 { g.tuberia_con_curvas(spv.movimiento, opciones, g.barridas)? } else { motor.gpu.Tuberia.vacia() }
     let junta = if radio > 0 { g.tuberia_especializada(spv.estabiliza, opciones)? } else { motor.gpu.Tuberia.vacia() }
     Estable {
-        radio, previos, limpio
+        radio, previos, limpio, fases: Vec.filled(huecos.len(), 1), mapas_paso: Vec.filled(huecos.len(), 0)
         movimiento
         junta
         subida, posturas, dobladas, huesos, formas, n_huesos, n_pesos, huecos, tiene, tomas, revelados
@@ -114,7 +119,7 @@ priv fn escribe_postura(r: Render, e: Escena, ahora: Camara, lado: u64) needs { 
 }
 
 /// Añade a las órdenes del instante lo que hace falta para saber de dónde viene y adónde va cada punto.
-priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64, fuera: bool) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
     let s = r.estable.posturas
     r.g.copia(r.estable.subida, s, r.estable.subida.tam)
     r.g.barrera()
@@ -131,11 +136,13 @@ priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64) needs { std.Unsa
     par(mut d, s.dir)
     par(mut d, r.estable.huecos[hueco].dir)
     d.push(no.to_u32())
+    d.push(if fuera { 1u32 } else { r.estable.fases[hueco] })
+    par(mut d, r.estable.mapas_paso[hueco])
     r.g.despacha(r.estable.movimiento, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
 }
 
 /// `c` es la cámara del fotograma que se guarda: su desenfoque dice lo anchos que son los contornos.
-priv fn pasa_estable(mut r: Render, huecos: [u64], modo: u32, radio: u64, piso: f32, c: Camara) -> f32
+priv fn pasa_estable(mut r: Render, huecos: [u64], h: u64, modo: u32, radio: u64, piso: f32, c: Camara) -> f32
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let d: Vec<u32> = []
     par(mut d, r.planos.dir)
@@ -147,8 +154,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     d.push(std.f32.to_bits(piso))
     d.push(std.f32.to_bits(c.lente * r.a.alto.to_f32() * 0.5 / std.f32.tan(c.fov * 0.5 * 0.017453292)))
     d.push(std.f32.to_bits(1.0 / std.f32.max(if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }, 0.001)))
-    d.push(std.f32.to_bits(r.a.obturador / r.a.trozos.to_f32()))
-    d.push(r.a.trozos)
+    let fases = r.estable.fases[h]
+    let trozos = r.a.trozos * fases
+    d.push(std.f32.to_bits(r.a.obturador / trozos.to_f32()))
+    d.push(trozos)
+    d.push(fases)
+    par(mut d, r.estable.mapas_paso[h])
     r.g.empieza()?
     r.g.despacha(r.estable.junta, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
     r.g.barrera()
@@ -190,15 +201,15 @@ priv fn limpia_hueco(mut r: Render, h: u64, n: u64, c: Camara, v: Revelado)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let dir: [u64; 1] = [r.estable.huecos[h].dir]
     if r.estable.previos > 0 {
-        let _ = pasa_estable(mut r, dir, 2, 0, 0.0, c)?
+        let _ = pasa_estable(mut r, dir, h, 2, 0, 0.0, c)?
         if r.limpiador is .Some(l) { l.pasa_auxiliares()? }
-        let _ = pasa_estable(mut r, dir, 5, 0, 0.0, c)?
+        let _ = pasa_estable(mut r, dir, h, 5, 0, 0.0, c)?
         // Los que se hubieran juntado con lo que había aquí ya no valen
         for i in 0..r.estable.tiene.len() { if r.estable.tiene[i] == NADIE || (r.estable.tiene[i] <= n + r.estable.previos && n <= r.estable.tiene[i] + r.estable.previos) { r.estable.limpio[i] = false } }
         r.estable.limpio[h] = false
     } else {
         if r.limpiador is .Some(l) { l.pasa()? }
-        let _ = pasa_estable(mut r, dir, 0, 0, 0.0, c)?
+        let _ = pasa_estable(mut r, dir, h, 0, 0, 0.0, c)?
     }
     r.estable.tiene[h] = n
     r.estable.tomas[h] = c.toma
@@ -214,15 +225,16 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             let h = k % cuantos
             if r.estable.limpio[h] || r.estable.tomas[h] != r.estable.tomas[yo % cuantos] { continue }
             let juntos = ventana(r, k, r.estable.previos)
-            let _ = pasa_estable(mut r, juntos, 3, r.estable.previos, 0.0, c)?
+            let _ = pasa_estable(mut r, juntos, h, 3, r.estable.previos, 0.0, c)?
             if r.limpiador is .Some(l) { l.pasa_luz()? }
             let dir: [u64; 1] = [r.estable.huecos[h].dir]
-            let _ = pasa_estable(mut r, dir, 4, 0, 0.0, c)?
+            let _ = pasa_estable(mut r, dir, h, 4, 0, 0.0, c)?
             r.estable.limpio[h] = true
         }
     }
     let dirs = ventana(r, yo, tras)
-    let _ = pasa_estable(mut r, dirs, if r.estable.previos > 0 { 6 } else { 1 }, tras, 0.05 / std.f32.pow(2.0, v.exposicion), c)?
+    let centro = yo % (2 * r.estable.radio + 1)
+    let _ = pasa_estable(mut r, dirs, centro, if r.estable.previos > 0 { 6 } else { 1 }, tras, 0.05 / std.f32.pow(2.0, v.exposicion), c)?
 }
 
 /// Los huecos de `yo` y de sus vecinos hasta `radio`, en orden. 0 donde no hay o es otra toma.

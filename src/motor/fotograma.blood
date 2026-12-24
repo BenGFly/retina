@@ -52,29 +52,59 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let subidas: [motor.gpu.Bufer; 2] = [r.subida, r.subida2]
     let clave = Clave {}
     let archiva = r.claves is .Some(_) && !(que is .Nuevo(_))
-    let cam_prev: Option<Camara> = .None
-    for k in 0..r.a.trozos {
-        let ranura = (k & 1).to_u64()
-        if k >= 2 {
-            r.g.usa_ranura(ranura)
+    let (fases, cam_prev, fin) = abre_obturador(mut r, mut e, n, pose)
+    let reloj = Ajustes { trozos: r.a.trozos * fases, ..r.a }
+    let h = n.to_u64() % (2 * r.estable.radio + 1)
+    let local = fases > 1 && r.paso.baldosas.len() > 0
+    let mapa = 0u64
+    if local {
+        let desde = r.estable.subida.tam - (h + 1) * bytes_paso(r.a)
+        let _ = motor.nativo.Win.copia_u32(r.estable.subida.mapa + desde, r.paso.baldosas, 4 * r.paso.baldosas.len())
+        mapa = r.estable.posturas.dir + desde
+    }
+    // Dentro de la zona se alternan los subpíxeles. Fuera se trazan los
+    // cuatro en el centro exacto del trozo original, también con su cámara.
+    let turnos = if local { fases + 1 } else { fases }
+    let total = r.a.trozos * turnos
+    let comienzo = cam_prev
+    let retirados = 0u32
+    let vecinas = 0u32
+    for envio in 0..total {
+        let trozo = envio / turnos
+        let fuera = envio % turnos == fases
+        let k = trozo * fases + envio % turnos
+        let ranura = (envio & 1).to_u64()
+        // Cada zona compara con los vecinos en su propio instante central.
+        // Con un número impar de trozos, los dos centros pueden ir seguidos.
+        // Hay dos subidas de escena, pero solo una para las posturas vecinas.
+        let central = r.estable.radio > 0 && (if fuera { trozo == r.a.trozos / 2 } else { k == reloj.trozos / 2 })
+        while envio - retirados >= 2 || (central && retirados < vecinas) {
+            r.g.usa_ranura(retirados.to_u64())
             trazado += r.g.espera()?
+            retirados += 1
         }
         r.subida = subidas[ranura]
-        let t = segundo_de(r.a, n, k)
-        let (cam_mov, sig_cam) = camara_tramo(r.a, mut e, n, k, cam_prev, pose)
+        let t = if fuera { segundo_de(r.a, n, trozo) } else { segundo_de(reloj, n, k) }
+        if envio % turnos == 0 { comienzo = cam_prev }
+        let (cam_mov, sig_cam) = if fuera { camara_tramo(r.a, mut e, n, trozo, comienzo, pose, cam_prev) }
+            else { camara_tramo(reloj, mut e, n, k, cam_prev, pose, if k + 1 == fases { fin } else { .None }) }
         cam_prev = sig_cam
         let hueco: Option<u64> = .None
-        if r.estable.radio > 0 && k == r.a.trozos / 2 {
-            hueco = .Some(n.to_u64() % (2 * r.estable.radio + 1))
+        if central {
+            vecinas = envio + 1
+            hueco = .Some(h)
+            r.estable.fases[h] = fases
+            r.estable.mapas_paso[h] = mapa
             escribe_vecinas(r, mut e, n, t, pose)
         }
         pose(t, mut e)
-        luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t, cam_mov) catch { err => {
+        // Cada subpíxel sigue recibiendo un turno por trozo, con la misma semilla y el mismo peso.
+        luces = escribe_instante(mut r, e, semilla_de(r.a, n), trozo, t, cam_mov) catch { err => {
             // Si se corrige la escena y se vuelve a intentar, las dos subidas
             // deben seguir separadas y el envío anterior ha de estar retirado.
             r.subida = subidas[0]
-            if k > 0 {
-                r.g.usa_ranura(((k - 1) & 1).to_u64())
+            if envio > retirados {
+                r.g.usa_ranura(retirados.to_u64())
                 let _ = r.g.espera()?
             }
             r.g.usa_ranura(0)
@@ -82,14 +112,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         } }
         if archiva { suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces) }
         r.g.usa_ranura(ranura)
-        envia_instante(mut r, e, k, luces, hueco, que, crudo)?
+        envia_instante(mut r, e, envio, luces, hueco, que, crudo, fases, mapa)?
     }
-    if r.a.trozos >= 2 {
-        r.g.usa_ranura(((r.a.trozos - 2) & 1).to_u64())
-        trazado += r.g.espera()?
-    }
-    if r.a.trozos >= 1 {
-        r.g.usa_ranura(((r.a.trozos - 1) & 1).to_u64())
+    for i in retirados..total {
+        r.g.usa_ranura(i.to_u64())
         trazado += r.g.espera()?
     }
     r.subida = subidas[0]
@@ -125,7 +151,7 @@ priv fn borde_de(a: Ajustes, n: u32, borde: u32) -> f32 {
 }
 
 /// Cámara al inicio y al final del tramo `k`. Si el obturador es cero o la cámara no se mueve, devuelve `.None`.
-priv fn camara_tramo(a: Ajustes, mut e: Escena, n: u32, k: u32, prev: Option<Camara>, pose: (f32, mut Escena) -> ()) -> (Option<(Camara, Camara)>, Option<Camara>) {
+priv fn camara_tramo(a: Ajustes, mut e: Escena, n: u32, k: u32, prev: Option<Camara>, pose: (f32, mut Escena) -> (), fin: Option<Camara> = .None) -> (Option<(Camara, Camara)>, Option<Camara>) {
     if a.obturador <= 0.0 { return (.None, .None) }
     let c0 = match prev {
         .Some(c) => c
@@ -134,8 +160,13 @@ priv fn camara_tramo(a: Ajustes, mut e: Escena, n: u32, k: u32, prev: Option<Cam
             e.camara
         }
     }
-    pose(borde_de(a, n, k + 1), mut e)
-    let c1 = e.camara
+    let c1 = match fin {
+        .Some(c) => c
+        .None => {
+            pose(borde_de(a, n, k + 1), mut e)
+            e.camara
+        }
+    }
     if camara_igual(c0, c1) { (.None, .Some(c1)) } else { (.Some((c0, c1)), .Some(c1)) }
 }
 

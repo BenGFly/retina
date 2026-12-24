@@ -58,7 +58,7 @@ What changed:
 
 Added after that table, also at equal time:
 
-- **Fast objects no longer look like a row of copies.** Objects move in steps inside the shutter, and each step now fills its own stretch of the path. In the fast scene, error drops another 21 % and flicker another 23 %. Their outer edge now blends with the background too, and their shadow no longer runs ahead of them: another 9 % less error and 10 % less flicker. Fur that moves very fast still shows copies.
+- **Fast objects leave fewer repeated edges.** Objects move in steps inside the shutter, and each step now fills its own stretch of the path. In the fast scene, error drops another 21 % and flicker another 23 %. Blending the outer edge with the background and keeping the shadow from running ahead cuts error by another 9 % and flicker by 10 %. [Fast fur and moving parts](#fast-fur-and-moving-parts) can also use more poses with the same rays.
 - **Smoke** has 7 % less noise and 3 % less error.
 
 Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, opening a scene again went from 8-14 seconds to under one. On a PC where NVIDIA's driver already does this, it changes nothing. After that, loading itself got faster too: on that T4, opening Blender's Classroom again went from 2.7 to 0.5 seconds, and a chess set with 33 textures from 8.1 to 2.9.
@@ -90,6 +90,14 @@ The limits: it more than doubles the memory, and it only pays off when strands a
 ```powershell
 $env:FERIA_DETALLE=2; ./salida/cortos.feria.exe 92-99 960 8 1 salida/fur 3 8
 ```
+
+### Fast fur and moving parts
+
+When a fox shakes its head, the tips of its ears can cross dozens of pixels between two poses. With `detalle: 2`, Retina can spread each pixel's four subpixels over two or four poses per step. This makes the individual copies of a strand harder to see. The ray count stays the same, but preparing the extra poses takes time.
+
+Retina checks the motion of visible meshes, including strand tips, roots and centres. A jump of more than five output pixels per step can trigger the extra poses. The test accounts for focus and the size of the moving part. When fur triggers it, only the tiles swept by moving fur and a margin around them use those poses. Elsewhere all four subpixels still see the middle of the step. A separate fix keeps neighbouring frames from leaving a trace of fur on the background it just uncovered.
+
+This runs automatically with an open shutter, `detalle: 2` and 2–15 steps (`trozos`, normally 16). Set `entrelazar: false` to turn it off. Retina skips it in live sessions, in exact mode (`exacto: true`), when saving or reusing raw frames, with `reparto` or `cristal` above 1, and when `guia`, `ruleta` or photon caustics are active.
 
 ## Built for agents
 
@@ -183,7 +191,7 @@ This is days old, on top of a language that is itself pre-alpha. It makes finish
 - **Materials**: only part of Blender's Principled BSDF is covered. Node graphs have to be baked to textures or rewritten.
 - **Scenes**: they are written in code or brought in as GLB from code. A program that renders any GLB and a Blender add-on are being built.
 - **Caustics** are optional, a bit soft, and flicker slightly.
-- **Motion blur** is continuous for the camera. Objects still move in steps inside the shutter, and hiding them needs at least one neighbour frame; it does not cover fur yet.
+- **Motion blur** is continuous for the camera. Objects move in steps inside the shutter. Smoothing between those steps needs at least one neighbour frame. The fastest fur can still leave fine lines, and moving patterns in the same tiles can lose some detail.
 - **Shortcuts**: films use a few to save time (the light cache, a brightness limit, scales without fine relief on bounced light). `exacto: true` turns all of them off, and anything that renders Blender scenes will use it by default.
 - **Hardware**: only NVIDIA has been tried, and there is no user interface.
 

@@ -341,7 +341,8 @@ void main() {
   T_ = Toma(pc.toma); if (CON_CACHE) g_cache = CacheLuz(pc.cache);
   Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
   Vec3s D = Vec3s(T_.color + 36ul * uint64_t(T_.res.x) * uint64_t(T_.res.y));
-  bool ind = pc.cola_out != 0ul || pc.ronda > 0u;
+  bool entrelaza = CON_MOV_CAM && pc.ronda >= 16u;
+  bool ind = !entrelaza && (pc.cola_out != 0ul || pc.ronda > 0u);
   uvec2 px; uint veces = 1u, tope = max(T_.cristal, 1u), m0 = 0u, cuantas = T_.muestras, sub = 0u, item = 0u;
   if (ind) {
     if (pc.ronda == 0u) {
@@ -362,7 +363,19 @@ void main() {
     tope = min(max(tope, T_.reparto), 16u);
     m0 = pc.ronda * T_.muestras;
   } else {
-    px = PIXEL + pc.desde; if (any(greaterThanEqual(px, T_.res))) return;
+    px = PIXEL + pc.desde;
+    if (entrelaza && pc.ronda != 22u) {
+      // Dos diagonales o cuatro esquinas. Cada subpíxel se escribe una sola vez por vuelta.
+      if (pc.ronda < 18u) px.x = 2u * px.x + ((pc.ronda ^ px.y) & 1u);
+      else {
+        uint turno = pc.ronda - 18u;
+        px = 2u * px + uvec2(turno & 1u, (turno ^ (turno >> 1u)) & 1u);
+      }
+    }
+    if (any(greaterThanEqual(px, T_.res))) return;
+    // Las rondas de posturas no usan la cola del reparto. En su lugar
+    // se pasa el mapa de las baldosas donde se mueve el pelo.
+    if (entrelaza && en_zona_paso(pc.cola_in, px, T_.res) == (pc.ronda == 22u)) return;
     if (T_.cristal > 1u && ve_cristal(px)) veces = T_.cristal;
     cuantas = T_.muestras * veces;
   }

@@ -47,9 +47,14 @@ priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, 
 
 /// `hueco` dice dónde apuntar lo que se mueve cada punto, si hace falta en este instante.
 /// `crudo` es la ranura donde se guarda lo trazado: se recupera antes del primer instante si solo se rehace un trozo.
-priv fn envia_instante(mut r: Render, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>)
+priv fn envia_instante(mut r: Render, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>, fases: u32 = 1, mapa: u64 = 0)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     if trozo == 0 { r.g.empieza()? } else { r.g.empieza_tras()? }
+    let turnos = if mapa == 0 { fases } else { fases + 1 }
+    if trozo == 0 && mapa != 0 {
+        let desde = mapa - r.estable.posturas.dir
+        r.g.copia_entre(r.estable.subida, desde, r.estable.posturas, desde, bytes_paso(r.a))
+    }
     let copia_tam = mult(r.r.luces + n_luces.to_u64() * 72 + TAM_TRAMOS, 16)
     r.g.copia(r.subida, r.escena, copia_tam)
     r.g.barrera()
@@ -172,11 +177,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
                 r.g.barrera()
             }
         } else {
+            par(mut d, mapa)
             par(mut d, 0)
-            par(mut d, 0)
-            parametros_ronda(mut d, 0, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
+            // 0..15 son las rondas del reparto. 16 y 17 eligen una diagonal del píxel.
+            // 18..21 eligen una esquina, cambiando el orden en cada vuelta.
+            // 22 traza el resto del encuadre en el instante habitual.
+            let fuera = trozo % turnos == fases
+            let k = trozo / turnos * fases + trozo % turnos
+            let ronda = if fuera { 22u32 } else if fases == 4 { 18 + ((k ^ (k >> 2)) & 3) }
+                else if fases == 2 { 16 + (k & 1) } else { 0u32 }
+            parametros_ronda(mut d, ronda, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
             r.g.vincula(r.banco)
-            r.g.traza(r.trazador, d, zw, zh)
+            r.g.traza(r.trazador, d, if !fuera && fases > 1 { zw / 2 } else { zw }, if !fuera && fases == 4 { zh / 2 } else { zh })
         }
     }
     if r.ruleta is .Some(t) {
@@ -205,7 +217,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
     }
     if r.cache is .Some(t) {
-        if trozo + 1 < r.a.trozos {
+        if (trozo + 1) % turnos == 0 && trozo + 1 < r.a.trozos * turnos {
             let dc: Vec<u32> = Vec.with_capacity(2)
             par(mut dc, cache)
             r.g.barrera()
@@ -220,6 +232,6 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             r.g.barrera()
         }
     }
-    if hueco is .Some(h) { apunta_movimiento(mut r, e, h) }
+    if hueco is .Some(h) { apunta_movimiento(mut r, e, h, trozo % turnos == fases) }
     r.g.lanza()?
 }

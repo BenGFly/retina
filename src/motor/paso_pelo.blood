@@ -1,0 +1,692 @@
+// Cuánto salta la silueta entre las dos posturas que ya pide la cámara.
+namespace motor
+
+priv struct PiezaInicial {
+    indice: u64
+    t: math.Transform
+    hueso: u64
+    forma: u64
+    nh: u64
+    nf: u64
+}
+
+priv struct PosturaInicial {
+    piezas: Vec<PiezaInicial>
+    huesos: Vec<math.Transform>
+    formas: Vec<f32>
+}
+
+// Las piezas quietas se reconocen por su transformación y su pose. Guardamos
+// los huesos y las formas seguidos para evitar una reserva por objeto.
+priv fn postura_inicial(e: Escena) -> PosturaInicial {
+    let piezas: Vec<PiezaInicial> = Vec.with_capacity(e.objetos.len())
+    let huesos: Vec<math.Transform> = []
+    let formas: Vec<f32> = []
+    for i in 0..e.objetos.len() {
+        let o = e.objetos[i]
+        if !o.visible { continue }
+        piezas.push(PiezaInicial { indice: i, t: o.t, hueso: huesos.len(), forma: formas.len(), nh: o.huesos.len(), nf: o.pesos_formas.len() })
+        if o.huesos.len() > 0 { huesos.append_copy(o.huesos) }
+        if o.pesos_formas.len() > 0 { formas.append_copy(o.pesos_formas) }
+    }
+    PosturaInicial { piezas, huesos, formas }
+}
+
+priv fn mismo_eje(a: math.Vec3, b: math.Vec3) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z
+}
+
+priv fn mismo_sitio(a: math.Transform, b: math.Transform) -> bool {
+    mismo_eje(a.translation, b.translation) && mismo_eje(a.x_axis, b.x_axis)
+        && mismo_eje(a.y_axis, b.y_axis) && mismo_eje(a.z_axis, b.z_axis)
+}
+
+priv fn misma_pose(inicio: PosturaInicial, p: PiezaInicial, o: Objeto) -> bool {
+    if !mismo_sitio(p.t, o.t) { return false }
+    for k in 0..p.nh { if !mismo_sitio(inicio.huesos[p.hueso + k], o.huesos[k]) { return false } }
+    for k in 0..p.nf { if inicio.formas[p.forma + k] != o.pesos_formas[k] { return false } }
+    true
+}
+
+// Las dos caras de una hoja suelen ocupar dos mitades iguales de la
+// malla. Muestrear un cuarto antes y un cuarto después del centro de
+// cada tramo evita medir dos veces los mismos puntos en esos dos lados.
+priv fn punto_del_paso(m: Malla, k: u64, n: u64) -> u64 {
+    let cuarto = if k < n / 2 { 1u64 } else { 3u64 }
+    (4 * k + cuarto) * m.n_vertices() / (4 * n)
+}
+
+// Cada hebra tiene un punto más que tramos. El tramo k empieza en el
+// punto k + número de hebra. Buscamos el primer tramo de la siguiente
+// para dar con la punta sin recorrer el pelaje, aunque varíe la longitud.
+priv fn punta_de_hebra(m: Malla, hebra: u64) -> u64 {
+    let a = 0u64
+    let b = m.indices.len()
+    while a < b {
+        let k = (a + b) / 2
+        if m.indices[k].to_u64() <= k + hebra { a = k + 1 } else { b = k }
+    }
+    m.indices[a - 1].to_u64() + 1
+}
+
+priv fn muestra_del_paso(m: Malla, mut muestra: [u64]) -> u64 {
+    if m.n_vertices() <= muestra.len() {
+        for j in 0..m.n_vertices() { muestra[j] = j }
+        return m.n_vertices()
+    }
+    if !m.curvas {
+        for k in 0..muestra.len() { muestra[k] = punto_del_paso(m, k, muestra.len()) }
+        return muestra.len()
+    }
+    // Elegir tramos a intervalos regulares puede dejarnos siempre en la
+    // raíz. Elegimos hebras y seguimos la punta, la raíz y el centro.
+    let hebras = m.n_vertices() - m.indices.len()
+    let n = std.num.min(hebras, muestra.len() / (if hebras == m.indices.len() { 2u64 } else { 3u64 }))
+    let cuantos = 0u64
+    for k in 0..n {
+        let i = (2 * k + 1) * hebras / (2 * n)
+        let punta = punta_de_hebra(m, i)
+        let raiz = punta - std.f32.abs(m.vertices[8 * punta + 7]).to_u64()
+        muestra[cuantos] = punta
+        muestra[cuantos + 1] = raiz
+        cuantos += 2
+        if punta > raiz + 1 { muestra[cuantos] = (raiz + punta) / 2; cuantos += 1 }
+    }
+    cuantos
+}
+
+priv fn longitud2(v: math.Vec3) -> f32 { v.dot(v) }
+
+@derive(Copy)
+priv struct VerticePaso {
+    j: u64
+    p: math.Vec3
+    huesos: u32
+    pesos: u32
+}
+
+priv struct MuestraPaso {
+    puntos: Vec<VerticePaso> = []
+    huesos: Vec<u64> = []
+    centro: math.Vec3 = math.Vec3.ZERO
+    radio: f32 = 0.0
+}
+
+// Los puntos en reposo son los mismos en todos los fotogramas. Guardamos
+// la muestra al primer movimiento, junto con el radio para las copias rígidas.
+priv fn prepara_muestra(m: Malla) -> MuestraPaso {
+    let indices = [0u64; 256]
+    let n = muestra_del_paso(m, mut indices)
+    let puntos: Vec<VerticePaso> = Vec.with_capacity(n)
+    let menor = math.Vec3.splat(1.0e30)
+    let mayor = math.Vec3.splat(-1.0e30)
+    let vistos = [false; 256]
+    for k in 0..n {
+        let j = indices[k]
+        let p = m.punto(j)
+        menor = menor.min(p); mayor = mayor.max(p)
+        let huesos = if m.con_huesos() { m.huesos[j] } else { 0u32 }
+        let pesos = if m.con_huesos() { m.pesos[j] } else { 0u32 }
+        puntos.push(VerticePaso { j, p, huesos, pesos })
+        for i in 0u32..4 {
+            if ((pesos >> (8 * i)) & 255) > 0 { vistos[((huesos >> (8 * i)) & 255).to_u64()] = true }
+        }
+    }
+    let huesos: Vec<u64> = []
+    for h in 0u64..256 { if vistos[h] { huesos.push(h) } }
+    let centro = menor.add(mayor).scale(0.5)
+    let radio = 0.0f32
+    for p in puntos { radio = std.f32.max(radio, longitud2(p.p.sub(centro))) }
+    MuestraPaso { puntos, huesos, centro, radio: std.f32.sqrt(radio) }
+}
+
+// El giro puede mover un punto como mucho su radio por la norma de la
+// diferencia entre ejes. La diagonal y la profundidad más corta acotan la
+// proyección de ese recorrido, también en las esquinas de la imagen.
+priv fn puede_saltar(a: math.Transform, b: math.Transform, muestra: MuestraPaso, ojo: math.Vec3, z: math.Vec3, diagonal: f32, umbral: f32) -> bool {
+    let radio = muestra.radio
+    let ancho = radio * std.f32.sqrt(longitud2(math.Vec3.new(z.dot(b.x_axis), z.dot(b.y_axis), z.dot(b.z_axis))))
+    let centro = b.transform_point3(muestra.centro)
+    let cerca = centro.sub(ojo).dot(z) - ancho
+    if cerca <= 0.001 { return true }
+    let giro = longitud2(b.x_axis.sub(a.x_axis)) + longitud2(b.y_axis.sub(a.y_axis)) + longitud2(b.z_axis.sub(a.z_axis))
+    let recorrido = centro.distance(a.transform_point3(muestra.centro)) + radio * std.f32.sqrt(giro)
+    diagonal * recorrido > umbral * cerca
+}
+
+// La posición usa los mismos pesos que la piel. Para seguir el movimiento
+// bastan los dos puntos, sin calcular normales ni volver a leer los pesos.
+priv fn par_del_paso(m: Malla, o: Objeto, huesos: [math.Transform], formas: [f32], vertice: VerticePaso) -> (math.Vec3, math.Vec3) {
+    let j = vertice.j
+    if m.n_formas > 0 {
+        let (p, _) = vertice_posado(m, huesos, formas, j)
+        let (q, _) = vertice_glb(m, o, j)
+        return (p, q)
+    }
+    let v = vertice.p
+    if !m.con_huesos() { return (v, v) }
+    let pesos = vertice.pesos
+    let indices = vertice.huesos
+    let p = math.Vec3.ZERO
+    let q = math.Vec3.ZERO
+    let total = 0.0f32
+    for k in 0u32..4 {
+        let w = ((pesos >> (8 * k)) & 255).to_f32()
+        if w == 0.0 { continue }
+        let h = ((indices >> (8 * k)) & 255).to_u64()
+        let a = huesos[h].transform_point3(v)
+        let b = o.huesos[h].transform_point3(v)
+        if pesos == 255 { return (a, b) }
+        p = p.add(a.scale(w))
+        q = q.add(b.scale(w))
+        total += w
+    }
+    (p.scale(1.0 / total), q.scale(1.0 / total))
+}
+
+@derive(Copy)
+priv struct PuntoPaso {
+    u: f32 = 0.0
+    v: f32 = 0.0
+    j: u64 = 0
+}
+
+// Pasar de 16 a 32 posturas deja un solo subpíxel en cada una. Solo
+// compensa si el salto supera tres veces el grosor en la dirección del
+// movimiento. Una hebra tiene diámetro propio, aunque el mechón sea ancho.
+priv fn rebasa_grosor(m: Malla, t: math.Transform, puntos: [PuntoPaso], j: u64, du: f32, dv: f32, escala: f32, paso: f32) -> bool {
+    let largo2 = du * du + dv * dv
+    if m.curvas {
+        let factor2 = std.f32.max(longitud2(t.x_axis), std.f32.max(longitud2(t.y_axis), longitud2(t.z_axis)))
+        let diametro = 2.0 * m.vertices[8 * j + 3] * escala
+        return largo2 > 9.0 * diametro * diametro * factor2
+    }
+    // Si hay fragmentos rígidos en la misma malla, no mezclar los de otro
+    // hueso. Con un solo punto no se conoce el grosor.
+    let aislado = m.con_huesos() && m.pesos[j] == 255
+    let d0 = 1.0e30f32
+    let d1 = -d0
+    let cuenta = 0u32
+    for p in puntos {
+        if aislado && (m.pesos[p.j] != 255 || (m.huesos[p.j] & 255) != (m.huesos[j] & 255)) { continue }
+        let d = p.u * du + p.v * dv
+        d0 = std.f32.min(d0, d)
+        d1 = std.f32.max(d1, d)
+        cuenta += 1
+    }
+    if cuenta < 2 { return paso > 20.0 }
+    // La proyección anterior lleva ya un factor de longitud.
+    largo2 > 3.0 * (d1 - d0)
+}
+
+priv struct PlanPaso {
+    muestras: Vec<MuestraPaso> = []
+    baldosas: Vec<u32> = []
+}
+
+// Baldosas de 32 píxeles de salida a detalle 2. Un mapa por fotograma,
+// porque al limpiarlo pueden estar ya trazados varios de los siguientes.
+priv fn columnas_paso(a: Ajustes) -> u64 { (a.ancho.to_u64() + 63) / 64 }
+
+priv fn celdas_paso(a: Ajustes) -> u64 { columnas_paso(a) * ((a.alto.to_u64() + 63) / 64) }
+
+priv fn bytes_paso(a: Ajustes) -> u64 { mult(4 * celdas_paso(a), 16) }
+
+// El movimiento que pide más posturas es el del objeto. Para decidir
+// dónde aplicarlas sí cuenta también el viaje de la cámara hasta el cierre.
+priv fn barre_pelo(mut mapa: Vec<u32>, a: Ajustes, c: Camara, fin: Camara, m: Malla, o: Objeto, pieza: PiezaInicial, huesos: [math.Transform], formas: [f32], muestra: MuestraPaso) {
+    let (x, y) = ejes_de(c)
+    let (x1, y1) = ejes_de(fin)
+    let z = c.mira.sub(c.ojo).normalize_or_zero()
+    let z1 = fin.mira.sub(fin.ojo).normalize_or_zero()
+    let w = a.ancho.to_f32() * 0.25
+    let h = a.alto.to_f32() * 0.25
+    let f = h / std.f32.tan(c.fov * 0.5 * 0.017453292)
+    let f1 = h / std.f32.tan(fin.fov * 0.5 * 0.017453292)
+    let izquierda = 1.0e30f32
+    let arriba = izquierda
+    let derecha = -izquierda
+    let abajo = -izquierda
+    for v in muestra.puntos {
+        let (p0, p1) = par_del_paso(m, o, huesos, formas, v)
+        let p = pieza.t.transform_point3(p0).sub(c.ojo)
+        let q = o.t.transform_point3(p1).sub(fin.ojo)
+        let zp = p.dot(z)
+        let zq = q.dot(z1)
+        if zp < 0.001 || zq < 0.001 { continue }
+        let u = w + p.dot(x) * f / zp
+        let v0 = h - p.dot(y) * f / zp
+        let du = w + q.dot(x1) * f1 / zq - u
+        let dv = h - q.dot(y1) * f1 / zq - v0
+        if std.f32.abs(du) > w || std.f32.abs(dv) > h { continue }
+        let uf = u + du * a.trozos.to_f32()
+        let vf = v0 + dv * a.trozos.to_f32()
+        izquierda = std.f32.min(izquierda, std.f32.min(u, uf))
+        arriba = std.f32.min(arriba, std.f32.min(v0, vf))
+        derecha = std.f32.max(derecha, std.f32.max(u, uf))
+        abajo = std.f32.max(abajo, std.f32.max(v0, vf))
+    }
+    if derecha < izquierda { return }
+    // Una baldosa de margen para el desenfoque y la limpieza con los vecinos.
+    let margen = 32.0f32
+    let x0 = std.f32.clamp(izquierda - margen, 0.0, 2.0 * w).to_u64() / 32
+    let y0 = std.f32.clamp(arriba - margen, 0.0, 2.0 * h).to_u64() / 32
+    let x2 = (std.f32.clamp(derecha + margen + 1.0, 0.0, 2.0 * w).to_u64() + 31) / 32
+    let y2 = (std.f32.clamp(abajo + margen + 1.0, 0.0, 2.0 * h).to_u64() + 31) / 32
+    if x0 >= x2 || y0 >= y2 { return }
+    if mapa.len() == 0 { mapa = Vec.filled(celdas_paso(a), 0u32) }
+    for fila in y0..y2 {
+        for col in x0..x2 { mapa[fila * columnas_paso(a) + col] = 1 }
+    }
+}
+
+// La cámara ya interpola su movimiento. Solo cuenta el que tendría la pieza
+// con la cámara quieta, en píxeles de salida. Fuera de foco, en diámetros
+// de la mancha. Se siguen hasta 256 puntos por pieza para incluir zonas pequeñas que se muevan solas.
+priv fn fases_visibles(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes) -> u32 {
+    let plan = PlanPaso {}
+    fases_en_zona(inicio, e, c, a, mut plan)
+}
+
+priv fn fases_en_zona(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes, mut plan: PlanPaso) -> u32 {
+    let z = c.mira.sub(c.ojo).normalize_or_zero()
+    let (x, y) = ejes_de(c)
+    let alto = (a.alto / a.detalle).to_f32() * 0.5
+    let ancho = (a.ancho / a.detalle).to_f32() * 0.5
+    let escala = alto / std.f32.tan(c.fov * 0.5 * 0.017453292)
+    let foco = std.f32.max(if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }, 0.001)
+    // El margen del 10 % incluye puntos que están entrando en el cuadro.
+    let diagonal = std.f32.sqrt(escala * escala + 1.21 * (alto * alto + ancho * ancho))
+    plan.baldosas.clear()
+    while plan.muestras.len() < e.mallas.len() { plan.muestras.push(MuestraPaso {}) }
+    let puntos = [PuntoPaso {}; 256]
+    let fases = 1u32
+    let hay_pelo_rapido = false
+    for pieza in inicio.piezas {
+        let o = e.objetos[pieza.indice]
+        if !o.visible || o.huesos.len() != pieza.nh || o.pesos_formas.len() != pieza.nf || misma_pose(inicio, pieza, o) { continue }
+        let m = e.mallas[o.malla]
+        let huesos = inicio.huesos.view_of()[pieza.hueso..pieza.hueso + pieza.nh]
+        let formas = inicio.formas.view_of()[pieza.forma..pieza.forma + pieza.nf]
+        let rigida = pieza.nh == 0 && pieza.nf == 0
+        if plan.muestras[o.malla].puntos.len() == 0 { plan.muestras[o.malla] = prepara_muestra(m) }
+        let muestra = plan.muestras[o.malla]
+        let umbral = if m.curvas { 1.4f32 } else { 5.0f32 }
+        if rigida && !puede_saltar(pieza.t, o.t, muestra, c.ojo, z, diagonal, umbral) { continue }
+        // Cada posición es una media ponderada. Si ningún hueso puede
+        // mover la muestra lo bastante, tampoco pueden hacerlo sus mezclas.
+        if pieza.nh > 0 && pieza.nf == 0 {
+            let posible = false
+            for h in muestra.huesos {
+                if puede_saltar(pieza.t.mul(huesos[h]), o.t.mul(o.huesos[h]), muestra, c.ojo, z, diagonal, umbral) {
+                    posible = true
+                    break
+                }
+            }
+            if !posible { continue }
+        }
+        let x0 = 1.0e30f32
+        let y0 = 1.0e30f32
+        let x1 = -x0
+        let y1 = -y0
+        let paso = 0.0f32
+        let detras = false
+        let tomados = 0u64
+        let rapido = 0u64
+        let dx = 0.0f32
+        let dy = 0.0f32
+        let por_metro = 0.0f32
+        for vertice in muestra.puntos {
+            let j = vertice.j
+            let (v0, v1) = par_del_paso(m, o, huesos, formas, vertice)
+            let p = pieza.t.transform_point3(v0).sub(c.ojo)
+            let zp = p.dot(z)
+            if zp < 0.001 { detras = true; continue }
+            let u = p.dot(x) * escala / zp
+            let v = p.dot(y) * escala / zp
+            puntos[tomados] = PuntoPaso { u, v, j }
+            tomados += 1
+            x0 = std.f32.min(x0, u); x1 = std.f32.max(x1, u)
+            y0 = std.f32.min(y0, v); y1 = std.f32.max(y1, v)
+            if std.f32.abs(u) > ancho * 1.1 || std.f32.abs(v) > alto * 1.1 { continue }
+            let q = o.t.transform_point3(v1).sub(c.ojo)
+            let zq = q.dot(z)
+            if zq < 0.001 { continue }
+            let du = q.dot(x) * escala / zq - u
+            let dv = q.dot(y) * escala / zq - v
+            // Mover una pieza más de media pantalla en un solo paso suele
+            // ser una forma de ocultarla de golpe, sin recorrer el camino.
+            if std.f32.abs(du) > ancho || std.f32.abs(dv) > alto { continue }
+            let radio = c.lente * escala * std.f32.abs(1.0 / zp - 1.0 / foco)
+            let salto = std.f32.sqrt(du * du + dv * dv) / std.f32.max(1.0, 2.0 * radio)
+            if salto > paso {
+                paso = salto
+                rapido = j
+                dx = du; dy = dv
+                por_metro = escala / zp
+            }
+        }
+        // Al repartir, también aprovechan las fases las hebras que dan
+        // saltos de más de 1,4 píxeles, donde empieza el filtro de movimiento.
+        // Por sí solas no aumentan el número de posturas.
+        if paso <= umbral { continue }
+        // Si un suelo o una pared rodean la cámara, algunos puntos
+        // cruzan el ojo y su proyección se dispara sin que pase un borde.
+        if rigida && !m.curvas {
+            let cubre_x = x0 <= -ancho && x1 >= ancho
+            let cubre_y = y0 <= -alto && y1 >= alto
+            if (cubre_x && cubre_y) || (detras && (cubre_x || cubre_y)) { continue }
+        }
+        let w = std.f32.min(x1, ancho) - std.f32.max(x0, -ancho)
+        let h = std.f32.min(y1, alto) - std.f32.max(y0, -alto)
+        // Una mata de 8 por 8 píxeles también cuenta. No basta con
+        // que asome un extremo por la esquina.
+        if w >= 0.0 && h >= 0.0 && w + h >= 16.0 {
+            if m.curvas {
+                barre_pelo(mut plan.baldosas, a, c, e.camara, m, o, pieza, huesos, formas, muestra)
+                if paso <= 5.0 { continue }
+                hay_pelo_rapido = true
+            }
+            if a.trozos <= 8 && paso > 10.0 && rebasa_grosor(m, pieza.t, puntos[0..tomados], rapido, dx, dy, por_metro, paso) { fases = 4 }
+            else if fases == 1 { fases = 2 }
+        }
+    }
+    // Si el pelo lo cubre todo, no hace falta el turno del resto de la imagen.
+    let hay_baldosas_fuera = false
+    for celda in plan.baldosas {
+        if celda == 0 { hay_baldosas_fuera = true; break }
+    }
+    if !hay_pelo_rapido || !hay_baldosas_fuera { plan.baldosas.clear() }
+    fases
+}
+
+priv fn abre_obturador(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> ()) -> (u32, Option<Camara>, Option<Camara>) {
+    let a = r.a
+    // Las rondas adaptativas y las capturas parciales necesitan el píxel entero en cada instante.
+    if !a.entrelazar || a.detalle != 2 || a.obturador <= 0.0 || a.trozos < 2 || a.trozos >= 16
+        || a.exacto || (r.r.opciones & (GUIA | RULETA | FOTONES)) != 0
+        || a.reparto > 1 || a.cristal > 1 || a.archivar || r.crudos.len() > 0 {
+        return (1, .None, .None)
+    }
+    pose(borde_de(a, n, 0), mut e)
+    let c = e.camara
+    let inicio = postura_inicial(e)
+    pose(borde_de(a, n, 1), mut e)
+    let fases = if c.toma == e.camara.toma { fases_en_zona(inicio, e, c, a, mut r.paso) } else { 1u32 }
+    (fases, .Some(c), .Some(e.camara))
+}
+
+test "solo las piezas visibles de cierto tamaño necesitan más posturas" {
+    let e = Escena.nueva()
+    let id = e.malla(motor.formas.caja(math.Vec3.ONE, 0.0, 1))
+    let _ = e.objeto(id, 0, math.Transform.IDENTITY)
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let inicio = postura_inicial(e)
+    assert fases_visibles(inicio, e, c, a) == 1
+    e.objetos[0].t = math.Transform.from_translation(math.Vec3.X.scale(0.21))
+    assert fases_visibles(inicio, e, c, a) == 2
+    e.objetos[0].t = math.Transform.from_translation(math.Vec3.X.scale(0.5))
+    // El salto supera diez píxeles, pero la caja es más ancha que el salto.
+    assert fases_visibles(inicio, e, c, a) == 2
+    assert fases_visibles(inicio, e, Camara { foco: 0.7, lente: 0.2, ..c }, a) == 1
+    e.objetos[0].visible = false
+    assert fases_visibles(inicio, e, c, a) == 1
+    let chico = e.malla(motor.formas.caja(math.Vec3.splat(0.02), 0.0, 1))
+    let i = e.objeto(chico, 0, math.Transform.IDENTITY)
+    let de = postura_inicial(e)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.X)
+    assert fases_visibles(de, e, c, a) == 1
+}
+
+test "una pieza que aparece o desaparece durante el obturador no activa más posturas" {
+    let e = Escena.nueva()
+    let id = e.malla(motor.formas.caja(math.Vec3.ONE, 0.0, 1))
+    let i = e.objeto(id, 0, math.Transform.IDENTITY)
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let antes = postura_inicial(e)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.X)
+    e.objetos[i].visible = false
+    assert fases_visibles(antes, e, c, a) == 1
+    let oculto = postura_inicial(e)
+    e.objetos[i].t = math.Transform.IDENTITY
+    e.objetos[i].visible = true
+    assert fases_visibles(oculto, e, c, a) == 1
+}
+
+test "un suelo que cruza el ojo y una pared sin bordes en el cuadro no dan un salto" {
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.Z.neg(), fov: 90.0 }
+    // Hay puntos a la vista. Uno cruza más de diez píxeles al mover el decorado.
+    for suelo in [true, false] {
+        let e = Escena.nueva()
+        let m = Malla.vacia()
+        for z in [-10.0f32, -1.0, 1.0] {
+            for x in [-50.0f32, 0.0, 50.0] {
+                let p = if suelo { math.Vec3.new(x, -0.5, z) } else { math.Vec3.new(x, z * 5.0 + 5.0, -1.0) }
+                motor.formas.vertice(mut m, p, math.Vec3.Y, 0.0, 0.0)
+            }
+        }
+        m.indices = [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4, 3, 4, 6, 4, 7, 6, 4, 5, 7, 5, 8, 7]
+        let i = e.objeto(e.malla(move m), 0, math.Transform.IDENTITY)
+        let antes = postura_inicial(e)
+        e.objetos[i].t = math.Transform.from_translation(math.Vec3.X)
+        assert fases_visibles(antes, e, c, a) == 1
+    }
+}
+
+test "el paso detecta un hueso o una expresión aunque el objeto se quede en su sitio" {
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    for forma in [false, true] {
+        let e = Escena.nueva()
+        let m = Malla.vacia()
+        let _ = m.hebra([math.Vec3.Y, math.Vec3.ZERO], 0.01, 0.01)
+        m.huesos = [0, 0]
+        m.pesos = [255, 255]
+        if forma {
+            m.n_formas = 1
+            m.formas = [16384, 0, 0, 16384, 0, 0]
+        }
+        let i = e.objeto(e.malla(move m), 0, math.Transform.IDENTITY)
+        e.objetos[i].huesos = [math.Transform.IDENTITY]
+        if forma { e.objetos[i].pesos_formas = [0.0] }
+        let antes = postura_inicial(e)
+        assert fases_visibles(antes, e, c, a) == 1
+        if forma { e.objetos[i].pesos_formas[0] = 1.0 }
+        else { e.objetos[i].huesos[0] = math.Transform.from_translation(math.Vec3.X.scale(0.5)) }
+        assert fases_visibles(antes, e, c, a) == 4
+        assert fases_visibles(antes, e, c, Ajustes { trozos: 12, ..a }) == 2
+    }
+}
+
+test "al muestrear una hoja a dos caras las dieciséis posiciones son distintas" {
+    let m = Malla.vacia()
+    for lado in 0..2 {
+        for k in 0..16 { motor.formas.vertice(mut m, math.Vec3.X.scale(k.to_f32()), math.Vec3.Y, 0.0, 0.0) }
+    }
+    let vistos: Vec<bool> = Vec.filled(16, false)
+    for k in 0u64..16 {
+        let x = m.punto(punto_del_paso(m, k, 16)).x.to_u64()
+        assert !vistos[x]
+        vistos[x] = true
+    }
+}
+
+test "una rueda que gira y avanza necesita dos fases aunque un punto de la llanta salte más de diez píxeles" {
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let e = Escena.nueva()
+    let rueda = motor.formas.torno([math.Vec2.new(0.5, -0.05), math.Vec2.new(0.5, 0.05)], 32)
+    let eje = math.Transform.from_rotation_x(1.57079633)
+    let i = e.objeto(e.malla(move rueda), 0, eje)
+    let inicio = postura_inicial(e)
+    let gira = math.Transform.from_rotation_z(-1.0).mul(eje)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.X.scale(0.5)).mul(gira)
+    assert fases_visibles(inicio, e, c, a) == 2
+}
+
+test "una brizna que cruza el cuadro no tiene el mismo grosor a lo ancho que a lo largo" {
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let e = Escena.nueva()
+    let m = motor.formas.caja(math.Vec3.new(0.02, 1.0, 0.02), 0.0, 1)
+    let i = e.objeto(e.malla(move m), 0, math.Transform.IDENTITY)
+    let inicio = postura_inicial(e)
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.X.scale(0.5))
+    assert fases_visibles(inicio, e, c, a) == 4
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.Y.scale(0.5))
+    assert fases_visibles(inicio, e, c, a) == 2
+    // Se esconde de golpe bajo tierra, sin pasar por todas las posiciones.
+    e.objetos[i].t = math.Transform.from_translation(math.Vec3.Y.scale(-3.0))
+    assert fases_visibles(inicio, e, c, a) == 1
+}
+
+test "dos fragmentos que vuelan por separado no se miden como una sola pieza" {
+    let m = Malla.vacia()
+    m.huesos = [0, 0, 1]
+    m.pesos = [255, 255, 255]
+    let p = [PuntoPaso { j: 0 }, PuntoPaso { j: 1, u: 1.0 }, PuntoPaso { j: 2, u: 70.0 }]
+    let t = math.Transform.IDENTITY
+    assert rebasa_grosor(m, t, p, 0, 12.0, 0.0, 1.0, 12.0)
+    assert !rebasa_grosor(m, t, p, 2, 12.0, 0.0, 1.0, 12.0)
+    assert rebasa_grosor(m, t, p, 2, 21.0, 0.0, 1.0, 21.0)
+}
+
+// Una oreja ocupa el 5 % de una malla. Probamos todas sus posiciones en la lista.
+test "una oreja dentro de una malla grande" {
+    let ve: u32 = 0
+    for desde in 0..20 {
+        let e = Escena.nueva()
+        let m = Malla.vacia()
+        for i in 0..1000 {
+            let x = (i.to_f32() - 500.0) * 0.001
+            let _ = m.hebra([math.Vec3.new(x, 0.0, 0.0), math.Vec3.new(x, 0.2, 0.0)], 0.001, 0.001)
+            let mueve = i / 50 == desde
+            m.huesos.push(if mueve { 1 } else { 0 })
+            m.huesos.push(if mueve { 1 } else { 0 })
+            m.pesos.push(255)
+            m.pesos.push(255)
+        }
+        let id = e.malla(m)
+        let _ = e.objeto(id, 0, math.Transform.IDENTITY)
+        e.objetos[0].huesos = [math.Transform.IDENTITY, math.Transform.IDENTITY]
+        let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+        let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+        let inicio = postura_inicial(e)
+        e.objetos[0].huesos = [math.Transform.IDENTITY, math.Transform.from_translation(math.Vec3.X.scale(0.5))]
+        if fases_visibles(inicio, e, c, a) == 4 { ve += 1 }
+    }
+    assert ve == 20
+}
+
+// La raíz está quieta y la punta barre 24 píxeles por paso.
+priv fn puntas_que_barren(hebras: u32, tramos: u32) -> u32 {
+    let e = Escena.nueva()
+    let m = Malla.vacia()
+    for i in 0..hebras {
+        let x = (i.to_f32() - hebras.to_f32() * 0.5) * 0.001
+        let p: Vec<math.Vec3> = []
+        for j in 0..tramos + 1 {
+            p.push(math.Vec3.new(x, 0.3 * j.to_f32() / tramos.to_f32(), 0.0))
+            m.huesos.push(1 << 8)   // hueso 0 en la raíz, hueso 1 en la punta
+            let w = 255 * j / tramos
+            m.pesos.push((255 - w) | (w << 8))
+        }
+        let _ = m.hebra(p, 0.001, 0.001)
+    }
+    let id = e.malla(m)
+    let _ = e.objeto(id, 0, math.Transform.IDENTITY)
+    e.objetos[0].huesos = [math.Transform.IDENTITY, math.Transform.IDENTITY]
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let inicio = postura_inicial(e)
+    e.objetos[0].huesos = [math.Transform.IDENTITY, math.Transform.from_translation(math.Vec3.X.scale(0.5))]
+    fases_visibles(inicio, e, c, a)
+}
+
+test "se siguen las puntas de 1000 hebras de 8 tramos" { assert puntas_que_barren(1000, 8) == 4 }
+test "se siguen las puntas de 1024 hebras de 8 tramos" { assert puntas_que_barren(1024, 8) == 4 }
+test "se siguen las puntas de 960 hebras de 6 tramos" { assert puntas_que_barren(960, 6) == 4 }
+test "se siguen las puntas de 500 hebras de 5 tramos" { assert puntas_que_barren(500, 5) == 4 }
+
+test "las hebras de longitudes distintas conservan la raíz, el centro y la punta" {
+    let m = Malla.vacia()
+    let puntas: Vec<u64> = []
+    for i in 0u64..160 {
+        let p: Vec<math.Vec3> = []
+        for j in 0..2 + i % 9 { p.push(math.Vec3.Y.scale(j.to_f32())) }
+        let raiz = m.hebra(p, 0.001, 0.001)
+        puntas.push(raiz + p.len() - 1)
+    }
+    for i in 0..puntas.len() { assert punta_de_hebra(m, i) == puntas[i] }
+    let muestra = [0u64; 256]
+    let n = muestra_del_paso(m, mut muestra)
+    let k = 0u64
+    while k < n {
+        let punta = muestra[k]
+        let raiz = muestra[k + 1]
+        assert m.vertices[8 * raiz + 7] == 0.0
+        assert m.vertices[8 * punta + 7] == -(punta - raiz).to_f32()
+        k += 2
+        if punta > raiz + 1 {
+            assert muestra[k] == (raiz + punta) / 2
+            k += 1
+        }
+    }
+    assert k == n && n > 160
+}
+
+test "una franja de triángulos que ocupa el cinco por ciento de la malla no se pierde" {
+    let e = Escena.nueva()
+    let m = Malla.vacia()
+    for i in 0u64..1000 {
+        let x = i.to_f32() * 0.001
+        for p in [math.Vec3.new(x, 0.0, 0.0), math.Vec3.new(x, 0.2, 0.0), math.Vec3.new(x + 0.001, 0.0, 0.0)] {
+            m.indices.push(m.n_vertices().to_u32())
+            motor.formas.vertice(mut m, p, math.Vec3.Z, 0.0, 0.0)
+            m.huesos.push((i / 50).to_u32())
+            m.pesos.push(255)
+        }
+    }
+    let id = e.malla(move m)
+    let i = e.objeto(id, 0, math.Transform.IDENTITY)
+    e.objetos[i].huesos = Vec.filled(20, math.Transform.IDENTITY)
+    let a = Ajustes { ancho: 384, alto: 192, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let inicio = postura_inicial(e)
+    for k in 0u64..20 {
+        e.objetos[i].huesos[k] = math.Transform.from_translation(math.Vec3.X.scale(0.5))
+        assert fases_visibles(inicio, e, c, a) == 4
+        e.objetos[i].huesos[k] = math.Transform.IDENTITY
+    }
+}
+
+test "dos mechones separados no reparten los instantes del centro ni los del fotograma siguiente" {
+    let a = Ajustes { ancho: 1024, alto: 384, detalle: 2, trozos: 8 }
+    let c = Camara { ojo: math.Vec3.new(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov: 90.0 }
+    let e = Escena.nueva()
+    e.camara = c
+    let m = Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y.scale(0.5)], 0.008, 0.005)
+    let id = e.malla(move m)
+    for x in [-4.0f32, 4.0] { let _ = e.objeto(id, 0, math.Transform.from_translation(math.Vec3.X.scale(x))) }
+    let antes = postura_inicial(e)
+    let plan = PlanPaso {}
+    // La primera pide cuatro posturas. La otra también se beneficia del
+    // reparto, aunque por sí sola no alcanzaría a pedirlo.
+    e.objetos[0].t.translation.y = 0.25
+    e.objetos[1].t.translation.y = 0.0625
+    assert fases_en_zona(antes, e, c, a, mut plan) == 4
+    let fila = columnas_paso(a) * 2
+    assert plan.baldosas[fila + 2] == 1 && plan.baldosas[fila + 14] == 1
+    assert plan.baldosas[fila + 8] == 0
+    assert plan.baldosas[2] == 1
+    e.objetos[0].t.translation.y = 0.0
+    assert fases_en_zona(antes, e, c, a, mut plan) == 1
+    assert plan.baldosas.len() == 0
+    let quieto = postura_inicial(e)
+    assert fases_en_zona(quieto, e, c, a, mut plan) == 1
+    assert plan.baldosas.len() == 0
+}

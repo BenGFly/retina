@@ -5,6 +5,14 @@
 
 const float PI = 3.14159265358979;
 
+// El mapa vale cero si las fases se aplican al encuadre entero.
+// Cada baldosa de 32 píxeles de salida tiene 64 subpíxeles de lado.
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer MapaPaso { uint d[]; };
+bool en_zona_paso(uint64_t mapa, uvec2 px, uvec2 res) {
+  if (mapa == 0ul) return true;
+  return MapaPaso(mapa).d[(px.y >> 6u) * ((res.x + 63u) >> 6u) + (px.x >> 6u)] != 0u;
+}
+
 struct Vert { vec3 p; float u; vec3 n; float v; };
 struct Inst { uint64_t verts, reposo, indices, mats; uint material; int luz; uint64_t uv; };
 struct Mat {

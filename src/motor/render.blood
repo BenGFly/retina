@@ -54,6 +54,10 @@ pub struct Ajustes {
     /// que un píxel llegan al limpiador ya separados y salen nítidos. Con 2 y la cuarta parte de `muestras` cuesta lo mismo.
     /// La memoria sí crece: con 2, los planos y los vecinos ocupan cuatro veces más.
     pub detalle: u32 = 1
+    /// Con detalle 2 y menos de 16 instantes, reparte los cuatro subpíxeles en el tiempo
+    /// cuando la silueta de una pieza da saltos. Si lo pide el pelo, se aplica solo a las
+    /// zonas que barre. Conserva los rayos por píxel. En exacto se apaga.
+    pub entrelazar: bool = true
     /// Fotogramas vecinos de cada lado que se juntan con cada uno, hasta 4. Quita el temblor de las animaciones.
     pub estabiliza: u32 = 0
     /// Vecinos por lado que se juntan antes de limpiar. PREVIOS_AUTO elige uno en modo normal
@@ -153,6 +157,7 @@ pub struct Render {
     salida: motor.gpu.Bufer
     limpiador: Option<motor.limpia.Limpiador>
     estable: Estable
+    paso: PlanPaso = PlanPaso {}
     cache_tub: CacheDisco = CacheDisco {}
     /// Lo trazado de los últimos fotogramas, para rehacer solo un trozo o volver a limpiar sin trazar. Vacío si no se reserva.
     crudos: Vec<Crudo>

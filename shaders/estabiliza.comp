@@ -15,7 +15,9 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 const int MAX_RADIO = 4, MAX = 2 * MAX_RADIO + 1;
 // Lente en píxeles a un metro, enfoque en inversos de metro y tramo en partes de fotograma por instante.
-layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque, tramo; uint trozos; } pc;
+layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque, tramo; uint trozos, fases; uint64_t mapa; } pc;
+float tramo_paso;
+uint trozos_paso, fases_paso;
 layout(buffer_reference, scalar) buffer Palabras { uint d[]; };
 layout(constant_id = 0) const uint OPCIONES = 0u;
 const bool CON_PELO = (OPCIONES & 262144u) != 0u;   // solo con pelo fino (`detalle` 2 o más): en lo demás, lo de más abajo («lo desenfocado») cuesta tiempo y no quita temblor
@@ -54,7 +56,8 @@ bool mismo(uint a, uint b) { return a == b || (CON_PELO && (a == PELO || b == PE
 // Un contorno desenfocado ya es una mezcla ancha y suave: lo que cuenta es cuánto se deslizan respecto a esa anchura. Sin esto,
 // los objetos borrosos del fondo tiemblan justo en el borde.
 // Devuelve cuánto se separan por fotograma, en anchuras del contorno (un píxel si está enfocado); 0 lejos de los contornos.
-float desliza(uint64_t h, ivec2 px) {
+float desliza(uint64_t h, ivec2 px, out bool cubierto) {
+  cubierto = false;
   Paso yo = pasos(h).d[px.y * int(pc.res.x) + px.x]; vec2 a = unpackHalf2x16(yo.antes), d = unpackHalf2x16(yo.despues); float z = profundidad_de(yo.sitio), mayor = 0.;
   for (int i = 0; i < 80; i++) {
     ivec2 o;   // los 24 de alrededor y siete anillos sueltos
@@ -66,9 +69,10 @@ float desliza(uint64_t h, ivec2 px) {
     float r = max(length(unpackHalf2x16(p.antes) - a), length(unpackHalf2x16(p.despues) - d));
     // Una sombra rápida barre la superficie que hay detrás del objeto. Si
     // se trae del vecino siguiente se ve antes de que llegue a ese punto.
-    bool rapido = q < z && r * pc.tramo > 1.4 && length(vec2(o)) < r;
+    bool rapido = q < z && r * tramo_paso > 1.4 && length(vec2(o)) < r;
     if (i >= 64 && !rapido) continue;
     if (rapido) mayor = max(mayor, r);
+    if (CON_PELO && rapido && (p.sitio >> 16) == PELO) cubierto = true;
     // la anchura la pone el que está delante
     if (length(vec2(o)) <= 1.5 + .3 * r) mayor = max(mayor, r / max(1., 2. * pc.lente * abs(pc.enfoque - 1. / max(min(q, z), 1e-3))));
   }
@@ -77,7 +81,12 @@ float desliza(uint64_t h, ivec2 px) {
 
 void guarda_desliza(uint64_t h, uint k, ivec2 px) {
   uint g = pasos(h).d[k].giro & (SE_MUEVE | 0xFFFFu);
-  pasos(h).d[k].giro = g | (packHalf2x16(vec2(desliza(h, px), 0.)) << 16u);
+  bool cubierto;
+  pasos(h).d[k].giro = g | (packHalf2x16(vec2(desliza(h, px, cubierto), 0.)) << 16u);
+  // En el fondo, el rayo del centro puede pasar entre las hebras aunque otras
+  // posturas todavía lo tapen. El signo de la segunda profundidad de espera
+  // avisa de que por aquí barre el pelo. El primero sigue marcando los emisores.
+  if (cubierto) pasos(h).d[k].espera |= CUBIERTO;
 }
 
 bool cerca(uint sitio, float espera) { return abs(profundidad_de(sitio) - espera) <= .05 * espera; }
@@ -112,14 +121,14 @@ vec3 en(uint64_t h, vec2 x, uint quien, bool todo, float espera, out float w, ou
 vec2 ritmo(Paso p) { return .5 * (unpackHalf2x16(p.despues) - unpackHalf2x16(p.antes)); }
 // Junto a un corte solo cuenta el lado que pertenece a la toma.
 vec2 avance(Paso p, bool antes, bool despues) {
-  return (antes && despues ? ritmo(p) : antes ? -unpackHalf2x16(p.antes) : despues ? unpackHalf2x16(p.despues) : vec2(0.)) * pc.tramo;
+  return (antes && despues ? ritmo(p) : antes ? -unpackHalf2x16(p.antes) : despues ? unpackHalf2x16(p.despues) : vec2(0.)) * tramo_paso;
 }
 
 // Donde el rayo del centro ve el fondo, busca qué objeto lo tapa en otra postura.
 // Los anillos dan candidatos. Comprobamos la silueta sobre la recta del movimiento
 // y dentro del obturador para no arrastrar lo que queda al lado de la trayectoria.
 vec2 cruza(uint64_t h, ivec2 px, float z, bool antes, bool despues) {
-  float inicio = -float(pc.trozos / 2u) - .5;
+  float inicio = -float(trozos_paso / 2u) - .5;
   for (int i = 0; i < (pc.res.x > 2048u ? 56 : 48); i++) {
     float a = .785398 * float(i % 8), r = float(2 << (i / 8));
     vec2 o = round(vec2(cos(a), sin(a)) * r); ivec2 v = px + ivec2(o);
@@ -128,7 +137,7 @@ vec2 cruza(uint64_t h, ivec2 px, float z, bool antes, bool despues) {
     if ((p.giro & SE_MUEVE) == 0u || profundidad_de(p.sitio) >= z) continue;
     vec2 s = avance(p, antes, despues);
     if (length(s) <= 1.4) continue;
-    float t = clamp(-dot(s, o) / dot(s, s), inicio, inicio + float(pc.trozos));
+    float t = clamp(-dot(s, o) / dot(s, s), inicio, inicio + float(trozos_paso));
     if (length(o + t * s) > 1. + .5 * r) continue;
     v = px - ivec2(round(t * s));
     if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.res)))) continue;
@@ -193,7 +202,9 @@ vec3 del_borde(uint64_t h, vec2 x, uint quien, inout bool raya) {
     ivec2 o = ivec2(i & 1, i >> 1), v = clamp(e + o, ivec2(0), ivec2(pc.res) - 1);
     uint k = v.y * int(pc.res.x) + v.x; Paso p = pasos(h).d[k];
     vec2 w = mix(1. - f, f, vec2(o));
-    if ((p.sitio >> 16) != quien && (p.giro & SE_MUEVE) == 0u && w.x * w.y > .05) raya = true;
+    // Las hojas desenfocadas del fondo no forman rayas nítidas entre las hebras.
+    if ((p.sitio >> 16) != quien && (p.giro & SE_MUEVE) == 0u && w.x * w.y > .05
+        && (fases_paso == 1u || circulo(p.sitio) < BORROSO)) raya = true;
     suma += w.x * w.y * lee_luz(h, k) * (lee_col(h, k) + FONDO);
   }
   return suma;
@@ -245,6 +256,12 @@ vec3 junta_cruda(ivec2 px, uint k) {
 
 void main() {
   uvec2 px = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(px, pc.res))) return;
+  // Los píxeles que se trazaron juntos conservan el paso original
+  // al medir las sombras y al completar el desenfoque de movimiento.
+  bool fuera = pc.fases > 1u && !en_zona_paso(pc.mapa, px, pc.res);
+  fases_paso = fuera ? 1u : pc.fases;
+  tramo_paso = fuera ? pc.tramo * float(pc.fases) : pc.tramo;
+  trozos_paso = fuera ? pc.trozos / pc.fases : pc.trozos;
   uint k = px.y * pc.res.x + px.x; uint64_t plano = 12ul * N(); Vec3s A = Vec3s(pc.planos + plano), D = Vec3s(pc.planos + 3ul * plano);
   if (pc.modo == 0u) {
     uint64_t h = pc.hueco[0]; vec3 a = ((pasos(h).d[k].sitio >> 16) & BRILLA) != 0u ? vec3(1.) : clamp(A.d[k], 0., 4.);
@@ -294,6 +311,9 @@ void main() {
       x += lado == 0 ? z.antes : z.despues; h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
       if (h == 0ul || any(lessThan(x, vec2(0.))) || any(greaterThanEqual(x, vec2(pc.res)))) break;
       z = mezcla(h, x); if (z.nitido >= .1 && z.nitido > aqui.nitido + .4) break;   // ahí se ha puesto delante algo enfocado
+      // Si acabamos de descubrir fondo, ni el color del pelo ni la franja
+      // que arrastra al moverse sirven para limpiar ese mismo punto.
+      if (!aqui.pelo && (z.pelo || (pasos(h).d[uint(x.y) * pc.res.x + uint(x.x)].espera & CUBIERTO) != 0u)) break;
       vec3 l = entero(h, x); float v = 1. - smoothstep(.2, .6, lejos(l, tono[0]));
       v *= 1. - smoothstep(.04, .15, float(i) * max(z.reparto, aqui.reparto));   // cada cosa va por su lado
       visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v;
@@ -351,19 +371,22 @@ void main() {
   // En cada postura falta integrar solo su tramo de obturador. En los bordes, donde se
   // rechazan los dos vecinos, la luz y el color del propio fotograma siguen disponibles.
   bool propio = (pyo.giro & SE_MUEVE) != 0u;
-  if ((propio || (d0 * pc.tramo > .35 && quien != PELO)) && pc.tramo > 0.) {
+  if ((propio || (d0 * tramo_paso > .35 && quien != PELO)) && tramo_paso > 0.) {
     bool antes = pc.radio > 0 && pc.hueco[pc.radio - 1] != 0ul;
     bool despues = pc.radio > 0 && pc.hueco[pc.radio + 1] != 0ul;
     vec2 tramo = propio ? avance(pyo, antes, despues) : cruza(yo, ivec2(px), profundidad_de(pyo.sitio), antes, despues);
     float largo = length(tramo);
     if (largo > 1.4) {
-      tramo *= min(1., 14. / largo);   // los ocho puntos no deben quedar a más de dos píxeles
+      // Aun entrelazadas, las hebras más rápidas recorren más de catorce píxeles.
+      // Mantenemos los puntos a menos de dos píxeles y el mismo coste en lo quieto.
+      int muestras = fases_paso > 1u ? int(clamp(ceil(largo / 1.75), 8., 32.)) : 8;
+      tramo *= min(1., (fases_paso > 1u ? 56. : 14.) / largo);
       vec3 media = vec3(0.); bool raya = false;
-      for (int j = 0; j < 8; j++) {
-        vec2 x = vec2(px) + .5 + tramo * ((float(j) + .5) / 8. - .5);
+      for (int j = 0; j < muestras; j++) {
+        vec2 x = vec2(px) + .5 + tramo * ((float(j) + .5) / float(muestras) - .5);
         media += propio ? entero(yo, x) : del_borde(yo, x, quien, raya);
       }
-      if (!raya) este = mix(este, media / 8., smoothstep(1.4, 3.5, largo));
+      if (!raya) este = mix(este, media / float(muestras), smoothstep(1.4, 3.5, largo));
     }
   }
   D.d[k] = este;
