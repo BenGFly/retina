@@ -19,12 +19,31 @@ pub struct Ajustes {
     /// Instantes por fotograma y muestras por píxel en cada uno.
     pub trozos: u32 = 16
     pub muestras: u32 = 4
-    pub rebotes: u32 = 6
+    pub rebotes: u32 = 12
     /// Choques dentro del humo tras los que se sigue rebotando. Con 0, después del primero solo cuenta el cielo o la
     /// luz que se vea desde ahí, como «Volume bounces» en Blender: más rápido y con el polvo algo más oscuro.
     pub rebotes_humo: u32 = 1000
-    /// Tope de brillo de la luz rebotada: corta los puntos sueltos muy brillantes.
-    pub tope: f32 = 12.0
+    /// Manda un rayo de más hacia lo que destaca en la foto del cielo (un sol, una ventana). Quita ruido en exteriores.
+    pub busca_cielo: bool = true
+    /// En prueba. Sigue los rebotes con más o menos empeño según de dónde venga el ruido de cada zona. No cambia la imagen media.
+    /// Medida en cinco escenas ya limpias, a igual tiempo deja un 3 % más de error: solo gana con muchas luces.
+    pub ruleta: bool = false
+    /// En prueba. Cada zona de la imagen aprende de qué dirección le llega la luz y manda allí más rebotes. En interiores quita
+    /// ruido (a la mitad de varianza con luz de ventana), pero cuesta entre un 15 y un 60 % más de tiempo.
+    pub guia: bool = false
+    /// Los rebotes leen la luz que otros caminos del mismo fotograma ya han encontrado en ese sitio de la escena, en vez de volver a
+    /// buscarla: menos ruido y menos tiempo en interiores. Es el lado de cada sitio, en píxeles; 0 lo apaga. No la usan el modo
+    /// exacto ni `archivar`, donde rehacer un trozo tiene que dar lo mismo que el fotograma entero.
+    pub cache: u32 = 16
+    /// En prueba. Fotones por instante para las cáusticas de cristal macizo. Cero lo apaga. En modo exacto no se usa.
+    pub causticas: u32 = 0
+    /// Tope de brillo de la luz rebotada: corta los puntos sueltos muy brillantes. Bajarlo quita ruido, pero también luz de verdad:
+    /// con 12, los reflejos de un metal o el sol que pasa por un cristal salían apagados (hasta un 60 % más de error).
+    pub tope: f32 = 100.0
+    /// Mismo relieve en cada impacto y sin recortar caminos ni luces indirectas para ahorrar trabajo.
+    pub exacto: bool = false
+    pub filtro_pixel: FiltroPixel = .Original
+    pub ancho_filtro: f32 = 1.5
     /// Parte del fotograma con el obturador abierto.
     pub obturador: f32 = 0.5
     pub limpiar: bool = true
@@ -34,6 +53,10 @@ pub struct Ajustes {
     pub detalle: u32 = 1
     /// Fotogramas vecinos de cada lado que se juntan con cada uno, hasta 4. Quita el temblor de las animaciones.
     pub estabiliza: u32 = 0
+    /// Cuántos vecinos más por lado se juntan antes de limpiar: el limpiador recibe menos ruido sin trazar más rayos. Solo cuenta
+    /// con `estabiliza` y sin `archivar`; entre los dos no pueden pasar de 4. Un fotograma suelto necesita trazar también esos
+    /// vecinos, y cada uno guardado ocupa 12 bytes más por píxel.
+    pub previos: u32 = 1
     /// Veces más muestras donde la cámara mira a un cristal macizo. Sus brillos pequeños se encuentran por casualidad y,
     /// con pocas muestras, bailan de un fotograma a otro.
     pub cristal: u32 = 1
@@ -74,11 +97,26 @@ pub struct Cuenta {
 pub struct Render {
     pub g: motor.gpu.Gpu
     pub a: Ajustes
+    filtro: Vec<f32>
     trazador: motor.gpu.Tuberia
     /// Los programas sin especializar, para rehacer el trazador si un cambio pide algo que no lleva.
     spv: Shaders
     piel: motor.gpu.Tuberia
     revelador: motor.gpu.Tuberia
+    repartidor: Option<motor.gpu.Tuberia> = .None
+    ruleta: Option<motor.gpu.Tuberia> = .None
+    /// Por bloque de 8×8: cuatro sumas y el empeño con que se siguen los rebotes (ruleta.comp)
+    empeno: motor.gpu.Bufer
+    /// Por bloque de 16×16: la tabla para sortear direcciones y las sumas de las que sale (guia.comp)
+    guia: Option<motor.gpu.Tuberia> = .None
+    zonas: motor.gpu.Bufer
+    /// La luz que sale de cada sitio de la escena (cache.glsl)
+    cache: Option<motor.gpu.Tuberia> = .None
+    sitios: motor.gpu.Bufer
+    causticas: Option<Causticas> = .None
+    n_cristales: u32 = 0
+    cola_reparto: motor.gpu.Bufer
+    cola_paso: u64 = 0
     mallas: Vec<MallaGpu>
     imagenes: Vec<ImagenGpu>
     banco: motor.gpu.BancoFoto

@@ -406,6 +406,10 @@ fn camara(cual: u64, u: f32, vt: f32, canica: f32, mut e: motor.Escena) {
     e.revelado = motor.Revelado { exposicion: 0.40 + ev, contraste: 1.12, saturacion: 1.15, resplandor: 0.05, vineta: 0.35, grano: 0.0, fundido }
 }
 
+fn cielo() -> motor.Cielo {
+    motor.Cielo { cenit: v3(0.0045, 0.0075, 0.02), horizonte: v3(0.014, 0.022, 0.042), suelo: v3(0.004, 0.005, 0.008), curva: 0.45, sol: v3(-0.62, 0.55, -0.42), luz_sol: v3(0.17, 0.24, 0.40), radio_sol: 1.6, sol_en_cristal: 9.0 }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     // feria abierta [ancho]: se queda con la escena cargada y atiende órdenes (motor/abierto.blood)
     // feria [tramos: 0-287 o 19-23,58-62] [ancho] [instantes] [muestras] [carpeta] [vecinos] [cristal]
@@ -428,7 +432,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
             std.sys.Stdio.eprintln("FERIA_CAMINO debe ser automatico, calculo, rayos o rayos+ser")
             return 2
         }
-    let a = motor.Ajustes { archivar: abierta, camino, ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos: n[1].to_u32(), muestras: n[2].to_u32(), estabiliza: vecinos.to_u32(), cristal: cristal.to_u32(), limpiar: std.sys.Env.var("FERIA_CRUDO") is .None, semilla: (std.num.parse_u64(std.sys.Env.var("FERIA_SEMILLA") ?? "0") ?? 0).to_u32(), detalle: (std.num.parse_u64(std.sys.Env.var("FERIA_DETALLE") ?? "1") ?? 1).to_u32() }
+    let a = motor.Ajustes { archivar: abierta, camino, ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos: n[1].to_u32(), muestras: n[2].to_u32(), estabiliza: vecinos.to_u32(), cristal: cristal.to_u32(), limpiar: std.sys.Env.var("FERIA_CRUDO") is .None, ruleta: std.sys.Env.var("SIN_RULETA") is .None, guia: std.sys.Env.var("SIN_GUIA") is .None,semilla: (std.num.parse_u64(std.sys.Env.var("FERIA_SEMILLA") ?? "0") ?? 0).to_u32(), detalle: (std.num.parse_u64(std.sys.Env.var("FERIA_DETALLE") ?? "1") ?? 1).to_u32() }
     let e = motor.Escena.nueva()
     let r = monta(mut e) catch {
         motor.ErrorTextura { que } => {
@@ -437,7 +441,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         }
         _ => ?
     }
-    e.cielo = motor.Cielo { cenit: v3(0.0045, 0.0075, 0.02), horizonte: v3(0.014, 0.022, 0.042), suelo: v3(0.004, 0.005, 0.008), curva: 0.45, sol: v3(-0.62, 0.55, -0.42), luz_sol: v3(0.17, 0.24, 0.40), radio_sol: 1.6, sol_en_cristal: 9.0 }
+    e.cielo = cielo()
     pose(0.0, r, mut e)
     if !abierta { std.sys.Fs.make_dir_all(carpeta)? }
     provide { std.Unsafe } {

@@ -33,7 +33,9 @@ pub fn Render.calidad(mut r: Render, trozos: u32, muestras: u32, cristal: u32, e
     r.a.trozos = std.num.max(trozos, 1)
     r.a.muestras = std.num.max(muestras, 1)
     r.a.cristal = cristal
-    r.estable.radio = std.num.min(estabiliza.to_u64(), (std.num.max(r.estable.huecos.len(), 1) - 1) / 2)
+    let caben = (std.num.max(r.estable.huecos.len(), 1) - 1) / 2
+    let tras = std.num.min(estabiliza.to_u64(), caben - std.num.min(caben, r.estable.previos))
+    r.estable.radio = if tras > 0 { tras + r.estable.previos } else { 0 }
     for i in 0..r.crudos.len() { r.crudos[i].n = NADIE }
     r.olvida()
 }
@@ -63,7 +65,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let antes = original(e)
     let serie = r.a
     // Si no cabe, se trabaja igual pero trazando siempre la imagen entera
-    r.guarda_crudos(2 * serie.estabiliza + 2) catch { motor.gpu.Error { .. } => {} }
+    r.guarda_crudos(2 * (serie.estabiliza + serie.previos) + 2) catch { motor.gpu.Error { .. } => {} }
     let cambios: Vec<Retoque> = []
     let recuerdos: Vec<Recuerdo> = []
     let medidos: Vec<Medido> = []

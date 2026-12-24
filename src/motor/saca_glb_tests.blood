@@ -1,0 +1,196 @@
+// Casos pequeños con resultados conocidos, sin dispositivo ni archivos auxiliares.
+namespace motor.saca_glb_tests
+
+priv fn cerca(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0e-5 }
+
+priv fn triangulo() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    motor.formas.vertice(mut m, math.Vec3.ZERO, math.Vec3.Z, 0.0, 0.0)
+    motor.formas.vertice(mut m, math.Vec3.X, math.Vec3.Z, 1.0, 0.0)
+    motor.formas.vertice(mut m, math.Vec3.Y, math.Vec3.Z, 0.0, 1.0)
+    m.indices = [0, 1, 2]
+    m
+}
+
+test "GLB conserva instancias, cizalla, escala, giro de cámara y excluye lo oculto" {
+    let e = motor.Escena.nueva()
+    let k = e.malla(triangulo())
+    let a = e.material(motor.Material {})
+    let t = math.Transform.from_cols(math.Vec3.X, math.Vec3.new(0.5, 2.0, 0.0), math.Vec3.Z, math.Vec3.new(1.0, 0.0, 0.0))
+    let _ = e.objeto(k, a, t)
+    let _ = e.objeto(k, a, math.Transform.IDENTITY)
+    let oculto = e.objeto(k, a, math.Transform.IDENTITY)
+    e.objetos[oculto].visible = false
+    e.camara.giro = 0.25
+    let ajuste = motor.AjustesGlb { metros: 0.1 }
+    let archivo = e.glb(ajuste)?
+    assert std.bytes.load_u32_le(archivo.bytes, 8).to_u64() == archivo.bytes.len()
+    let copia = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(archivo.bytes.clone(), mut copia, false)?
+    assert copia.objetos.len() == 2 && copia.mallas.len() == 1
+    assert g.camara(mut copia, "Camera") && cerca(copia.camara.giro, 0.25) && cerca(copia.camara.ojo.z, 0.5)
+    let p = copia.objetos[0].t.transform_point3(copia.mallas[0].punto(2))
+    assert cerca(p.x, 0.15) && cerca(p.y, 0.2)
+    let r = e.comprueba_glb(ajuste, archivo.bytes)?
+    assert r.piezas == 2 && r.triangulos == 2 && r.error_caja_m < 1.0e-6
+}
+
+test "GLB dobla con las expresiones antes de pesar huesos y comparte solo posturas iguales" {
+    let e = motor.Escena.nueva()
+    let m = triangulo()
+    m.huesos = [256, 256, 256]
+    m.pesos = [257, 257, 257]
+    m.n_formas = 1
+    m.formas = [32767, 0, 0, 0, 0, 0, 0, 0, 0]
+    m.escala_formas = 0.5
+    let k = e.malla(m)
+    let a = e.material(motor.Material {})
+    for i in 0..3 {
+        let n = e.objeto(k, a, math.Transform.IDENTITY)
+        e.objetos[n].pesos_formas = [if i == 2 { 0.0f32 } else { 1.0 }]
+        e.objetos[n].huesos = [math.Transform.IDENTITY, math.Transform.from_scale(math.Vec3.new(3.0, 1.0, 1.0))]
+    }
+    let archivo = e.glb(motor.AjustesGlb {})?
+    let copia = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(archivo.bytes, mut copia, false)?
+    assert copia.mallas.len() == 2 && copia.objetos.len() == 3
+    assert cerca(copia.mallas[0].punto(0).x, 1.0) && cerca(copia.mallas[1].punto(0).x, 0.0)
+    assert cerca(copia.mallas[0].punto(1).x, 2.0) && cerca(copia.mallas[0].vertices[6], 1.0)
+}
+
+test "GLB admite varios materiales y conserva PNG, UV, COLOR_0, alfa y los dos bordes" {
+    let e = motor.Escena.nueva()
+    let m = triangulo()
+    m.vertices[3] = 255.0
+    m.vertices[7] = 0.375
+    m.vertices[11] = 65280.0
+    m.vertices[19] = 16711680.0
+    m.uv = [0.0f32, 0.0, 2.0, 0.0, 0.0, 1.0]
+    motor.formas.vertice(mut m, math.Vec3.new(1.0, 1.0, 0.0), math.Vec3.Z, 16777215.0, 1.0)
+    m.uv.push(2.0); m.uv.push(1.0)
+    m.indices = [0, 1, 2, 1, 3, 2]
+    m.mats = [0, 1]
+    let foto = e.imagen(image.Image { w: 1, h: 1, pixels: [130, 170, 197, 250] })
+    let t = motor.Textura { imagen: foto.imagen, u: .Espejo, v: .Sujeta }
+    let mat = e.material(motor.Material { patron: .Vertices, mapa_base: t, alfa: .Recorte, corte: 0.2, mapa_normal: foto,
+        escala_normal: 0.35, mapa_metal_rugosidad: t, emision: math.Vec3.new(1.0, 3.0, 2.0), mapa_emision: foto,
+        barniz: 0.42, ior: 1.37, tela: math.Vec3.new(0.5, 0.45, 0.4) })
+    let _ = e.material(motor.Material { patron: .Vertices, cristal: 1.0, ior: 1.41 })
+    let k = e.malla(m)
+    let _ = e.objeto(k, mat, math.Transform.IDENTITY)
+    let a = motor.AjustesGlb {}
+    let archivo = e.glb(a)?
+    let copia = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(archivo.bytes.clone(), mut copia, false)?
+    assert copia.imagenes.len() == 1 && copia.imagenes[0].pixels[0] == 130 && copia.imagenes[0].pixels[3] == 250
+    let x = copia.materiales[0]
+    assert x.mapa_base.u == .Espejo && x.mapa_base.v == .Sujeta && x.mapa_normal.u == .Repite
+    assert x.mapa_metal_rugosidad.imagen == 1 && x.mapa_emision.imagen == 1 && cerca(x.escala_normal, 0.35)
+    assert cerca(x.ior, 1.37) && cerca(x.emision.y, 3.0) && cerca(x.barniz, 0.42) && cerca(x.tela.z, 0.4)
+    assert x.alfa == .Recorte && cerca(x.corte, 0.2) && copia.materiales[1].cristal == 1.0 && !copia.materiales[1].fino
+    assert copia.mallas[0].vertices[3] == 255.0 && cerca(copia.mallas[0].vertices[7], 0.375)
+    assert cerca(copia.mallas[0].coordenadas(1).x, 2.0) && copia.mallas[1].indices[1] == 3
+    let r = e.comprueba_glb(a, archivo.bytes)?
+    assert r.piezas == 2 && r.triangulos == 2
+}
+
+test "GLB compara las dos modalidades de pelo en la pose del hueso" {
+    let e = motor.Escena.nueva()
+    let m = motor.Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y.scale(2.0)], 0.2, 0.04)
+    m.huesos = [0, 0, 1]
+    m.pesos = [255, 255, 255]
+    let k = e.malla(m)
+    let mat = e.pelo(motor.Pelo { melanina: 0.35, rugosidad_transversal: 0.43, variacion: 0.18 })
+    let j = e.objeto(k, mat, math.Transform.IDENTITY)
+    e.objetos[j].huesos = [math.Transform.IDENTITY, math.Transform.from_translation(math.Vec3.X)]
+    let a = motor.AjustesGlb { metros: 0.1 }
+    let archivo = e.glb(a)?
+    let copia = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(archivo.bytes.clone(), mut copia, false)?
+    assert cerca(copia.mallas[0].punto(2).x, 0.1) && cerca(copia.mallas[0].vertices[19], 0.004)
+    let .Some(fibra) = copia.materiales[0].pelo else { assert false; return }
+    assert cerca(fibra.melanina, 0.35) && cerca(fibra.rugosidad_transversal, 0.43) && cerca(fibra.variacion, 0.18)
+    let r = e.comprueba_glb(a, archivo.bytes)?
+    assert r.tramos == 2 && r.triangulos == 0 && r.error_radio_m == 0.0
+    a.tubos = true
+    let tubos = e.glb(a)?
+    let superficies = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(tubos.bytes.clone(), mut superficies, false)?
+    assert superficies.materiales[0].pelo is .None
+    let q = e.comprueba_glb(a, tubos.bytes)?
+    assert q.tramos == 0 && q.triangulos == 36
+}
+
+test "GLB rechaza un índice fuera de la malla y detecta una pose distinta" {
+    let e = motor.Escena.nueva()
+    let k = e.malla(triangulo())
+    let mat = e.material(motor.Material {})
+    let _ = e.objeto(k, mat, math.Transform.IDENTITY)
+    let a = motor.AjustesGlb {}
+    let archivo = e.glb(a)?
+    e.objetos[0].t = math.Transform.from_translation(math.Vec3.X)
+    let cambio = try { let _ = e.comprueba_glb(a, archivo.bytes)?; false } catch { motor.ErrorGlb { .. } => true }
+    assert cambio
+    e.mallas[0].indices[2] = 3
+    let mala = try { let _ = e.glb(a)?; false } catch { motor.ErrorGlb { .. } => true, _ => ? }
+    assert mala
+}
+
+test "GLB repara una normal nula sin sustituir el resto" {
+    let e = motor.Escena.nueva()
+    let m = triangulo()
+    m.vertices[6] = 0.0
+    m.vertices[12] = 1.0
+    m.vertices[14] = 0.0
+    let k = e.malla(m)
+    let mat = e.material(motor.Material {})
+    let _ = e.objeto(k, mat, math.Transform.IDENTITY)
+    let archivo = e.glb(motor.AjustesGlb {})?
+    let copia = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(archivo.bytes, mut copia, false)?
+    assert cerca(copia.mallas[0].vertices[6], 1.0)
+    assert cerca(copia.mallas[0].vertices[12], 1.0) && cerca(copia.mallas[0].vertices[14], 0.0)
+}
+
+test "GLB comparte la ficha con scene.json y convierte lente, luz y humo a metros" {
+    let e = motor.Escena.nueva()
+    let k = e.malla(triangulo())
+    let a = e.material(motor.Material { emision: math.Vec3.new(2.0, 0.0, 0.0) })
+    let o = e.objeto(k, a, math.Transform.from_scale(math.Vec3.splat(2.0)))
+    let _ = e.nombra("nombre_privado", o)
+    let _ = e.nombra_material("material_privado", a)
+    e.camara.lente = 0.05
+    e.camara.foco = 4.0
+    e.humos.push(motor.Humo { centro: math.Vec3.ZERO, medio: math.Vec3.ONE, densidad: 0.2, color: math.Vec3.ONE })
+    let archivo = e.glb(motor.AjustesGlb { metros: 0.1, fotograma: 12, fps: 24.0, obturador: 0.5 })?
+    let n = std.bytes.load_u32_le(archivo.bytes, 12).to_u64()
+    let glb = std.json.Doc.parse_bytes(archivo.bytes.view_of()[20..20 + n])?
+    let json = glb.root().encode()
+    assert !json.contains("nombre_privado") && !json.contains("material_privado")
+    let .Some(escenas) = glb.root().get("scenes") else { assert false; return }
+    let .Some(escena) = escenas.at(0) else { assert false; return }
+    let .Some(datos) = escena.get("extras") else { assert false; return }
+    let adjunto = datos.raw_bytes()
+    assert adjunto.len() == archivo.escena.len()
+    for i in 0..adjunto.len() { assert adjunto[i] == archivo.escena[i] }
+    let .Some(camara) = datos.get("camera") else { assert false; return }
+    let .Some(lente) = camara.get("apertureRadiusM") else { assert false; return }
+    let .Some(foco) = camara.get("focusDistanceM") else { assert false; return }
+    let .Some(t) = datos.get("timeS") else { assert false; return }
+    assert cerca((lente.as_f64() ?? -1.0).to_f32(), 0.005)
+    assert cerca((foco.as_f64() ?? -1.0).to_f32(), 0.4)
+    assert cerca((t.as_f64() ?? -1.0).to_f32(), 12.25 / 24.0)
+    let .Some(luces) = datos.get("lights") else { assert false; return }
+    let .Some(luz) = luces.at(0) else { assert false; return }
+    let .Some(area) = luz.get("areaM2") else { assert false; return }
+    let .Some(potencia) = luz.get("powerRGB") else { assert false; return }
+    let .Some(rojo) = potencia.at(0) else { assert false; return }
+    // El triángulo mide 0,2 m de base y 0,2 m de altura. Una sola cara emite.
+    assert luces.len() == 1 && cerca((area.as_f64() ?? -1.0).to_f32(), 0.02)
+    assert cerca((rojo.as_f64() ?? -1.0).to_f32(), 0.04 * 3.14159265)
+    let .Some(humos) = datos.get("smoke") else { assert false; return }
+    let .Some(humo) = humos.at(0) else { assert false; return }
+    let .Some(d) = humo.get("densityPerM") else { assert false; return }
+    assert cerca((d.as_f64() ?? -1.0).to_f32(), 2.0)
+}

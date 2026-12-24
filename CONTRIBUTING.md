@@ -16,7 +16,9 @@ Thanks for looking. Issues and pull requests are welcome in English or Spanish.
 
    Compare only on the same GPU, one run right after the other.
 
-Quality and compatibility come first. An improvement is less error, or less time for the same error. A shortcut that changes the picture has to be optional and off by default.
+If it is about noise, also render the scenes of `cortos.ruidos` it affects, with two seeds (`RUIDOS_SEMILLA`), against a reference with many more rays.
+
+Quality and compatibility come first. An improvement is less error **at the same time**, or less time for the same error. A shortcut that changes the picture has to be optional and off by default.
 
 ## Where things are
 

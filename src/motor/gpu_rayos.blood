@@ -17,6 +17,7 @@ priv struct FuncionesRayos {
     crea: u64 = 0
     asas: u64 = 0
     lanza: u64 = 0
+    lanza_ind: u64 = 0
 }
 
 /// Lo mismo que `tuberia_con_curvas`, para un shader compilado como generador de rayos.
@@ -95,6 +96,33 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
         g.despacha(t, datos, (ancho + 7) / 8, (alto + 7) / 8)
     } else {
         lanza_rayos(mut g, t, datos, ancho, alto)
+    }
+}
+
+/// Si esta gráfica admite lanzar el trazador con tamaño guardado en GPU (para rondas compactas de reparto).
+pub fn Gpu.admite_indirecto(g: Gpu) -> bool { g.camino == .Calculo || g.rayos.lanza_ind != 0 }
+
+/// Ejecuta el trazador con las dimensiones leídas del búfer `orden` en `desde` (12 bytes: x, y, z).
+pub fn Gpu.traza_indirecto(mut g: Gpu, t: Tuberia, datos: [u32], orden: Bufer, desde: u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    assert (t.tabla == 0) == (g.camino == .Calculo)
+    assert datos.len() <= 32
+    let d = g.z.ceros(128)
+    let _ = motor.nativo.Win.copia_u32(d, datos, datos.len() * 4)
+    if g.camino == .Calculo {
+        let _ = motor.nativo.Llama.a3(g.f.usa_tuberia, g.orden, motor.vk.PIPELINE_BIND_POINT_COMPUTE.to_u64(), t.id)
+        let _ = motor.nativo.Llama.a6(g.f.empuja, g.orden, g.trazado, etapas(g), 0, 128, d)
+        let _ = motor.nativo.Llama.a3(g.f.despacha_ind, g.orden, orden.id, desde)
+    } else {
+        assert g.rayos.lanza_ind != 0
+        let _ = motor.nativo.Llama.a3(g.f.usa_tuberia, g.orden, PUNTO_RAYOS, t.id)
+        let _ = motor.nativo.Llama.a6(g.f.empuja, g.orden, g.trazado, etapas(g), 0, 128, d)
+        let r = g.z.alinea(8)
+        g.z.u64(t.tabla)
+        g.z.u64(g.rayos.equipo.paso)
+        g.z.u64(g.rayos.equipo.paso)
+        let nada = g.z.ceros(24)
+        let _ = motor.nativo.Llama.a6(g.rayos.lanza_ind, g.orden, r, nada, nada, nada, orden.dir + desde)
     }
 }
 

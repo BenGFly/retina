@@ -1,0 +1,15 @@
+namespace motor
+
+test "las muestras de cada filtro tienen centro, simetría y ancho en píxeles" {
+    assert filtro_de_pixel(.Original, 1.5).len() == 0
+    let caja = filtro_de_pixel(.Caja, 1.5)
+    let gauss = filtro_de_pixel(.Gaussiano, 1.5)
+    let harris = filtro_de_pixel(.Harris, 1.5)
+    assert caja[0] == -0.5 && caja[256] == -0.25 && caja[1024] == 0.5
+    assert gauss[1024] == 2.25 && harris[1024] == 1.5
+    assert gauss[512] == 0.0 && harris[512] == 0.0
+    for k in 0..1024u64 {
+        assert harris[k] < harris[k + 1] && gauss[k] < gauss[k + 1]
+        assert harris[k] == -harris[1024 - k] && gauss[k] == -gauss[1024 - k]
+    }
+}

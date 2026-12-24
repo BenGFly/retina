@@ -31,7 +31,7 @@ float choca_humo(vec3 o, vec3 d, float t, out HumoG cual) {
     HumoG h = Humos(T_.humos).d[i]; if (h.densidad <= 0.) continue;
     vec2 c = corte(h, o, d, t); float s = c.x;
     for (uint n = 0u; n < PASOS_HUMO; n++) {
-      s -= log(1. - azar()) / h.densidad; if (!(s < c.y)) break;
+      s -= log(1. - (n == 0u ? azar1() : azar())) / h.densidad; if (!(s < c.y)) break;
       vec3 x = o + d * s - h.centro; float u = azar(), e = contorno(h, x);
       if (u < e && u < e * remolinos(h, x)) { t = s; fin = s; cual = h; break; }
     }

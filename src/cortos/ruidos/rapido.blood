@@ -1,0 +1,110 @@
+// Dos coches de juguete se cruzan. El desplazamiento de la rueda
+// y el ángulo de los radios corresponden al mismo camino recorrido.
+namespace cortos.ruidos
+
+priv const RADIO_RUEDA: f32 = 0.048
+
+priv fn pieza(mut m: motor.Malla, move parte: motor.Malla, sitio: math.Transform, c: math.Vec3, rugosidad: f32) {
+    motor.formas.transforma(mut parte, sitio)
+    let pigmento = tinte(c)
+    for i in 0..parte.n_vertices() {
+        parte.vertices[i * 8 + 3] = pigmento
+        parte.vertices[i * 8 + 7] = rugosidad
+    }
+    motor.formas.une(mut m, parte)
+}
+
+priv fn llanta() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let goma = v(0.012, 0.009, 0.008)
+    let marfil = v(0.824, 0.751, 0.532)
+    let buje = v(0.781, 0.073, 0.011)
+    let perfil: Vec<math.Vec2> = [
+        xy(0.029, -0.014), xy(0.042, -0.014), xy(0.048, -0.009), xy(0.048, 0.009),
+        xy(0.042, 0.014), xy(0.028, 0.014), xy(0.027, 0.008), xy(0.027, -0.008), xy(0.029, -0.014)
+    ]
+    let eje = math.Transform.from_rotation_x(0.25 * VUELTA)
+    pieza(mut m, motor.formas.torno(motor.formas.curva(perfil, 4), 56), eje, goma, 0.697)
+    for j in 0..3 {
+        let t = math.Transform.from_rotation_z(VUELTA * j.to_f32() / 6.0)
+        pieza(mut m, motor.formas.caja(v(0.069, 0.0061, 0.018), 0.002, 2), t, marfil, 0.269)
+    }
+    pieza(mut m, motor.formas.esfera(27, 16), tam(v(0.012, 0.012, 0.019)), buje, 0.218)
+    m
+}
+
+priv fn coche(c: math.Vec3) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let marfil = v(0.848, 0.732, 0.451)
+    let negro = v(0.013, 0.018, 0.019)
+    let cara = v(0.813, 0.342, 0.137)
+    pieza(mut m, motor.formas.caja(v(0.291, 0.042, 0.087), 0.019, 4), tras(v(0.0, 0.058, 0.0)), c, 0.248)
+    pieza(mut m, motor.formas.esfera(48, 24), tras(v(0.012, 0.086, 0.0)).mul(tam(v(0.148, 0.045, 0.049))), c, 0.209)
+    pieza(mut m, motor.formas.esfera(34, 17), tras(v(-0.035, 0.122, 0.0)).mul(tam(v(0.048, 0.018, 0.038))), negro, 0.46)
+    pieza(mut m, motor.formas.esfera(36, 18), tras(v(-0.041, 0.148, 0.0)).mul(tam(v(0.031, 0.035, 0.031))), marfil, 0.412)
+    pieza(mut m, motor.formas.esfera(34, 17), tras(v(-0.021, 0.143, 0.0)).mul(tam(v(0.015, 0.019, 0.028))), cara, 0.477)
+    pieza(mut m, motor.formas.esfera(32, 16), tras(v(-0.022, 0.152, 0.0)).mul(tam(v(0.019, 0.0085, 0.029))), negro, 0.205)
+    for j in 0..2 {
+        let lado = j.to_f32() * 2.0 - 1.0
+        let p = v(0.012, 0.084, lado * 0.048)
+        pieza(mut m, motor.formas.esfera(32, 22), tras(p).mul(tam(v(0.023, 0.022, 0.0031))), marfil, 0.38)
+        pieza(mut m, motor.formas.caja(v(0.005, 0.025, 0.003), 0.001, 1), tras(p.add(v(0.0, 0.0, 0.003 * lado))), negro, 0.509)
+        for k in 0..4 {
+            pieza(mut m, motor.formas.caja(v(0.004, 0.022, 0.018), 0.001, 1),
+                tras(v(0.061 + k.to_f32() * 0.01, 0.096, lado * 0.034)), negro, 0.364)
+        }
+    }
+    m
+}
+
+priv fn carrera_en(t: f32, o: u64, mut e: motor.Escena) {
+    for j in 0..2 {
+        let k = o + j * 5
+        let signo = if j == 0 { 1.0f32 } else { -1.0 }
+        let velocidad = if j == 0 { 2.271f32 } else { 2.833 }
+        let x = velocidad * (t - 0.133)
+        let sitio = tras(v(signo * x, 0.0, 0.161 * signo)).mul(giro(if j == 0 { 0.0f32 } else { VUELTA * 0.5 }))
+        e.objetos[k].t = sitio
+        for i in 0..4 {
+            let pie = v(if i < 2 { -0.087f32 } else { 0.097 }, RADIO_RUEDA, if i % 2 == 0 { 0.068f32 } else { -0.068 })
+            e.objetos[k + i + 1].t = sitio.mul(tras(pie)).mul(math.Transform.from_rotation_z(-x / RADIO_RUEDA))
+        }
+    }
+}
+
+priv fn carrera(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo {
+        sol: v(-0.38, 0.79, 0.49).normalize_or_zero(), luz_sol: v(7.21, 6.29, 4.98), radio_sol: 0.89,
+        horizonte: v(0.613, 0.714, 0.938), cenit: v(0.091, 0.213, 0.537)
+    }
+    let asfalto = color(mut e, v(0.067, 0.074, 0.074), 0.81)
+    let hueso = color(mut e, v(0.739, 0.686, 0.517), 0.731)
+    let rojo = color(mut e, v(0.71, 0.034, 0.017), 0.51)
+    let muro = color(mut e, v(0.047, 0.153, 0.191), 0.682)
+    plano(mut e, math.Vec3.ZERO, 4.27, 2.69, asfalto)
+    caja(mut e, v(0.0, 0.227, -0.554), v(3.21, 0.47, 0.039), 0.005, muro)
+    for i in 0..24 {
+        let x = (i.to_f32() - 11.5) * 0.128
+        let c = if i % 2 == 0 { rojo } else { hueso }
+        caja(mut e, v(x, 0.027, -0.413), v(0.127, 0.054, 0.064), 0.003, c)
+        caja(mut e, v(x, 0.00052, 0.0), v(0.071, 0.001, 0.007), 0.0004, hueso)
+        for j in 0..2 {
+            let tablero = if (i + j) % 2 == 0 { hueso } else { asfalto }
+            caja(mut e, v(0.352 + (i.to_f32() - 11.5) * 0.047, 0.154 + 0.047 * j.to_f32(), -0.531),
+                v(0.047, 0.047, 0.009), 0.001, tablero)
+        }
+    }
+    let acabado = e.material(motor.Material { base: math.Vec3.ONE, patron: .Vertices, barniz: 0.197 })
+    let ruedas = e.malla(llanta())
+    let movil = e.objetos.len()
+    for c in [v(0.764, 0.039, 0.012), v(0.059, 0.412, 0.688)] {
+        let _ = e.objeto(e.malla(coche(c)), acabado, math.Transform.IDENTITY)
+        for i in 0..4 { let _ = e.objeto(ruedas, acabado, math.Transform.IDENTITY) }
+    }
+    carrera_en(0.0, movil, mut e)
+    let ojo = v(0.219, 0.336, 1.118)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.0, 0.107, 0.0), fov: 23.686, lente: 0.0034 },
+        viaje: v(0.051, 0.0, 0.0), mira: v(0.051, 0.0, 0.0), movil
+    }
+}

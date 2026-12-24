@@ -43,6 +43,40 @@ const JSON: str = "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"name\":\"padre
 
 priv fn cerca(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0e-4 }
 
+test "la consola conserva el color si falta una imagen y avisa por material y malla" {
+    let texto = "{\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"name\":\"Vaso\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"material\":0},{\"attributes\":{\"POSITION\":0},\"mode\":0}]}],\"materials\":[{\"name\":\"Vidriado\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.3,1,1,1],\"baseColorTexture\":{\"index\":2}}}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":36,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":180}]}"
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.abre(archivo(texto), mut e)?
+    assert g.avisos.len() == 2 && g.avisos[0].contains("Vidriado") && g.avisos[1].contains("Vaso")
+    assert e.objetos.len() == 1 && cerca(e.materiales[g.primer_material.to_u64()].base.x, 0.3)
+}
+
+test "cámara vertical con giro definido y eje sin degenerar" {
+    let texto = "{\"cameras\":[{\"name\":\"Arriba\",\"type\":\"perspective\",\"perspective\":{\"yfov\":0.6}}],\"nodes\":[{\"camera\":0,\"matrix\":[1,0,0,0,0,0,-1,0,0,1,0,0,0,3,0,1]}]}"
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(glb(texto, []), mut e, false)?
+    assert g.camara(mut e, "Arriba")
+    let frente = e.camara.mira.sub(e.camara.ojo)
+    let lado = motor.lado_camara(frente)
+    assert cerca(frente.y, -1.0) && cerca(lado.dot(lado), 1.0) && cerca(lado.dot(frente), 0.0)
+    assert cerca(lado.x * std.f32.cos(e.camara.giro), 1.0)
+}
+
+test "las luces puntuales heredan la pose y se miden en unidades de Blender" {
+    let texto = "{\"asset\":{\"version\":\"2.0\"},\"extensions\":{\"KHR_lights_punctual\":{\"lights\":[{\"name\":\"f\",\"type\":\"spot\",\"intensity\":683,\"range\":50,\"color\":[0.5,0.65,0.7],\"spot\":{\"innerConeAngle\":0.1,\"outerConeAngle\":0.45}},{\"type\":\"point\",\"intensity\":1366},{\"type\":\"directional\",\"intensity\":2732}]}},\"cameras\":[{\"name\":\"Lente\",\"type\":\"perspective\",\"perspective\":{\"yfov\":0.65}}],\"nodes\":[{\"name\":\"Rama\",\"translation\":[1,2,3],\"children\":[1,2,3]},{\"name\":\"Foco\",\"camera\":0,\"translation\":[1,0,0],\"extensions\":{\"KHR_lights_punctual\":{\"light\":0}}},{\"name\":\"Punto\",\"extensions\":{\"KHR_lights_punctual\":{\"light\":1}}},{\"name\":\"Estrella\",\"extensions\":{\"KHR_lights_punctual\":{\"light\":2}}}]}"
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(glb(texto, []), mut e, false)?
+    assert g.n_luces() == 3
+    let l = g.luz(0)
+    assert l.nombre == "Foco" && l.tipo == .Foco && cerca(l.intensidad.x, 0.5)
+    assert cerca(l.posicion.x, 2.0) && cerca(l.posicion.y, 2.0) && cerca(l.direccion.z, -1.0)
+    assert cerca(l.interior, 0.1) && cerca(l.exterior, 0.45) && cerca(l.alcance, 50.0)
+    assert g.luz(1).tipo == .Punto && cerca(g.luz(1).intensidad.z, 2.0)
+    assert g.luz(2).tipo == .Sol && cerca(g.luz(2).intensidad.y, 4.0)
+    assert g.camara(mut e, "") && g.camara(mut e, "Lente") && g.camara(mut e, "Foco")
+    assert !g.camara(mut e, "otra") && cerca(e.camara.ojo.x, 2.0)
+}
+
 test "lee la malla, el material y la forma" {
     let e = motor.Escena.nueva()
     let g = motor.glb.Glb.lee(archivo(JSON), mut e, false)?
@@ -327,4 +361,27 @@ test "GLB rechaza índices sparse repetidos, fuera de orden o de rango, y vistas
         }
         assert fallo
     }
+}
+
+test "lee LINES con _RADIO y conserva las puntas de dos hebras" {
+    let texto = "{\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"mode\":1,\"attributes\":{\"POSITION\":0,\"_RADIO\":1},\"indices\":2}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":48,\"componentType\":5126,\"count\":4,\"type\":\"SCALAR\"},{\"bufferView\":0,\"byteOffset\":64,\"componentType\":5125,\"count\":4,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":80}]}"
+    let b: Vec<u8> = []
+    mete(mut b, [0.0f32, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 2.0, 1.0, 0.0])
+    mete(mut b, [0.4f32, 0.2, 0.3, 0.1])
+    for i in 0u32..4 { mete_u32(mut b, i) }
+    let e = motor.Escena.nueva()
+    let _ = motor.glb.Glb.lee(glb(texto, b), mut e, false)?
+    let m = e.mallas[0]
+    assert m.curvas && m.n_tramos() == 2 && m.indices[1] == 2
+    assert m.vertices[7] == 0.0 && m.vertices[15] == -1.0 && m.vertices[23] == 0.0 && m.vertices[31] == -1.0
+    assert cerca(m.vertices[3], 0.4) && cerca(m.vertices[27], 0.1)
+}
+
+test "matriz fija de cámara, emisión intensa y pared fina en GLB" {
+    let texto = "{\"nodes\":[{\"name\":\"vista\",\"camera\":0,\"matrix\":[0,0,-1,0,0,1,0,0,1,0,0,0,2,3,4,1]}],\"cameras\":[{\"perspective\":{\"yfov\":0.5}}],\"materials\":[{\"emissiveFactor\":[0.5,0.2,0.1],\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":15},\"KHR_materials_transmission\":{\"transmissionFactor\":1}}}]}"
+    let e = motor.Escena.nueva()
+    let g = motor.glb.Glb.lee(glb(texto, []), mut e, false)?
+    assert g.camara(mut e, "vista")
+    assert cerca(e.camara.ojo.x, 2.0) && cerca(e.camara.ojo.z, 4.0) && cerca(e.camara.mira.x, 1.0)
+    assert e.materiales[0].fino && cerca(e.materiales[0].emision.y, 3.0)
 }

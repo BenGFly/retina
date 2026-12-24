@@ -1,0 +1,76 @@
+// La doble pared del vaso, el menisco del agua y la cinta encerrada
+// en la canica permiten distinguir los fallos de transmisión y las cáusticas.
+namespace cortos.ruidos
+
+priv fn vidrio(mut e: motor.Escena, c: math.Vec3, indice: f32) -> u32 {
+    e.material(motor.Material { base: c, cristal: 1.0, ior: indice, rugosidad: 0.012 })
+}
+
+priv fn canica(mut e: motor.Escena, p: math.Vec3, r: f32, cristal: u32, tinta: u32) {
+    let bola_lisa = e.malla(motor.formas.esfera(112, 64))
+    bola(mut e, bola_lisa, p, r, cristal)
+    let cinta = motor.Malla.vacia()
+    for j in 0u32..=52 {
+        let t = j.to_f32() / 52.0
+        let a = 0.6 + 5.84 * t
+        let d = circular(a)
+        let q = v(0.0, (t - 0.5) * 1.694 * r, 0.0)
+        let ancho = r * 0.644 * std.f32.sin(3.14159265 * t)
+        let normal = v(-d.z, 0.0, d.x)
+        for i in 0u32..=6 {
+            let x = i.to_f32() / 3.0 - 1.0
+            let pos = q.add(d.scale(ancho * x)).add(normal.scale(0.187 * r * x * x))
+            motor.formas.vertice(mut cinta, pos, normal, x, t)
+            if i < 6 && j < 52 {
+                let k = j * 7 + i
+                cara(mut cinta, k, k + 1, k + 7)
+                cara(mut cinta, k + 7, k + 1, k + 8)
+            }
+        }
+    }
+    motor.formas.suaviza(mut cinta)
+    let t = tras(p).mul(math.Transform.from_rotation_z(0.987))
+    let _ = e.objeto(e.malla(move cinta), tinta, t)
+}
+
+priv fn sobremesa(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo {
+        sol: v(-0.74, 0.892, -0.864).normalize_or_zero(), luz_sol: v(7.46, 6.473, 5.02),
+        cenit: v(0.116, 0.186, 0.302), horizonte: v(0.484, 0.518, 0.561), suelo: v(0.065, 0.041, 0.027),
+        radio_sol: 0.721, sol_en_cristal: 3.7
+    }
+    e.revelado.exposicion = -0.343
+    let crema = color(mut e, v(0.803, 0.733, 0.55), 0.798)
+    let turquesa = color(mut e, v(0.021, 0.162, 0.191), 0.691)
+    let azul = color(mut e, v(0.014, 0.058, 0.236), 0.572)
+    let rojo = color(mut e, v(0.884, 0.062, 0.019), 0.498)
+    let cristal = vidrio(mut e, v(0.979, 0.996, 0.99), 1.516)
+    let agua = vidrio(mut e, v(0.872, 0.964, 0.98), 1.333)
+    let cielo = vidrio(mut e, v(0.663, 0.879, 0.997), 1.523)
+    let dorado = vidrio(mut e, v(0.956, 0.677, 0.348), 1.518)
+    let ventana = luz(mut e, v(21.3, 29.0, 37.2))
+    plano(mut e, math.Vec3.ZERO, 2.6, 2.6, crema)
+    caja(mut e, v(0.041, 0.16, -0.393), v(1.37, 0.33, 0.02), 0.002, turquesa)
+    for i in 0..10 {
+        caja(mut e, v(0.116 * i.to_f32() - 0.52, 0.147, -0.375), v(0.006, 0.312, 0.012), 0.001, crema)
+    }
+    panel(mut e, v(0.173, 0.314, -0.226), v(0.0, 0.031, 0.0), 0.102, 0.263, ventana)
+    let p = v(-0.046, 0.0, -0.037)
+    torno(mut e, p, [
+        xy(0.0, 0.001), xy(0.033, 0.001), xy(0.039, 0.0002), xy(0.041, 0.0027),
+        xy(0.041, 0.013), xy(0.045, 0.106), xy(0.046, 0.132), xy(0.045, 0.135),
+        xy(0.043, 0.135), xy(0.042, 0.132), xy(0.041, 0.105), xy(0.037, 0.017),
+        xy(0.033, 0.011), xy(0.009, 0.0105), xy(0.0, 0.0105)
+    ], cristal)
+    torno(mut e, p, [
+        xy(0.0, 0.0109), xy(0.030, 0.0112), xy(0.0359, 0.0168), xy(0.0399, 0.085),
+        xy(0.0401, 0.093), xy(0.0396, 0.0944), xy(0.0382, 0.0931), xy(0.032, 0.0929), xy(0.0, 0.0929)
+    ], agua)
+    canica(mut e, v(0.051, 0.031, 0.026), 0.031, cielo, rojo)
+    canica(mut e, v(0.117, 0.022, -0.034), 0.022, dorado, azul)
+    let ojo = v(0.112, 0.154, 0.445)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.011, 0.0611, 0.0), fov: 21.59, lente: 0.0027, foco: ojo.distance(v(0.02, 0.056, 0.024)) },
+        viaje: v(0.032, 0.002, -0.003), mira: v(0.003, 0.0, 0.0)
+    }
+}

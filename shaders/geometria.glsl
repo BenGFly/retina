@@ -28,13 +28,21 @@ const bool CON_PATRONES_BASE = (OPCIONES & 2048u) != 0u;
 const bool CON_FINO_LLAMA = (OPCIONES & 4096u) != 0u;
 const bool CON_EMISION_MAPA = (OPCIONES & 8192u) != 0u;
 const bool CON_PELO_FINO = (OPCIONES & 262144u) != 0u;   // hebras de menos de un píxel, con `detalle` 2 o más
+const bool CON_LAMPARAS = (OPCIONES & 524288u) != 0u;
+const bool EXACTO = (OPCIONES & 1048576u) != 0u;
+const bool CON_FILTRO_PIXEL = (OPCIONES & 16777216u) != 0u;
 const bool CON_GRANOS = (OPCIONES & 131072u) != 0u;    // piel de granitos mojados (granos.glsl)
+const bool CON_HOJA = (OPCIONES & 8388608u) != 0u;   // láminas que dejan pasar luz difusa: hojas, pétalos, papel
+const bool CON_GUIA = (OPCIONES & 33554432u) != 0u;   // el primer rebote aprende de dónde viene la luz (guia.glsl)
+const bool CON_CACHE = (OPCIONES & 67108864u) != 0u;   // los rebotes leen la luz ya encontrada por otros en el mismo sitio (cache.glsl)
+const bool CON_BUSCA_CIELO =(OPCIONES & 4194304u) != 0u;   // foto del cielo con partes que destacan: se buscan aparte (cielo.glsl)
 const bool CON_FAROLES = (OPCIONES & 65536u) != 0u;   // luces lejanas que se buscan a través de la lente (lente.glsl)
+const bool CON_MOV_CAM = (OPCIONES & 2097152u) != 0u; // interpolación continua de cámara dentro del obturador
 const int FAROL = -3;   // en Inst.luz
 const float FAROL_MAYOR = 4.;   // lo que se agranda, a igual luz total, para reflejos y cristales. Igual que en instante.blood
 const uint TODO = CON_FAROLES ? 0xF7u : 0xFFu;   // los faroles tienen su propia máscara (8)
 const uint CARAS = CON_TUBOS ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u;
-bool g_detalle = false;  // solo lo que ve la cámara lleva el relieve fino; en los rebotes no se distingue
+bool g_detalle = false;  // Con EXACTO se conserva el relieve fino también en los rebotes.
 struct Golpe {
   vec3 p, ng, ns, pr, col, e1, e2, r1, r2; vec2 uv; uint mat; int luz; bool fuera; mat3 o2w;
   vec2 tex, dt1, dt2, huella_tex; // Coordenadas de imagen. uv conserva el uso del patrón.

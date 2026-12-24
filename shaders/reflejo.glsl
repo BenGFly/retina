@@ -35,23 +35,31 @@ vec3 toma_pelusa(Pelusa p, vec3 o, vec2 u) {
   return vec3(t * w.x + vec2(-t.y, t.x) * w.y, w.z);
 }
 // Superficie opaca en su sistema local (n = z): pelusa + barniz + reflejo + difuso
-struct Capas { vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; };
+struct Capas { vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue
 Capas capas(Sup s, float co) {
   Capas c; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = s.barniz;
-  float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
+  float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
   float fa = falta(co, s.rug); c.mas = 1. + c.f0 * fa / (1. - fa);
   // el reflejo guarda siempre un mínimo de reparto: en un material negro del todo saldrían pesos disparatados
-  float wc = c.bz * schlick(vec3(.04), co).x, ws = max(lum(schlick(c.f0, co)), 1e-3) * (1. - wc), wd = lum(c.dif) * (1. - wc);
-  float t = max(wc + ws + wd, 1e-6), k = 1.; c.pt = 0.;
+  float wc = c.bz * schlick(vec3(.04), co).x, ws = max(lum(schlick(c.f0, co)), 1e-3) * (1. - wc), wd = lum(c.dif) * (1. - wc), wh = CON_HOJA ? lum(c.pasa) * (1. - wc) : 0.;
+  // Con dos índices iguales no hay interfaz. Schlick, incluso partiendo
+  // de cero, inventaría un reflejo al mirar de canto. Cycles 5.3.1 omite
+  // esta capa (intern/cycles/kernel/svm/closure.h, 363-377, Apache-2.0).
+  if (EXACTO && s.ior == 1. && s.metal == 0. && all(equal(c.f0, vec3(0.)))) ws = 0.;
+  float t = max(wc + ws + wd + wh, 1e-6), k = 1.; c.pt = 0.;
   if (CON_TELA) { c.pelo = pelusa(s.tela, s.tela_rug, co); c.pt = lum(c.pelo.color); c.pt /= max(c.pt + c.pelo.resto * t, 1e-6); k = 1. - c.pt; }
-  c.pc = k * wc / t; c.ps = k * ws / t; c.pd = k * wd / t; return c;
+  c.pc = k * wc / t; c.ps = k * ws / t; c.pd = k * wd / t; if (CON_HOJA) c.ph = k * wh / t; return c;
 }
+vec3 reflejo_base(Capas c, float co) { return EXACTO && c.ps == 0. ? vec3(0.) : schlick(c.f0, co); }
 // Devuelve color*coseno; `pd` queda con la probabilidad de haber elegido esa dirección
 vec3 evalua(Capas c, vec3 o, vec3 i, float sin_difuso, out float pdf) {
-  pdf = 0.; if (i.z <= 0. || o.z <= 0.) return vec3(0.);
+  pdf = 0.;
+  // Al otro lado de una lámina solo llega lo difuso. Lo que se refleja al entrar no cruza.
+  if (CON_HOJA && c.ph > 0. && i.z < 0. && o.z > 0.) { pdf = c.ph * -i.z / PI; return c.pasa * (1. - reflejo_base(c, o.z)) * (1. - c.bz * schlick(vec3(.04), o.z).x) * -i.z / PI; }
+  if (i.z <= 0. || o.z <= 0.) return vec3(0.);
   vec3 h = normalize(o + i); float oh = max(dot(o, h), 0.);
   float lo = lam(o.z, c.a), D = D_ggx(h.z, c.a), G2 = 1. / (1. + lo + lam(i.z, c.a));
-  vec3 F = schlick(c.f0, oh); float Fc = 0., bar = 0.;
+  vec3 F = reflejo_base(c, oh); float Fc = 0., bar = 0.;
   if (c.bz > 0.) {
     float lc = lam(o.z, c.ac), Dc = D_ggx(h.z, c.ac); Fc = c.bz * schlick(vec3(.04), oh).x;
     bar = Fc * Dc / (4. * o.z * (1. + lc + lam(i.z, c.ac))); pdf += c.pc * Dc / ((1. + lc) * 4. * o.z);

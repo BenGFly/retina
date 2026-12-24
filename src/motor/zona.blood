@@ -68,7 +68,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Queja, std.js
     mu = orden.u64_or("muestras", mu.to_u64())?.to_u32()
     cr = orden.u64_or("cristal", cr.to_u64())?.to_u32()
     es = orden.u64_or("estabiliza", es.to_u64())?.to_u32()
-    if tz != r.a.trozos || mu != r.a.muestras || cr != r.a.cristal || es.to_u64() != r.estable.radio { r.calidad(tz, mu, cr, es) }
+    if tz != r.a.trozos || mu != r.a.muestras || cr != r.a.cristal || es.to_u64() != r.vecinos() { r.calidad(tz, mu, cr, es) }
     let (w, h) = r.mide()
     let z = Caja { x0: 0, y0: 0, x1: w, y1: h }
     r.zona = .None

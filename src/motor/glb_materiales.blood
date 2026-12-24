@@ -66,7 +66,17 @@ priv fn lee_mapa(d: Datos, mut im: Imagenes, mut e: motor.Escena, mapa: JMapa) -
     t
 }
 
-priv fn lee_material(j: JMaterial, d: Datos, mut im: Imagenes, mut e: motor.Escena) -> motor.Material fails { Error } {
+priv fn mapa_de(nombre: str, uso: str, b: JMapa, d: Datos, mut im: Imagenes, mut e: motor.Escena, mut l: Lectura) -> motor.Textura fails { Error } {
+    lee_mapa(d, mut im, mut e, b) catch {
+        Error { que } => {
+            if !l.tolerante { fail Error { que } }
+            l.avisos.push("Material $nombre: se omite el mapa de $uso. $que")
+            motor.Textura {}
+        }
+    }
+}
+
+priv fn lee_material(j: JMaterial, d: Datos, mut im: Imagenes, mut e: motor.Escena, mut l: Lectura) -> motor.Material fails { Error } {
     let m = motor.Material {}
     let nombre = j.name.clone() ?? "(sin nombre)"
     if j.alfa is .Some(modo) {
@@ -96,19 +106,25 @@ priv fn lee_material(j: JMaterial, d: Datos, mut im: Imagenes, mut e: motor.Esce
         }
         m.metal = (p.metal ?? 1.0).to_f32()
         m.rugosidad = (p.rugosidad ?? 1.0).to_f32()
-        if p.mapa_base is .Some(b) { m.mapa_base = lee_mapa(d, mut im, mut e, b)? }
-        if p.mapa_metal_rugosidad is .Some(b) { m.mapa_metal_rugosidad = lee_mapa(d, mut im, mut e, b)? }
+        if p.mapa_base is .Some(b) { m.mapa_base = mapa_de(nombre, "color", b, d, mut im, mut e, mut l)? }
+        if p.mapa_metal_rugosidad is .Some(b) { m.mapa_metal_rugosidad = mapa_de(nombre, "metal y rugosidad", b, d, mut im, mut e, mut l)? }
     }
     if j.emision is .Some(l) {
         if l.len() < 3 { fail Error { que: "emissiveFactor incompleto" } }
         m.emision = math.Vec3.new(f(l, 0), f(l, 1), f(l, 2))
     }
-    if j.mapa_emision is .Some(b) { m.mapa_emision = lee_mapa(d, mut im, mut e, b)? }
+    if j.mapa_emision is .Some(b) { m.mapa_emision = mapa_de(nombre, "emisión", b, d, mut im, mut e, mut l)? }
     if j.mapa_normal is .Some(b) {
-        m.mapa_normal = lee_mapa(d, mut im, mut e, b)?
+        m.mapa_normal = mapa_de(nombre, "relieve", b, d, mut im, mut e, mut l)?
         m.escala_normal = (b.scale ?? 1.0).to_f32()
     }
     if j.extensions is .Some(x) {
+        if x.brillo is .Some(b) { m.emision = m.emision.scale((b.cuanto ?? 1.0).to_f32()) }
+        if x.transmision is .Some(t) {
+            m.cristal = (t.cuanto ?? 0.0).to_f32()
+            let grosor = if x.volumen is .Some(v) { v.grosor ?? 0.0 } else { 0.0 }
+            if m.cristal == 1.0 && grosor == 0.0 { m.fino = true; m.cristal = 0.0 }
+        }
         if x.barniz is .Some(b) {
             m.barniz = (b.cuanto ?? 0.0).to_f32()
             m.barniz_rugosidad = (b.rugosidad ?? 0.0).to_f32()
@@ -117,6 +133,11 @@ priv fn lee_material(j: JMaterial, d: Datos, mut im: Imagenes, mut e: motor.Esce
             let c: Vec<f64> = t.color ?? [0.0, 0.0, 0.0]
             m.tela = math.Vec3.new(f(c, 0), f(c, 1), f(c, 2))
             m.tela_rugosidad = (t.rugosidad ?? 0.0).to_f32()
+        }
+        if x.lamina is .Some(t) {
+            let c: Vec<f64> = t.color ?? [1.0, 1.0, 1.0]
+            m.hoja = (t.cuanto ?? 0.0).to_f32()
+            m.hoja_color = math.Vec3.new(f(c, 0), f(c, 1), f(c, 2))
         }
         if x.ior is .Some(i) { m.ior = (i.ior ?? 1.5).to_f32() }
         if x.reflejo is .Some(r) {
@@ -129,4 +150,25 @@ priv fn lee_material(j: JMaterial, d: Datos, mut im: Imagenes, mut e: motor.Esce
         }
     }
     m
+}
+
+// extras puede contener cualquier JSON. Solo se abre la ficha de fibra en los
+// archivos que la incluyen. Una malla de tubos conserva el material de superficie.
+priv fn lee_fibras(s: str, primero: u32, mut e: motor.Escena) fails { Error } {
+    if !s.contains("\"retinaHair\"") { return }
+    let doc = std.json.Doc.parse(s) catch { _ => fail Error { que: "fichas de pelo del GLB dañadas" } }
+    let .Some(materiales) = doc.root().get("materials") else { return }
+    for i in 0..materiales.len() {
+        let .Some(m) = materiales.at(i) else { continue }
+        let .Some(datos) = m.get("extras") else { continue }
+        let .Some(fibra) = datos.get("retinaHair") else { continue }
+        let p = std.json.decode<JFibra>(fibra.encode()) catch { _ => fail Error { que: "retinaHair inválido en el material $i" } }
+        if p.color.len() != 3 { fail Error { que: "retinaHair sin tres canales de color en el material $i" } }
+        e.materiales[primero.to_u64() + i].pelo = .Some(motor.Pelo {
+            color: math.Vec3.new(f(p.color, 0), f(p.color, 1), f(p.color, 2))
+            melanina: p.melanin.to_f32(), rojizo: p.redness.to_f32(), rugosidad: p.roughness.to_f32()
+            rugosidad_transversal: p.transversal.to_f32(), inclinacion: p.inclinacion.to_f32()
+            ior: p.ior.to_f32(), variacion: p.variation.to_f32()
+        })
+    }
 }

@@ -64,7 +64,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u64(bytes)
     let uso = motor.vk.BUFFER_USAGE_TRANSFER_SRC_BIT | motor.vk.BUFFER_USAGE_TRANSFER_DST_BIT | motor.vk.BUFFER_USAGE_STORAGE_BUFFER_BIT | motor.vk.BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
     let uso_as = motor.vk.BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | motor.vk.BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR
-    g.z.u32(if exporta || lugar == .Lectura { uso } else if tabla { uso | USO_TABLA_RAYOS } else { uso | uso_as })
+    g.z.u32(if exporta || lugar == .Lectura { uso } else if tabla { uso | USO_TABLA_RAYOS } else { uso | uso_as | 256 })
     g.z.u32(0)
     g.z.u32(0)
     g.z.u64(0)

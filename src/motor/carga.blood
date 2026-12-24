@@ -45,11 +45,19 @@ priv struct ImagenGpu {
 
 /// Dónde empieza cada parte dentro del búfer de escena.
 @derive(Copy)
-priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, formas: u64, humos: u64, total: u64, opciones: u32 }
+priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, formas: u64, humos: u64, cam_mov: u64 = 0, total: u64, opciones: u32 }
 
 const MAX_LUCES: u64 = 65_536
 
-priv const TAM_TOMA: u64 = 320
+priv const TAM_TOMA: u64 = 336
+
+/// Bytes de cada zona de la guía: cabecera de 4, filas (17) y casillas (16×17) acumuladas, sumas (256), repartos (5) y las
+/// sumas (128) y la tabla (129) de los tramos de luces. GUIA_TAM en guia.glsl.
+priv const TAM_ZONA: u64 = 4 * (4 + 17 + 16 * 17 + 256 + 5 + 2 * TRAMOS + 1)
+
+/// Casillas de la caché de luz y lo que ocupa cada una: clave, cuatro sumas y cuatro medias. CACHE_N en cache.glsl.
+priv const CASILLAS: u64 = 524_288
+priv const TAM_CASILLA: u64 = 36
 
 priv fn mult(n: u64, m: u64) -> u64 { (n + m - 1) / m * m }
 
@@ -84,8 +92,16 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let detalle = std.num.clamp(pide.detalle, 1, 4)
     let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, ..pide }
     let opciones = funciones(e)
+    let filtro = filtro_de_pixel(a.filtro_pixel, a.ancho_filtro)
+    if filtro.len() != 0 { opciones = opciones | FILTRO_PIXEL }
     let pelo = (opciones & PELO) != 0
-    if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
+    if a.exacto {
+        opciones = opciones | EXACTO
+        a.rebotes_humo = a.rebotes
+        a.reparto = 1
+        a.cristal = 1
+    } else if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
+    if a.obturador > 0.0 { opciones = opciones | MOV_CAM }
     if pelo {
         for m in e.mallas { if m.curvas { comprueba_hebras(m)? } }
         for o in e.objetos {
@@ -108,9 +124,37 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     let (imagenes, banco, nativas) = sube_imagenes(mut g, e, a.filtro_imagenes)?
     if nativas { opciones = opciones | IMAGENES_VK }
+    let cielo_buscado = if a.busca_cielo { tabla_del_cielo(e.panorama) } else { [] }
+    if cielo_buscado.len() > 0 { opciones = opciones | BUSCA_CIELO }
+    let con_guia = a.guia && a.trozos >= 4 && spv.guia.len() > 0
+    if con_guia { opciones = opciones | GUIA }
+    let con_cache = a.cache > 0 && !a.exacto && !a.archivar && a.trozos >= 2 && spv.cache.len() > 0
+    if con_cache { opciones = opciones | CACHE }
+    let mide_ruleta = a.ruleta && a.trozos >= 4 && spv.ruleta.len() > 0
+    if mide_ruleta { opciones = opciones | RULETA }
+    let con_fotones = usa_fotones(e, a)
+    if con_fotones {
+        if spv.fotones.len() == 0 { fail motor.gpu.Error { donde: "falta fotones.spv. Compila los shaders", codigo: 0 } }
+        if a.causticas > 4_194_240 { fail motor.gpu.Error { donde: "caben hasta 4 194 240 fotones por instante", codigo: 0 } }
+        programas.fotones = spv.fotones.clone()
+        opciones = opciones | FOTONES
+    } else { a.causticas = 0 }
     let trazador = trazador_de(mut g, programas, opciones)?
     let piel = g.tuberia(spv.piel)?
     let revelador = g.tuberia(spv.revelado)?
+    let repartidor: Option<motor.gpu.Tuberia> = .None
+    let cola_paso: u64 = 0
+    if a.reparto > 1 {
+        if !g.admite_indirecto() {
+            fail motor.gpu.Error { donde: "la gráfica no admite trazado indirecto para reparto > 1", codigo: 0 }
+        }
+        if spv.reparte.len() == 0 {
+            fail motor.gpu.Error { donde: "falta reparte.spv para reparto > 1. Recompila con ./shaders.ps1", codigo: 0 }
+        }
+        repartidor = .Some(g.tuberia(spv.reparte)?)
+        let nb = ((a.ancho.to_u64() + 1) / 2) * ((a.alto.to_u64() + 1) / 2)
+        cola_paso = mult(16 + nb * 4, 64)
+    }
     let nada_f: Vec<f32> = []
     let mallas: Vec<MallaGpu> = []
     let mayor: u64 = 1024
@@ -151,10 +195,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
     }
     let no = objetos.len()
-    // Tras los datos de la toma va una fila de 32 bytes por cada farol.
+    // Tras los datos de la toma van los faroles de la lente, las lámparas y el filtro de píxel.
     let n_faroles: u64 = 0
     for o in e.objetos { if e.materiales[o.material.to_u64()].farol { n_faroles += 1 } }
-    let vk = mult(TAM_TOMA + n_faroles * 32, 64)
+    let vk = mult(TAM_TOMA + n_faroles * 32 + e.lamparas.len() * TAM_LAMPARA + filtro.len() * 4, 64)
     let insts = mult(vk + no * 64, 64)
     let mats = mult(insts + no * 48, 64)
     // Tras las filas de 112 bytes de Mat van dos tablas opcionales, primero Mapas y luego Alfa.
@@ -163,10 +207,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let huesos = mult(mats + e.materiales.len() * por_material, 64)
     let formas = mult(huesos + n_huesos.to_u64() * 48, 64)
     let humos = mult(formas + n_pesos.to_u64() * 4 + 16, 64)
-    let luces = mult(humos + e.humos.len() * 96, 64)
-    let total = mult(luces + MAX_LUCES * 72, 64)
-    let r = Reparto { vk, insts, mats, luces, huesos, formas, humos, total, opciones }
-    let panorama: u64 = if e.panorama.pixeles.len() > 0 { sube(mut g, nada_f, e.panorama.pixeles)?.dir } else { 0 }
+    let cam_mov = mult(humos + e.humos.len() * 96, 64)
+    let cristales = if con_fotones { no * 16 } else { 0u64 }
+    let luces = mult(cam_mov + 80 + cristales, 64)
+    let total = mult(luces + MAX_LUCES * 72 + TAM_TRAMOS, 64)
+    let r = Reparto { vk, insts, mats, luces, huesos, formas, humos, cam_mov, total, opciones }
+    let panorama: u64 = 0
+    if e.panorama.pixeles.len() > 0 {
+        // La tabla para buscar va justo detrás de los píxeles (cielo.glsl)
+        let foto = e.panorama.pixeles.clone()
+        for x in cielo_buscado { foto.push(x) }
+        panorama = sube(mut g, nada_f, foto)?.dir
+    }
     let subida = g.bufer(total, .Subida)?
     let subida2 = g.bufer(total, .Subida)?
     let escena = g.bufer(total, .Grafica)?
@@ -180,6 +232,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let brillo = g.bufer(px * 6, .Grafica)?
     let sale = px / (detalle * detalle).to_u64()
     let salida = g.bufer(sale * 4, .Lectura)?
+    let ruleta: Option<motor.gpu.Tuberia> = if mide_ruleta { .Some(g.tuberia(spv.ruleta)?) } else { .None }
+    let empeno = g.bufer(if mide_ruleta { ((a.ancho.to_u64() + 7) / 8) * ((a.alto.to_u64() + 7) / 8) * 20 } else { 16 }, .Grafica)?
+    let guia: Option<motor.gpu.Tuberia> = if con_guia { .Some(g.tuberia(spv.guia)?) } else { .None }
+    let zonas = g.bufer(if con_guia { ((a.ancho.to_u64() + 15) / 16) * ((a.alto.to_u64() + 15) / 16) * TAM_ZONA } else { 16 }, .Grafica)?
+    let cache: Option<motor.gpu.Tuberia> = if con_cache { .Some(g.tuberia(spv.cache)?) } else { .None }
+    let sitios = g.bufer(if con_cache { CASILLAS * TAM_CASILLA } else { 16 }, .Grafica)?
+    let causticas: Option<Causticas> = if con_fotones {
+        let t = g.tuberia_con_curvas(spv.fotones, opciones, g.barridas)?
+        let b = g.bufer(CABEZAS_FOTONES + a.causticas.to_u64() * 32, .Grafica)?
+        .Some(Causticas { programa: t, mapa: b })
+    } else { .None }
+    let cola_reparto = g.bufer(if cola_paso > 0 { cola_paso * 2 } else { 16 }, .Grafica)?
 
     // Índices de las mallas que no se doblan: se construyen una vez
     for m in mallas {
@@ -192,7 +256,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if a.limpiar { limpiador = .Some(motor.limpia.Limpiador.abre(mut g, planos, a.ancho, a.alto)?) }
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
     let estable = prepara_estable(mut g, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
-    let render = Render { g, a, trazador, piel, revelador, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, spv: move programas, crudos: [], imagen }
+    let render = Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, spv: move programas, crudos: [], imagen }
     if a.archivar {
         render.claves = .Some(claves_de(e, render.spv, opciones))
         let cuantos = 2 * render.estable.radio.to_u32() + 1

@@ -46,7 +46,7 @@ pub fn Glb.pose(mut g: Glb, mut e: motor.Escena, t: f32) {
     }
     for i in g.orden {
         let c = g.nodos[i].c
-        let l = math.Transform.from_scale_rotation_translation(c.s, c.r, c.t)
+        let l = g.nodos[i].matriz ?? math.Transform.from_scale_rotation_translation(c.s, c.r, c.t)
         let p = g.nodos[i].padre
         g.mundo[i] = if p < 0 { l } else { g.mundo[p.to_u64()].mul(l) }
     }

@@ -1,0 +1,58 @@
+#version 460
+// Convierte lo apuntado por los rebotes de cada zona en su tabla para sortear direcciones (guia.glsl).
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+#include "guia.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;   // un grupo por zona y una casilla por hilo
+layout(push_constant, scalar) uniform P { uint64_t sitio; uvec2 zonas; uint primera; } pc;
+shared float s_masa[GUIA_LADO * GUIA_LADO], s_fila[GUIA_LADO], s_luz[GUIA_LUCES];
+
+float junta_luz(uint i) {
+  float s = 0.; ivec2 b = ivec2(gl_WorkGroupID.xy);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 v = b + ivec2(x, y); if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.zonas)))) continue;
+    s += (x == 0 && y == 0 ? 4. : 1.) * float(luces_de(pc.sitio + 4ul * uint64_t(GUIA_TAM) * uint64_t(uint(v.y) * pc.zonas.x + uint(v.x))).suma[i]);
+  }
+  return s;
+}
+
+float junta(uint i) {   // con las zonas de al lado, que pesan menos: una sola tiene pocas muestras
+  float s = 0.; ivec2 b = ivec2(gl_WorkGroupID.xy);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 v = b + ivec2(x, y); if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.zonas)))) continue;
+    s += (x == 0 && y == 0 ? 4. : 1.) * float(sumas_de(pc.sitio, uint(v.y) * pc.zonas.x + uint(v.x)).d[i]);
+  }
+  return s;
+}
+
+void main() {
+  uint yo = gl_LocalInvocationIndex, fila = yo / GUIA_LADO, col = yo % GUIA_LADO;
+  Guia g = guia_de(pc.sitio, gl_WorkGroupID.y * pc.zonas.x + gl_WorkGroupID.x);
+  // Se sortea en proporción a la raíz del cuadrado medio de lo que trajo cada casilla: es lo que deja menos ruido
+  s_masa[yo] = sqrt(junta(yo)); if (yo < GUIA_LUCES) s_luz[yo] = junta_luz(yo); barrier();
+  if (yo == 1u) {   // los tramos de luces, en proporción a lo que alumbran aquí con sus sombras
+    LucesZona l = luces_de(pc.sitio + 4ul * uint64_t(GUIA_TAM) * uint64_t(gl_WorkGroupID.y * pc.zonas.x + gl_WorkGroupID.x));
+    float t = 0., s = 0.; for (uint i = 0u; i < GUIA_LUCES; i++) t += s_luz[i];
+    for (uint i = 0u; i < GUIA_LUCES; i++) { l.acum[i] = t > 0. ? s / t : 0.; s += s_luz[i]; }
+    l.acum[GUIA_LUCES] = t > 0. ? 1. : 0.;   // 0: aún no se sabe nada
+  }
+  if (col == 0u) { float s = 0.; for (uint i = 0u; i < GUIA_LADO; i++) s += s_masa[fila * GUIA_LADO + i]; s_fila[fila] = s; }
+  barrier();
+  float todo = 0.; for (uint i = 0u; i < GUIA_LADO; i++) todo += s_fila[i];
+  float suelo = .02 * todo / float(GUIA_LADO * GUIA_LADO);   // ninguna dirección se queda sin probabilidad
+  if (col == 0u) {
+    uint f = GUIA_LADO + 1u + fila * (GUIA_LADO + 1u); float t = s_fila[fila] + suelo * float(GUIA_LADO), s = 0.;
+    for (uint i = 0u; i < GUIA_LADO; i++) { g.d[f + i] = t > 0. ? s / t : 0.; s += s_masa[fila * GUIA_LADO + i] + suelo; }
+    g.d[f + GUIA_LADO] = 1.;
+  }
+  if (yo == 0u) {
+    float t = todo * 1.02, s = 0.;
+    for (uint i = 0u; i < GUIA_LADO; i++) { g.d[i] = t > 0. ? s / t : 0.; s += s_fila[i] + suelo * float(GUIA_LADO); }
+    g.d[GUIA_LADO] = 1.;
+    // Cuánto fiarse de la tabla: lo que habría dado menos ruido hasta ahora, con las mismas muestras vueltas a pesar
+    float menor = 1e30, v[GUIA_ALFAS], suma = 0., cuanto = 0.;
+    for (uint i = 0u; i < GUIA_ALFAS; i++) { v[i] = junta(GUIA_LADO * GUIA_LADO + i); menor = min(menor, v[i]); }
+    for (uint i = 0u; i < GUIA_ALFAS; i++) { float w = pow((menor + 1.) / (v[i] + 1.), 8.); suma += w; cuanto += w * alfa_guia(i); }
+    g.cuanto = todo > 0. ? (pc.primera != 0u ? .5 : cuanto / suma) : 0.; g.listo = todo > 0. ? 1u : 0u;
+  }
+}

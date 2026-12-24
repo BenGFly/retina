@@ -66,7 +66,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Q
     let t = tiembla(trozos, w, h)
     let s = "{\"ok\":true,\"n\":$n,\"cuantos\":$cuantos,\"zona\":[${z.x0},${z.y0},${z.x1},${z.y1}],\"temblor\":${t.media},\"alto\":${t.alto}"
     // Con un objeto la zona puede cambiar al moverlo: cuenta lo que se pidió, no dónde ha caído
-    let cual = "$n $cuantos ${orden.str_or("objeto", "")?} ${r.a.trozos} ${r.a.muestras} ${r.a.cristal} ${r.estable.radio}"
+    let cual = "$n $cuantos ${orden.str_or("objeto", "")?} ${r.a.trozos} ${r.a.muestras} ${r.a.cristal} ${r.vecinos()} ${r.estable.previos}"
     if orden.opt_str("objeto")? is .None { cual.push(" ${z.x0} ${z.y0} ${z.x1} ${z.y1}") }
     for x in medidos { if x.cual == cual { s.push(",\"antes\":{\"temblor\":${x.media},\"alto\":${x.alto}}") } }
     medidos.retain({ x => x.cual != cual })

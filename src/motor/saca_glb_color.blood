@@ -1,0 +1,104 @@
+// Color lineal en reposo. El ruido grande de las escamas usa las doce
+// pendientes de materiales/ruido.glsl. Su microrelieve se queda en el trazador.
+namespace motor
+
+priv fn hornea_glb(p: Patron) -> bool {
+    usa_color_glb(p) || p == .Ojo || p == .Degradado || p == .Cuadros
+}
+
+priv fn mezcla_glb(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+
+@overflow(wrap)
+priv fn perlin_glb(p: math.Vec3) -> f32 {
+    let a = math.Vec3.new(std.f32.floor(p.x), std.f32.floor(p.y), std.f32.floor(p.z))
+    let f = p.sub(a)
+    let u = mezcla_glb(f.x)
+    let v = mezcla_glb(f.y)
+    let w = mezcla_glb(f.z)
+    let r: f32 = 0.0
+    for i in 0u32..8 {
+        let x = i & 1
+        let y = (i >> 1) & 1
+        let z = i >> 2
+        let h = (a.x.to_i32().to_u32() + x) * 0x8da6b343u32 + (a.y.to_i32().to_u32() + y) * 0xd8163841u32 + (a.z.to_i32().to_u32() + z) * 0xcb1ab31fu32
+        h = (h ^ (h >> 15)) * 0x2c1b3c6du32
+        h = ((h ^ (h >> 12)) * 0x297a2d39u32) >> 28
+        let dx = f.x - x.to_f32()
+        let dy = f.y - y.to_f32()
+        let dz = f.z - z.to_f32()
+        let b = if h < 8 { dx } else { dy }
+        let c = if h < 4 { dy } else if (h & 13) == 12 { dx } else { dz }
+        let d = (if (h & 1) == 0 { b } else { -b }) + (if (h & 2) == 0 { c } else { -c })
+        r += d * (if x == 0 { 1.0 - u } else { u }) * (if y == 0 { 1.0 - v } else { v }) * (if z == 0 { 1.0 - w } else { w })
+    }
+    0.982 * r
+}
+
+priv fn nube_glb(p: math.Vec3, pasos: u64, caida: f32) -> f32 {
+    let q = p
+    let a: f32 = 1.0
+    let suma: f32 = 0.0
+    let peso: f32 = 0.0
+    for _ in 0..pasos {
+        suma += a * perlin_glb(q)
+        peso += a
+        a *= caida
+        q = q.scale(2.0)
+    }
+    0.5 + 0.5 * suma / peso
+}
+
+priv fn escamas_glb(p: math.Vec3, v: f32, ojo: bool) -> math.Vec3 {
+    let q = p.scale(34.0)
+    let d = math.Vec3.new(perlin_glb(q.add(math.Vec3.splat(13.5))), perlin_glb(q.add(math.Vec3.splat(47.2))), perlin_glb(q.add(math.Vec3.splat(91.8))))
+    let med = nube_glb(q.add(d.scale(0.6)), 5, 0.6)
+    if ojo {
+        let c = math.Vec3.new(0.27468, 0.34670, 0.05951).lerp(math.Vec3.new(0.04971, 0.27468, 0.16203), std.f32.smoothstep(0.05, 0.75, v))
+        c = c.lerp(math.Vec3.new(0.54572, 0.48515, 0.11193), 0.8 * std.f32.smoothstep(0.50, 0.66, med))
+        return c.lerp(math.Vec3.new(0.02315, 0.14413, 0.08022), 0.65 * std.f32.smoothstep(0.46, 0.34, med))
+    }
+    let grande = nube_glb(p.scale(9.0), 4, 0.5)
+    let c = math.Vec3.new(0.02624, 0.18447, 0.09990).lerp(math.Vec3.new(0.10224, 0.38133, 0.21223), std.f32.smoothstep(0.36, 0.64, grande))
+    c = c.lerp(math.Vec3.new(0.30054, 0.43415, 0.12214), 0.72 * std.f32.smoothstep(0.50, 0.64, med))
+    c.lerp(math.Vec3.new(0.01096, 0.08650, 0.05781), 0.70 * std.f32.smoothstep(0.46, 0.33, med))
+}
+
+priv fn color_glb(m: Material, p: math.Vec3, u: f32, v: f32) -> math.Vec3 {
+    if m.patron == .Vertices || m.patron == .OjoMosca {
+        let k = u.to_u32()
+        let c = math.Vec3.new((k & 255).to_f32(), ((k >> 8) & 255).to_f32(), ((k >> 16) & 255).to_f32()).scale(1.0 / 255.0)
+        return math.Vec3.new(c.x * c.x, c.y * c.y, c.z * c.z)
+    }
+    if m.patron == .Escamas || m.patron == .EscamasOjo { return escamas_glb(p, v, m.patron == .EscamasOjo) }
+    if m.patron == .Degradado { return m.base.lerp(m.base2, v) }
+    if m.patron == .Cuadros {
+        let q = p.scale(m.escala).add(math.Vec3.splat(0.0001))
+        let par = (std.f32.floor(q.x) + std.f32.floor(q.y) + std.f32.floor(q.z)).to_i32() & 1
+        return if par == 0 { m.base } else { m.base2 }
+    }
+    // Ojo en reposo, mirando hacia +Z.
+    let a = std.f32.acos(std.f32.clamp(p.normalize_or_zero().z, -1.0, 1.0))
+    let t = std.f32.atan2(p.y, p.x)
+    let rayos = nube_glb(math.Vec3.new(5.0 * std.f32.cos(t), 5.0 * std.f32.sin(t), a * 4.0), 4, 0.5)
+    let brillo = std.f32.clamp(1.1 * rayos + 0.3 * std.f32.smoothstep(0.34, 0.55, a), 0.0, 1.0)
+    let iris = m.base2.scale((0.35 + 1.15 * brillo) * (1.0 - 0.75 * std.f32.smoothstep(0.52, 0.62, a)))
+    let blanco = iris.lerp(m.base, std.f32.smoothstep(0.6, 0.635, a))
+    math.Vec3.splat(0.004).lerp(blanco, std.f32.smoothstep(0.33, 0.36, a))
+}
+
+priv fn colores_glb(mut b: BinGlb, m: Malla, mat: Material, mut avisos: Vec<str>) -> u64 fails { ErrorGlb } {
+    let inicio = b.datos.len()
+    let alfa = mat.patron == .Vertices && mat.usa_alfa()
+    let rug = false
+    for i in 0..m.n_vertices() {
+        let u = m.vertices[8 * i + 3]
+        let v = m.vertices[8 * i + 7]
+        let c = color_glb(mat, m.punto(i), u, v)
+        if !c.is_finite() || !std.f32.is_finite(v) { fail ErrorGlb { que: "color de vértice no finito" } }
+        punto_glb(mut b, c.max(math.Vec3.ZERO).min(math.Vec3.ONE))
+        if alfa { b.datos.push_u32_le(std.f32.to_bits(if v < 0.0 { 1.0 } else { std.num.min(1.0, v) })) }
+        else if mat.patron == .Vertices && v >= 0.0 { rug = true }
+    }
+    if rug { avisa_glb(mut avisos, "Opaque vertex roughness falls back to the material roughness. Vertex alpha is retained on transparent materials.") }
+    acceso_glb(mut b, inicio, m.n_vertices(), if alfa { "VEC4" } else { "VEC3" }, false, .None)
+}

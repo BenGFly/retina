@@ -21,8 +21,45 @@ Every frame above comes from one file: [`src/cortos/feria.blood`](src/cortos/fer
 - **Materials**: glass, metal, coated paint, cloth, skin and wax that let light through, procedural scales.
 - **Fur and hair**, smoke and fog, flames, thousands of small lights. Strands [thinner than a pixel](#fine-fur) keep most of their detail.
 - **Real motion blur and depth of field**, traced, not faked afterwards.
-- **Steady video**: each frame is merged with its neighbours to calm the flicker denoising leaves behind.
+- **Steady video**: each frame is merged with its neighbours, before and after denoising, to calm the [noise and the flicker](#noise).
 - **glTF (GLB)** import with textures, skinning and shape keys.
+
+## Noise
+
+An engine that is fast and noisy is just fast at making noise. Every change is judged on the finished picture, after denoising, at **equal time**: what it gains in quality cannot be paid for with milliseconds, or the other way round.
+
+<p align="center"><img src="docs/noise.jpg" width="100%" alt="Four crops, three times each: the previous version, this one with the same rays, and the reference. Wood by a window, a candle, lights on water, and a terrace whose sun was missing before"></p>
+
+Thirteen small scenes, each built around one thing that usually goes wrong ([`src/cortos/ruidos`](src/cortos/ruidos)). This version against the previous one (`eb66b1a`), same time per frame, 960 pixels wide, two seeds, Tesla T4. The reference takes 2,048 rays per pixel, 24 bounces and no brightness limit:
+
+| Scene | Error | Flicker |
+|---|---|---|
+| Terrace under a sky photo | −95 % | −64 % |
+| Dark room, one candle | −43 % | −3 % |
+| Glass on a table | −41 % | −10 % |
+| Brushed and polished metal | −36 % | −12 % |
+| Room lit by a side window | −25 % | −20 % |
+| Fur | −24 % | 0 % |
+| 300 small lights over water | −23 % | −13 % |
+| Wires and nets thinner than a pixel | −17 % | −15 % |
+| Leaves and grass | −13 % | −12 % |
+| Skin and wax | −12 % | −6 % |
+| Smoke | −4 % | −5 % |
+| Water drops | −2 % | −2 % |
+| Fast motion | −1 % | −2 % |
+
+What changed:
+
+- **The sun of a sky photo was being lost.** That is a bug fix, and the reason for the −95 %.
+- **Neighbour frames are merged before denoising too** (`previos`), so the denoiser gets less noise without tracing more rays.
+- **A light cache** (`cache`): bounced rays read the light that other rays of the same frame already found on matte surfaces. It pays in interiors. In cheap scenes it costs a little more than it gives back, and it is an approximation: `cache: 0` or `exacto: true` turns it off.
+- **Real light is no longer cut off.** The limit for bright bounced light was so low that reflections and light through glass came out dull. It went from 12 to 100, and bounces from 6 to 12. The glass, the candle and the terrace have some more grain of their own in exchange (between 17 % and 37 %, already counted in the table).
+- **Better choice of lamps** when there are many, and cheaper denoiser guides (17 ms less per frame).
+
+**New, and optional: caustics.** The bright patterns that glass and water throw were mostly missing. `causticas: 163840` sends that many photons per step from the lights through the glass. In the same time, error drops another 38 % on the water drops and 37 % on the glass. It is off by default because the drops flicker 6 % more, and the patterns are still softer than they should be.
+
+<p align="center"><img src="docs/caustics.jpg" width="100%" alt="A water drop on a leaf and a glass ball, three times each: without photons, with photons, and the reference"></p>
+<p align="center"><sub>Without photons, with photons, reference.</sub></p>
 
 ## Fine fur
 
@@ -73,9 +110,28 @@ Point your agent at [AGENTS.md](AGENTS.md) and ask for a film.
 
 ## Against Cycles
 
-This section used to open with a speed table. We took it down: each engine had been measured against its own reference image, on simplified materials, so it said nothing about whether both reach the same picture. Speed only counts once they do.
+There used to be a speed table here. We took it down: each engine had been measured against its own reference, on simplified materials, so it said nothing about whether both reach the same picture.
 
-The comparison that should be here is on its way: the same `.blend` in both, and both measured against one Cycles render with 4,096 samples. Until it exists, **do not read Retina as a faster Cycles**. The old measurements, with their method and limits, stay in [`benchmark/RESULTADOS.md`](benchmark/RESULTADOS.md) (in Spanish).
+This is the honest version. Same `.blend`, same Tesla T4, both cleaned with Open Image Denoise, and both measured against the same Cycles render (4,096 samples, not denoised). Eight frames with the camera moving; the Cycles setting is the one that takes closest to the same time. Lower is better:
+
+| Shot | Engine | Time per frame | Error | Flicker |
+|---|---|---|---|---|
+| Corridor, 40 light bulbs | Retina | 1383 ms | **0.0204** | **0.0207** |
+| | Cycles, adaptive | 1362 ms | 0.0270 | 0.0270 |
+| Gallery, side window | Retina | 510 ms | **0.0037** | **0.0036** |
+| | Cycles, fixed | 532 ms | 0.0048 | 0.0046 |
+| Glossy spheres | Retina | 98 ms | 0.0039 | 0.0024 |
+| | Cycles, fixed | 99 ms | **0.0010** | **0.0008** |
+
+So: in those two diffuse interiors Retina gives a cleaner, steadier video in the same time. With glossy plastic it loses, and more rays do not fix it: our coat does not match Blender's yet. Other things to know before quoting this:
+
+- It is three short shots on one card. **It does not make Retina a faster Cycles.**
+- Without denoising and with the same number of samples, Cycles has less error in all 19 of our test scenes. Retina traces more samples in the same time and merges neighbour frames; Cycles denoises each frame on its own.
+- Loading is not counted, and Retina needed 30 seconds for the corridor.
+- Materials are limited: in Blender's Classroom, 70 of the 78 lose something on the way.
+- The Blender side of this test is not in the repo yet, so for now you have to take our word for it.
+
+The older measurements stay in [`benchmark/RESULTADOS.md`](benchmark/RESULTADOS.md) (in Spanish).
 
 The [Fair benchmark](benchmark/feria.py) measures time, error, flicker, memory and size for seven hard cases, so nobody has to trust a claim about an improvement:
 
@@ -105,8 +161,9 @@ This is days old, on top of a language that is itself pre-alpha. It makes finish
 
 - **Materials**: only part of Blender's Principled BSDF is covered. Node graphs have to be baked to textures or rewritten.
 - **Scenes**: they are written in code or brought in as GLB from code. A program that renders any GLB and a Blender add-on are being built.
-- **Motion blur** is a set of discrete steps inside the shutter, not continuous.
-- **Shortcuts**: the chameleon's scales skip their fine relief on bounced light. Anything like that will become optional and off by default.
+- **Caustics** are optional, a bit soft, and flicker slightly.
+- **Motion blur** is continuous for the camera, but objects still move in discrete steps inside the shutter.
+- **Shortcuts**: films use a few to save time (the light cache, a brightness limit, scales without fine relief on bounced light). `exacto: true` turns all of them off, and anything that renders Blender scenes will use it by default.
 - **Hardware**: only NVIDIA has been tried, and there is no user interface.
 
 The rule from here on: quality and compatibility first, speed after.

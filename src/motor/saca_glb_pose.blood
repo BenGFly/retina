@@ -1,0 +1,83 @@
+// Equivalente en CPU de piel.comp. Primero expresiones en reposo, luego la
+// combinación de huesos. La normal se transforma con los cofactores de la suma.
+namespace motor
+
+priv fn normalizado_glb(x: u32) -> f32 {
+    let v = (x & 65535).to_i32()
+    std.f32.max(-1.0, (if v >= 32768 { v - 65536 } else { v }).to_f32() / 32767.0)
+}
+
+priv fn vertice_glb(m: Malla, o: Objeto, i: u64) -> (math.Vec3, math.Vec3) {
+    let p = m.punto(i)
+    let n = math.Vec3.new(m.vertices[8 * i + 4], m.vertices[8 * i + 5], m.vertices[8 * i + 6])
+    for k in 0..m.n_formas.to_u64() {
+        let w = o.pesos_formas[k]
+        if std.f32.abs(w) < 1.0e-5 { continue }
+        let j = 3 * (k * m.n_vertices() + i)
+        let a = m.formas[j]
+        let b = m.formas[j + 1]
+        let c = m.formas[j + 2]
+        let dp = math.Vec3.new(normalizado_glb(a), normalizado_glb(a >> 16), normalizado_glb(b))
+        let dn = math.Vec3.new(normalizado_glb(b >> 16), normalizado_glb(c), normalizado_glb(c >> 16))
+        p = p.add(dp.scale(w * m.escala_formas))
+        n = n.add(dn.scale(w * 2.0))
+    }
+    if m.con_huesos() {
+        let x = math.Vec3.ZERO
+        let y = math.Vec3.ZERO
+        let z = math.Vec3.ZERO
+        let t = math.Vec3.ZERO
+        let suma: f32 = 0.0
+        for k in 0u32..4 {
+            let w = ((m.pesos[i] >> (8 * k)) & 255).to_f32()
+            if w == 0.0 { continue }
+            let h = o.huesos[((m.huesos[i] >> (8 * k)) & 255).to_u64()]
+            x = x.add(h.x_axis.scale(w))
+            y = y.add(h.y_axis.scale(w))
+            z = z.add(h.z_axis.scale(w))
+            t = t.add(h.translation.scale(w))
+            suma += w
+        }
+        p = x.scale(p.x).add(y.scale(p.y)).add(z.scale(p.z)).add(t).scale(1.0 / suma)
+        n = y.cross(z).scale(n.x).add(z.cross(x).scale(n.y)).add(x.cross(y).scale(n.z))
+    }
+    (p, n.normalize_or_zero())
+}
+
+priv fn valida_malla_glb(m: Malla, o: Objeto, cantidad: u64) fails { ErrorGlb } {
+    let n = m.n_vertices()
+    if n == 0 || m.vertices.len() != 8 * n || m.indices.len() == 0 || (!m.curvas && m.indices.len() % 3 != 0) {
+        fail ErrorGlb { que: "malla ${o.malla} vacía o con vértices o triángulos incompletos" }
+    }
+    if m.uv.len() != 0 && m.uv.len() != n * 2 { fail ErrorGlb { que: "malla ${o.malla} con UV incompletas" } }
+    if m.mats.len() != 0 && m.mats.len() != m.n_triangulos() { fail ErrorGlb { que: "faltan materiales de triángulo en la malla ${o.malla}" } }
+    for k in m.mats { if k.to_u64() >= cantidad { fail ErrorGlb { que: "material $k inexistente en la malla ${o.malla}" } } }
+    if m.curvas {
+        comprueba_hebras(m) catch { motor.gpu.Error { donde, .. } => fail ErrorGlb { que: "malla ${o.malla}, $donde" } }
+    }
+    for k in m.indices { if k.to_u64() >= n { fail ErrorGlb { que: "índice $k fuera de la malla ${o.malla}" } } }
+    if m.n_formas.to_u64() != o.pesos_formas.len() || m.formas.len() != m.n_formas.to_u64() * n * 3 ||
+       m.huesos.len() != m.pesos.len() || (m.con_huesos() && m.huesos.len() != n) {
+        fail ErrorGlb { que: "faltan huesos, pesos o expresiones en la malla ${o.malla}" }
+    }
+    for i in 0..m.huesos.len() {
+        if m.pesos[i] == 0 { fail ErrorGlb { que: "vértice $i sin peso en la malla ${o.malla}" } }
+        for k in 0u32..4 {
+            if ((m.pesos[i] >> (8 * k)) & 255) != 0 && ((m.huesos[i] >> (8 * k)) & 255).to_u64() >= o.huesos.len() {
+                fail ErrorGlb { que: "falta un hueso del vértice $i de la malla ${o.malla}" }
+            }
+        }
+    }
+}
+
+priv fn misma_pose_glb(a: Objeto, b: Objeto) -> bool {
+    if a.malla != b.malla || a.huesos.len() != b.huesos.len() || a.pesos_formas.len() != b.pesos_formas.len() { return false }
+    for i in 0..a.pesos_formas.len() { if a.pesos_formas[i] != b.pesos_formas[i] { return false } }
+    for i in 0..a.huesos.len() {
+        let x = a.huesos[i]
+        let y = b.huesos[i]
+        if x.x_axis.distance(y.x_axis) != 0.0 || x.y_axis.distance(y.y_axis) != 0.0 ||
+           x.z_axis.distance(y.z_axis) != 0.0 || x.translation.distance(y.translation) != 0.0 { return false }
+    }
+    true
+}

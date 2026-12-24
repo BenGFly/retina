@@ -1,0 +1,117 @@
+// Pista de tierra batida junto al mar. La malla pierde grosor con la
+// distancia. En los toldos, la misma raya ocupa muchos o muy pocos píxeles.
+namespace cortos.ruidos
+
+priv fn lona(mut e: motor.Escena, azul: bool) -> u32 {
+    let n: u32 = 512
+    let pixeles: Vec<u8> = []
+    for j in 0u32..32 {
+        for i in 0u32..n {
+            let b = i % (if azul { 16u32 } else { 8 })
+            let fondo = b < (if azul { 8u32 } else { 4 })
+            let c = if fondo { v(248.0, 237.0, 212.0) } else if azul { v(27.0, 81.0, 133.0) } else { v(185.0, 49.0, 21.0) }
+            let hilo = if j % 3 == 2 { 0.912f32 } else { 1.0 }
+            for a in [c.x, c.y, c.z] { pixeles.push((a * hilo).to_u8()) }
+            pixeles.push(255)
+        }
+    }
+    let mapa_base = e.imagen(image.Image { w: n, h: 32, pixels: pixeles })
+    e.material(motor.Material { base: math.Vec3.ONE, mapa_base, rugosidad: 0.772 })
+}
+
+priv fn red(x: f32, t: f32) -> math.Vec3 {
+    let h = 0.914 + 0.158 * x * x / 27.04
+    v(x, 0.021 + t * (h - 0.021), 0.031 * std.f32.cos(0.883 * x) * (1.0 - t))
+}
+
+priv fn pista(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo {
+        sol: v(0.71, 0.647, -0.408).normalize_or_zero(), luz_sol: v(7.84, 6.726, 5.244), radio_sol: 0.396,
+        cenit: v(0.054, 0.247, 0.663), horizonte: v(1.386, 1.669, 2.163), curva: 0.253
+    }
+    e.revelado.exposicion = -0.411
+    let tiza = color(mut e, v(0.773, 0.719, 0.589), 0.704)
+    let arcilla = color(mut e, v(0.441, 0.092, 0.039), 0.91)
+    let mar = color(mut e, v(0.026, 0.233, 0.316), 0.289)
+    let cable = color(mut e, v(0.016, 0.012, 0.007), 0.793)
+    let verde = color(mut e, v(0.032, 0.143, 0.083), 0.573)
+    let azul = lona(mut e, true)
+    let rojo = lona(mut e, false)
+    plano(mut e, v(0.0, -0.128, -154.0), 471.0, 361.0, mar)
+    plano(mut e, math.Vec3.ZERO, 15.0, 22.0, arcilla)
+    for x in [-4.117f32, 0.0, 4.117] { plano(mut e, v(x, 0.0015, 0.0), 0.051, 19.9, tiza) }
+    for z in [-9.94f32, -6.401, 6.401, 9.94] { plano(mut e, v(0.0, 0.001, z), 8.29, 0.052, tiza) }
+    let hilos = motor.Malla.vacia()
+    for i in 0..247 {
+        let x = (i.to_f32() - 123.0) * 0.042
+        let a = red(x, 0.0)
+        let b = red(x, 1.0)
+        let lado = v(0.0012, 0.0, 0.0)
+        let k = hilos.n_vertices().to_u32()
+        for q in [a.sub(lado), a.add(lado), b.sub(lado), b.add(lado)] {
+            motor.formas.vertice(mut hilos, q, math.Vec3.Z, 0.0, 0.0)
+        }
+        cara(mut hilos, k, k + 1, k + 2)
+        cara(mut hilos, k + 2, k + 1, k + 3)
+    }
+    let m = e.malla(move hilos)
+    let _ = e.objeto(m, cable, math.Transform.IDENTITY)
+    for i in 0..23 {
+        let s = i.to_f32() / 22.0
+        let puntos: Vec<math.Vec3> = [red((j.to_f32() - 24.0) * 5.21 / 24.0, s) for j in 0..=48]
+        tubo(mut e, puntos, 0.00113, cable)
+    }
+    let banda = motor.Malla.vacia()
+    for i in 0u32..=96 {
+        let p = red((i.to_f32() - 48.0) * 5.21 / 48.0, 1.0)
+        let k = 2 * i
+        for y in [-0.037f32, 0.034] {
+            motor.formas.vertice(mut banda, p.add(v(0.0, y, 0.003)), math.Vec3.Z, 0.0, 0.0)
+        }
+        if i < 96 {
+            cara(mut banda, k, k + 2, k + 1)
+            cara(mut banda, k + 1, k + 2, k + 3)
+        }
+    }
+    let _ = e.objeto(e.malla(move banda), tiza, math.Transform.IDENTITY)
+    for x in [-5.205f32, 5.205] {
+        caja(mut e, v(x, 0.554, 0.0), v(0.091, 1.112, 0.091), 0.009, verde)
+    }
+    let tejado = e.malla(motor.formas.suelo(2.162, 2.569))
+    for j in 0..7 {
+        let x = (j.to_f32() - 3.0) * 2.49
+        let p = v(x, 2.28, -8.97 + 0.17 * x)
+        let mat = if j % 2 == 0 { azul } else { rojo }
+        let _ = e.objeto(tejado, mat, tras(p).mul(math.Transform.from_rotation_x(0.323)))
+        panel(mut e, p.add(v(0.0, -0.547, 1.21)), p.add(v(0.0, -0.547, 2.7)), 2.161, 0.279, mat)
+        for lado in [-0.947f32, 0.947] {
+            caja(mut e, p.add(v(lado, -1.35, 1.13)), v(0.043, 1.89, 0.043), 0.003, tiza)
+            caja(mut e, p.add(v(lado, -0.95, -1.08)), v(0.043, 2.67, 0.043), 0.003, tiza)
+            caja(mut e, p.add(v(lado * 0.788, -2.153, -0.37)), v(0.064, 0.254, 0.435), 0.006, tiza)
+        }
+        caja(mut e, p.add(v(0.0, -1.992, -0.37)), v(1.761, 0.109, 0.58), 0.016, tiza)
+    }
+    // El poste de la esquina sostiene los cuatro tendidos.
+    let poste = color(mut e, v(0.224, 0.137, 0.061), 0.753)
+    caja(mut e, v(-10.23, 2.152, -11.9), v(0.123, 4.48, 0.123), 0.024, poste)
+    caja(mut e, v(-9.356, -0.069, -11.81), v(4.12, 0.216, 1.647), 0.032, tiza)
+    for i in 0..4 {
+        let alto = 3.061 + 0.241 * i.to_f32()
+        caja(mut e, v(-10.164, alto + 0.46, -11.9), v(0.176, 0.063, 0.062), 0.016, tiza)
+        let puntos: Vec<math.Vec3> = []
+        for j in 0..43 {
+            let x = (j.to_f32() - 21.0) / 21.0
+            puntos.push(v(10.23 * x, alto + 0.88 * x * x + 0.42 * x, -11.9))
+        }
+        tubo(mut e, puntos, 0.0061, cable)
+    }
+    let pelotas = e.malla(motor.formas.esfera(36, 24))
+    let amarillo = color(mut e, v(0.681, 0.778, 0.031), 0.913)
+    for x in [-0.44f32, -0.311] { bola(mut e, pelotas, v(x, 0.033, 0.37 + 0.295 * x), 0.033, amarillo) }
+    bola(mut e, pelotas, v(1.35, 0.033, -1.093), 0.033, amarillo)
+    let ojo = v(2.231, 0.894, 4.437)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.16, 0.895, -0.459), fov: 23.153, lente: 0.00062 },
+        viaje: v(0.055, 0.007, -0.023), mira: v(0.031, 0.0, 0.0)
+    }
+}

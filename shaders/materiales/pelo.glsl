@@ -184,14 +184,14 @@ vec3 evalua_fibra(Fibra f, vec3 wi, out float pdf) {
 }
 
 vec3 sigue_fibra(Fibra f, out vec3 wi, out float pdf) {
-  float e = azar();
+  float e = azar1();
   int k = e < f.pesos.x ? 0 : e < f.pesos.x + f.pesos.y ? 1 : e < 1. - f.pesos.w ? 2 : 3;
   float v = f.varianza[k];
   vec2 u = azar2();
   float c = clamp(1. + v * log(max(1e-20, mix(exp(-2. / v), 1., u.x))), -1., 1.);
   float si = -c * f.seno[k] + sqrt(max(0., 1. - c*c)) * cos(2. * PI * u.y) * f.coseno[k];
   float ci = sqrt(max(0., 1. - si * si));
-  float w = azar();
+  float w = azar1();
   float q = clamp(mix(f.cola, 1. - f.cola, w), 1e-7, 1. - 1e-7);
   float phi = k == 3 ? 2. * PI * w : f.azimut[k] + f.escala * log(q / (1. - q));
   wi = normalize(f.ejes * vec3(si, ci * cos(phi), ci * sin(phi)));

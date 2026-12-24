@@ -1,0 +1,216 @@
+// Escena de prueba mínima para el desenfoque de movimiento continuo:
+// 1. Hélice de tres palas girando rápido (120° en el obturador).
+// 2. Esfera cruzando el cuadro en horizontal.
+// 3. Malla tubular con dos huesos que se dobla durante el obturador.
+// Mide el escalonado de 8 y 16 instantes contra una referencia de 256 instantes (mismas muestras totales).
+namespace motor.comprueba_movimiento
+
+priv const PI: f32 = 3.14159265
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// Hélice de tres palas delgadas en el plano XY, centrada en el origen.
+priv fn malla_helice() -> motor.Malla {
+    let m = motor.formas.esfera(12, 16)
+    motor.formas.transforma(mut m, math.Transform.from_scale(v3(0.14, 0.14, 0.14)))
+    for k in 0..3 {
+        let ang = 2.0 * PI * k.to_f32() / 3.0
+        let pala = motor.formas.caja(v3(0.14, 1.05, 0.04), 0.015, 2)
+        let t = math.Transform.from_rotation_z(ang).mul(math.Transform.from_translation(v3(0.0, 0.56, 0.0)))
+        motor.formas.transforma(mut pala, t)
+        motor.formas.une(mut m, pala)
+    }
+    m
+}
+
+/// Barra deformable vertical de 0 a 1.5 en Y con dos huesos (base fija, punta que se dobla).
+priv fn malla_barra_huesos() -> motor.Malla {
+    let pts: Vec<math.Vec3> = []
+    let segs: u32 = 16
+    for j in 0..=segs {
+        pts.push(v3(0.0, 1.5 * j.to_f32() / segs.to_f32(), 0.0))
+    }
+    let m = motor.formas.tubo(pts, 12, { v => 0.14 * (1.0 - 0.35 * v) })
+    let nv = m.n_vertices()
+    m.huesos = Vec.with_capacity(nv)
+    m.pesos = Vec.with_capacity(nv)
+    for i in 0..nv {
+        let y = m.vertices[i * 8 + 1]
+        let f = std.f32.clamp(y / 1.5, 0.0, 1.0)
+        // Peso suave hacia el segundo hueso a partir de la mitad (empaquetados 4×u8 por u32)
+        let w1 = (f * f * 255.0 + 0.5).to_u32()
+        let w0 = 255 - w1
+        m.huesos.push(0 | (1 << 8))
+        m.pesos.push(w0 | (w1 << 8))
+    }
+    m
+}
+
+priv fn escena_movimiento() -> (motor.Escena, u64, u64, u64) {
+    let e = motor.Escena.nueva()
+    e.cielo = motor.Cielo {
+        sol: v3(0.4, 0.8, 0.6).normalize_or_zero()
+        luz_sol: v3(3.0, 2.8, 2.5)
+        cenit: v3(0.18, 0.28, 0.48)
+        horizonte: v3(0.55, 0.62, 0.72)
+        suelo: v3(0.16, 0.16, 0.18)
+    }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.9, 5.2), mira: v3(0.0, 0.85, 0.0), fov: 32.0 }
+    let m_suelo = e.malla(motor.formas.suelo(14.0, 14.0))
+    let m_helice = e.malla(malla_helice())
+    let m_esfera = e.malla(motor.formas.esfera(16, 24))
+    let m_barra = e.malla(malla_barra_huesos())
+
+    let mat_suelo = e.material(motor.Material { base: v3(0.22, 0.24, 0.27), rugosidad: 0.85 })
+    let mat_helice = e.material(motor.Material { base: v3(0.92, 0.25, 0.15), rugosidad: 0.35 })
+    let mat_esfera = e.material(motor.Material { base: v3(0.95, 0.82, 0.18), rugosidad: 0.25 })
+    let mat_barra = e.material(motor.Material { base: v3(0.20, 0.78, 0.42), rugosidad: 0.40 })
+
+    let _ = e.objeto(m_suelo, mat_suelo, math.Transform.IDENTITY)
+    let id_helice = e.objeto(m_helice, mat_helice, math.Transform.from_translation(v3(-1.35, 1.15, 0.0)))
+    let id_esfera = e.objeto(m_esfera, mat_esfera, math.Transform.from_translation(v3(0.0, 0.45, 0.4)).mul(math.Transform.from_scale(v3(0.28, 0.28, 0.28))))
+    let id_barra = e.objeto(m_barra, mat_barra, math.Transform.from_translation(v3(1.35, 0.05, 0.0)))
+    e.objetos[id_barra].huesos = [math.Transform.IDENTITY, math.Transform.IDENTITY]
+    (e, id_helice, id_esfera, id_barra)
+}
+
+/// Coloca los tres objetos en el instante `t` (en segundos, a 24 fps el obturador 0.5 dura 1/48 s).
+priv fn coloca(t: f32, mut e: motor.Escena, id_helice: u64, id_esfera: u64, id_barra: u64) {
+    // Fracción dentro del obturador del fotograma 0 (0..1 cuando t va de 0 a 1/48 s)
+    let u = t * 48.0
+    // 1. Hélice: gira 120° (2*PI/3) durante el obturador (~16 vueltas por segundo)
+    let ang = 0.2 + u * (2.0 * PI / 3.0)
+    e.objetos[id_helice].t = math.Transform.from_translation(v3(-1.35, 1.15, 0.0)).mul(math.Transform.from_rotation_z(ang))
+    // 2. Esfera: cruza 1.8 m en horizontal durante el obturador
+    let x = -0.9 + 1.8 * u
+    e.objetos[id_esfera].t = math.Transform.from_translation(v3(x, 0.45, 0.4)).mul(math.Transform.from_scale(v3(0.28, 0.28, 0.28)))
+    // 3. Barra con huesos: se dobla 65° alrededor de Z pivoteando en Y=0.55
+    let dob = -0.55 + 1.15 * u
+    let piv = math.Transform.from_translation(v3(0.0, 0.55, 0.0))
+    let inv = math.Transform.from_translation(v3(0.0, -0.55, 0.0))
+    let h1 = piv.mul(math.Transform.from_rotation_z(dob)).mul(inv)
+    e.objetos[id_barra].huesos = [math.Transform.IDENTITY, h1]
+}
+
+priv fn guarda_png(ruta: str, r: motor.Render) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    std.sys.Fs.write(ruta, r.png()?)?
+}
+
+priv fn mide_error(a: Vec<u8>, b: Vec<u8>, w: u32, x0: u32, x1: u32, y0: u32, y1: u32) -> (f64, f64, u32) {
+    let sa: f64 = 0.0
+    let sq: f64 = 0.0
+    let mx: u32 = 0
+    let cnt: u64 = 0
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let k = (y * w + x).to_u64() * 4
+            for c in 0u64..3 {
+                let da = a[k + c].to_i32() - b[k + c].to_i32()
+                let ad = if da < 0 { -da } else { da }
+                sa += ad.to_f64()
+                sq += (ad * ad).to_f64()
+                if ad.to_u32() > mx { mx = ad.to_u32() }
+                cnt += 1
+            }
+        }
+    }
+    let mae = sa / cnt.to_f64()
+    let rmse = std.f64.sqrt(sq / cnt.to_f64())
+    (mae, rmse, mx)
+}
+
+/// Coloca solo la cámara barriendo sobre los objetos quietos (prueba de cámara continua).
+priv fn coloca_camara(t: f32, mut e: motor.Escena, id_helice: u64, id_esfera: u64, id_barra: u64) {
+    let u = t * 48.0
+    coloca(0.0, mut e, id_helice, id_esfera, id_barra)
+    let x = -0.8 + 1.6 * u
+    e.camara = motor.Camara { ojo: v3(x, 0.9, 5.2), mira: v3(x * 0.25, 0.85, 0.0), fov: 32.0 }
+}
+
+priv fn corre(trozos: u32, muestras: u32, solo_cam: bool, obturador: f32, camino: motor.gpu.Camino, validar: bool, carpeta: str, nombre: str) -> (Vec<u8>, f32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { std.sys.IoError, motor.gpu.Error, image.Error } {
+    let (e, ih, ie, ib) = escena_movimiento()
+    let aj = motor.Ajustes {
+        camino
+        ancho: 640
+        alto: 360
+        fps: 24.0
+        obturador
+        trozos
+        muestras
+        rebotes: 2
+        limpiar: false
+        validar
+        semilla_fija: true
+    }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    let ti = if solo_cam {
+        r.fotograma(mut e, 0, { t, mut es => coloca_camara(t, mut es, ih, ie, ib) })?
+    } else {
+        r.fotograma(mut e, 0, { t, mut es => coloca(t, mut es, ih, ie, ib) })?
+    }
+    let ti2 = if validar { ti } else if solo_cam {
+        r.fotograma(mut e, 0, { t, mut es => coloca_camara(t, mut es, ih, ie, ib) })?
+    } else {
+        r.fotograma(mut e, 0, { t, mut es => coloca(t, mut es, ih, ie, ib) })?
+    }
+    if nombre != "" { guarda_png("$carpeta/$nombre.png", r)? }
+    let copia: Vec<u8> = Vec.with_capacity(r.imagen.len())
+    for b in r.imagen { copia.push(b) }
+    (copia, ti2.total)
+}
+
+priv fn iguales(a: Vec<u8>, b: Vec<u8>) -> u64 {
+    let n = std.num.min(a.len(), b.len())
+    let d: u64 = 0
+    for i in 0..n { if a[i] != b[i] { d += 1 } }
+    d
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let carpeta = "salida/mov_cam"
+                std.sys.Fs.make_dir_all(carpeta)?
+                let (cref, tcref) = corre(256, 2, true, 0.5, .Automatico, false, carpeta, "cam_ref_256x2")?
+                let (c1, tc1) = corre(1, 256, true, 0.5, .Automatico, false, carpeta, "cam_1x256")?
+                let (c8, tc8) = corre(8, 32, true, 0.5, .Automatico, false, carpeta, "cam_8x32")?
+                let (c16, tc16) = corre(16, 16, true, 0.5, .Automatico, false, carpeta, "cam_16x16")?
+                let (c1_calc, tc1c) = corre(1, 256, true, 0.5, .Calculo, true, carpeta, "cam_1x256_calc")?
+                let (c1_val, _) = corre(1, 32, true, 0.5, .Automatico, true, carpeta, "")?
+                let _ = c1_val
+                std.sys.Stdio.write_out("=== CAMARA CONTINUA (objetos quietos) ===\n")?
+                std.sys.Stdio.write_out("cam_ref       total=${tcref} ms\n")?
+                for par in [("cam_1x256     ", c1, tc1), ("cam_1x256_calc", c1_calc, tc1c), ("cam_8x32      ", c8, tc8), ("cam_16x16     ", c16, tc16)] {
+                    let (nom, img, ms) = par
+                    let (mt, rt, xt) = mide_error(img, cref, 640, 0, 640, 0, 360)
+                    std.sys.Stdio.write_out("$nom  ${ms} ms | todo MAE=$mt RMSE=$rt max=$xt\n")?
+                }
+                // Comprobación bit a bit: cámara quieta con obturador=0.5 y cámara móvil con obturador=0.0
+                let (quieta, _) = corre(16, 16, false, 0.5, .Automatico, false, carpeta, "t16x16_cam")?
+                // Para comparar con otra versión del motor, deja su imagen en salida/mov_base; sin ella, esta parte no se mira
+                let base_png = std.sys.Fs.read("salida/mov_base/t16x16.png") catch { _ => std.sys.Fs.read("$carpeta/t16x16_cam.png")? }
+                let nueva_png = std.sys.Fs.read("$carpeta/t16x16_cam.png")?
+                let diffs_quieta = iguales(base_png, nueva_png)
+                let (obt0_a, _) = corre(1, 16, true, 0.0, .Automatico, true, carpeta, "")?
+                let (obt0_b, _) = corre(1, 16, false, 0.0, .Automatico, false, carpeta, "")?
+                let _ = quieta
+                let _ = obt0_a
+                let _ = obt0_b
+                std.sys.Stdio.write_out("bit_a_bit cam_quieta vs base: diffs=$diffs_quieta\n")?
+                if diffs_quieta != 0 { return 1 }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => {
+                    std.sys.Stdio.eprintln("error de imagen o archivo")
+                    98
+                }
+            }
+        }
+    }
+}

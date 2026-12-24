@@ -10,6 +10,11 @@ pub struct Shaders {
     revelado: Vec<u8>
     movimiento: Vec<u8>
     estabiliza: Vec<u8>
+    reparte: Vec<u8> = []
+    ruleta: Vec<u8> = []
+    guia: Vec<u8> = []
+    cache: Vec<u8> = []
+    fotones: Vec<u8> = []
 }
 
 pub fn Shaders.lee(carpeta: str) -> Shaders needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -23,6 +28,11 @@ pub fn Shaders.lee(carpeta: str) -> Shaders needs { std.sys.Fs } fails { std.sys
         revelado: std.sys.Fs.read("$carpeta/revelado.spv")?
         movimiento: std.sys.Fs.read("$carpeta/movimiento.spv")?
         estabiliza: std.sys.Fs.read("$carpeta/estabiliza.spv")?
+        reparte: std.sys.Fs.read("$carpeta/reparte.spv") ?? []
+        ruleta: std.sys.Fs.read("$carpeta/ruleta.spv") ?? []
+        guia: std.sys.Fs.read("$carpeta/guia.spv") ?? []
+        cache: std.sys.Fs.read("$carpeta/cache.spv") ?? []
+        fotones: std.sys.Fs.read("$carpeta/fotones.spv") ?? []
     }
 }
 
@@ -83,6 +93,30 @@ priv const FAROLES: u32 = 65536
 priv const GRANOS: u32 = 131072
 /// Pelo más fino que un píxel: se enciende con `detalle` 2 o más. Sin ello, el programa es el de siempre y no cuesta nada.
 priv const PELO_FINO: u32 = 262144
+priv const LAMPARAS: u32 = 524288
+priv const EXACTO: u32 = 1048576
+priv const FILTRO_PIXEL: u32 = 16777216
+
+/// La foto del cielo tiene partes que destacan (cielo.blood). Lo decide la carga, no la escena.
+priv const BUSCA_CIELO: u32 = 4194304
+
+/// El primer rebote aprende de dónde viene la luz (guia.glsl). También lo decide la carga.
+priv const GUIA: u32 = 33554432
+
+/// Los rebotes leen la luz que ya han encontrado otros en el mismo sitio (cache.glsl). Lo decide la carga.
+priv const CACHE: u32 = 67108864
+
+/// La ruleta solo necesita recoger medidas si se ha pedido y puede aprender.
+priv const RULETA: u32 = 134217728
+
+/// Caminos desde una fuente a una superficie mate a través de cristal macizo.
+priv const FOTONES: u32 = 268435456
+
+/// Láminas que dejan pasar luz difusa.
+priv const HOJA: u32 = 8388608
+
+/// Cámara continua dentro del obturador.
+priv const MOV_CAM: u32 = 2097152
 
 /// Lo que un material necesita que lleve el trazador.
 priv fn funciones_de(m: Material) -> u32 {
@@ -92,6 +126,7 @@ priv fn funciones_de(m: Material) -> u32 {
     if m.usa_alfa() { bits = bits | ALFA }
     if m.sin_sombra { bits = bits | SIN_SOMBRA }
     if m.farol { bits = bits | FAROLES }
+    if m.hoja > 0.0 { bits = bits | HOJA }
     if patron >= 13 && patron <= 16 { bits = bits | SUELO }
     if patron == 17 { bits = bits | GRANOS }
     if m.tela.x > 0.0 || m.tela.y > 0.0 || m.tela.z > 0.0 { bits = bits | TELA }
@@ -104,6 +139,7 @@ priv fn funciones_de(m: Material) -> u32 {
 priv fn funciones(e: Escena) -> u32 {
     let bits: u32 = if e.humos.len() > 0 || e.bruma.densidad != 0.0 { HUMO } else { 0 }
     if e.humos.len() > 0 { bits = bits | CAJAS }
+    if e.lamparas.len() > 0 { bits = bits | LAMPARAS }
     for m in e.materiales { bits = bits | funciones_de(m) }
     for m in e.mallas {
         if m.curvas { bits = bits | PELO }
@@ -115,7 +151,7 @@ priv fn funciones(e: Escena) -> u32 {
 }
 
 /// Lo que se puede añadir con la escena ya cargada. El resto (texturas, alfa, faroles, humos, pelo) necesita sitio reservado.
-priv const ADAPTABLES: u32 = SIN_SOMBRA | HUMO | SUELO | TELA | CORNEA_MIXTA | PATRONES_BASE | FINO_LLAMA | GRANOS
+priv const ADAPTABLES: u32 = SIN_SOMBRA | HUMO | SUELO | TELA | CORNEA_MIXTA | PATRONES_BASE | FINO_LLAMA | GRANOS | HOJA
 
 /// Rehace el trazador si la escena `e` usa algo que no llevaba. No quita nada: volver atrás no cuesta.
 pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
@@ -129,6 +165,15 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
         r.g.suelta_tuberia(nuevo)
         fail err
     } }
+    if r.causticas is .Some(c) {
+        let t = r.g.tuberia_con_curvas(r.spv.fotones, todas, r.g.barridas) catch { err => {
+            r.g.suelta_tuberia(nuevo)
+            r.g.suelta_tuberia(movimiento)
+            fail err
+        } }
+        r.g.suelta_tuberia(c.programa)
+        r.causticas = .Some(Causticas { programa: t, mapa: c.mapa })
+    }
     r.g.suelta_tuberia(r.trazador)
     r.g.suelta_tuberia(r.estable.movimiento)
     r.trazador = nuevo

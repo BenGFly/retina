@@ -16,7 +16,9 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 #define PIXEL gl_GlobalInvocationID.xy
 #endif
-layout(push_constant, scalar) uniform P { uint64_t toma; uvec2 desde; } pc;   // desde: esquina del trozo que se rehace
+layout(push_constant, scalar) uniform P { uint64_t toma; uvec2 desde; uint64_t cola_in, cola_out; uint ronda, cache_px; uint64_t ruleta, guia, cache, fotones; uint cantidad; } pc;   // desde: esquina del trozo que se rehace
+layout(buffer_reference, scalar) buffer Cola { uint x, y, z, n; uint d[]; };
+layout(buffer_reference, scalar) buffer Ruleta { uint d[]; };   // por bloque de 8×8: cuatro sumas (ruleta.comp); detrás, un decimal por bloque
 Toma T_;
 #include "azar.glsl"
 #include "geometria.glsl"
@@ -30,19 +32,52 @@ Toma T_;
 #include "reflejo.glsl"
 #include "materiales/pelo.glsl"
 #include "volumen.glsl"
+#define CON_AZAR
+#include "guia.glsl"
+#include "cache.glsl"
+#include "fotones.glsl"
 #include "luz_directa.glsl"
 #include "piel_luz.glsl"
 #include "lente.glsl"
 
+const bool CON_RULETA = (OPCIONES & 134217728u) != 0u;
+
+// --- cuándo dejar de seguir la luz ---------------------------------------------------------------
+// Seguir un rebote cuesta varios rayos. Donde el ruido viene de otra cosa (hierba al sol, un fondo desenfocado), compensa seguir
+// pocos y que cada uno pese más; donde viene de los rebotes (una habitación), seguirlos todos. `g_empeno` lo mide cada zona de la
+// imagen con los instantes anteriores (ruleta.comp). La media no cambia: solo cuánto ruido se compra con cada milisegundo.
+float g_empeno, g_alza, g_m, g_p, g_recta;   // alza: cuánto pesa de más este camino; m y p: la primera decisión; recta: luz que ya había entonces
+bool sigue(inout vec3 T, float m, uint reb, vec3 L) {
+  if (!CON_RULETA && reb <= 2u) return true;   // sin medir nada, cortar los primeros rebotes sale caro: a igual tiempo, un 15 % más de error
+  float p = reb > 2u ? min(.95, min(g_empeno, 1.) * m) : clamp(g_empeno * m, .1, 1.);
+  if ((CON_RULETA || CON_GUIA) && g_m < 0.) { g_m = m; g_p = p; g_recta = lum(L); }
+  if (p < 1.) { if (azar1() >= p) return false; T /= p; g_alza /= p; }
+  return true;
+}
+
+// Corta los puntos sueltos muy brillantes de la luz rebotada. Oscurece un poco: el modo exacto no lo hace.
+vec3 recorta(vec3 x, uint reb) { return EXACTO || reb == 0u ? x : x * min(1., T_.tope * g_alza / max(lum(x), 1e-6)); }
+
 // Sigue un rayo desde la cámara hasta que se va al cielo o se queda sin fuerza
 vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
   vec3 L = vec3(0.), T = vec3(1.); float pdf = -1.; vec3 ori = o; bool hecho = false; vec3 talb = vec3(1.); alb = vec3(0.); nor = vec3(0.);
-  uint reb = 0u, motas = 0u; bool difuso = false, recto = true, fin = false;   // fin: ya solo cuenta la luz que vea este rayo
+  g_alza = 1.; g_m = -1.; g_p = 1.; g_recta = 0.;
+  uint reb = 0u, motas = 0u; bool difuso = false, recto = true, fin = false, primera = CON_GUIA;   // fin: ya solo cuenta la luz que vea este rayo; primera: aún no ha rebotado en nada mate
+  bool luces1 = CON_GUIA, de_zona = false;   // la tabla de luces vale para el primer choque que no sea un espejo; de_zona: el último la ha usado
+  // 1 al salir de una superficie que ya sumó sus cáusticas, 2 si después
+  // solo se ha pasado por cristal. El camino directo de la cámara sigue igual.
+  bool hay_fotones = CON_FOTONES && pc.fotones != 0ul;
+  uint caustica = 0u;
+  if (CON_GUIA) { g_guia = 0.; g_antes = -1.; g_luces = false; }
+  // Caché de luz. abre: cuánto se abre el haz del camino tras sus rebotes (1, en algo mate); huella: lo que mide ya al llegar; leido: lo que ve el píxel ya está en L_leida y el camino solo sigue para apuntar
+  float abre = 0., huella = 0.; bool leido = false, ensena = CON_CACHE && g_ensena;
+  vec3 L_leida = vec3(0.), ap_T[CACHE_CADENA], ap_L[CACHE_CADENA]; uint ap_i[CACHE_CADENA], apuntes = 0u;
   // Dimensión independiente de las de iluminación. Cada decisión vuelve a repartir
   // el intervalo restante, incluso si Vulkan propone los triángulos en otro orden.
   uint sem = mezcla(g_sem, 0x34c55c5bu);
   float u_alfa = CON_ALFA ? a01(owen(bitfieldReverse(owen(g_i, sem)), mezcla(sem, 1u))) : 0.;
   for (uint paso_n = 0u; paso_n < 40u; paso_n++) {
+    g_dim = 1024u * (paso_n + 1u);   // cada choque usa siempre las mismas dimensiones, haga lo que haga el camino en los demás
     rayQueryEXT q; uint flags = CON_ALFA || CON_CORNEA_MIXTA ? 0u : gl_RayFlagsOpaqueEXT;
     // de los faroles ya se encarga luz_de_farol: aquí solo cuentan en los reflejos y a través de un cristal
     uint ve = CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso && !(recto && reb == 0u) ? 0xFFu : TODO;
@@ -77,27 +112,36 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       reorderThreadEXT(clase, 6u); }
 #endif
     bool al_cielo = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; float largo = al_cielo ? 1e6 : rayQueryGetIntersectionTEXT(q, true);
+    if (CON_CACHE) huella += largo * abre;
     if (CON_HUMO) {
       HumoG h; float t = -1.; if (CON_CAJAS) { if (fin) T *= cruza_humo(o, d, largo); else t = choca_humo(o, d, largo, h); }
       // la bruma lejana solo la ve la cámara y no tapa el cielo
       if (reb == 0u && T_.bruma_densidad > 0. && (t >= 0. || !al_cielo)) { float v = exp(-T_.bruma_densidad * (t >= 0. ? t : largo)); L += T * (1. - v) * T_.bruma; T *= v; }
       if (CON_CAJAS && t >= 0.) {
+        caustica = 0u;
         vec3 p = o + d * t; T *= h.color; if (!hecho) { alb = min(talb * h.color, vec3(1.)); nor = vec3(0.); hecho = true; }
-        Capas c; vec3 dl = directa(p, vec3(0.), mat3(1.), -d, c, 2, 0., h.adelante) * T; if (reb > 0u) dl *= min(1., T_.tope / max(lum(dl), 1e-6)); L += dl;
+        Capas c; if (CON_GUIA) g_luces = de_zona = luces1; vec3 dl = directa(p, vec3(0.), mat3(1.), -d, c, 2, 0., h.adelante) * T; if (CON_GUIA) g_luces = luces1 = false; dl = recorta(dl, reb); L += dl;
         if (++reb > T_.rebotes) break; fin = ++motas > T_.rebotes_humo;
-        vec3 v = rebota_humo(d, h.adelante, azar2()); pdf = fase(dot(d, v), h.adelante); d = v; o = p; ori = p; difuso = true;
-        if (reb > 2u) { float r = min(.95, max(T.x, max(T.y, T.z))); if (azar() > r) break; T /= r; }
+        vec3 v = rebota_humo(d, h.adelante, azar2()); pdf = fase(dot(d, v), h.adelante); d = v; o = p; ori = p; difuso = true; primera = false; abre = 1.;
+        if (!sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
         continue;
       }
     }
+    if (CON_LAMPARAS && !(recto && reb == 0u) && caustica != 2u) {
+      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf);
+      luz = recorta(luz, reb);
+      L += luz;
+    }
     if (al_cielo) {
-      vec3 c = cielo(d); if (pdf < 0.) c += disco_sol(d, recto && reb == 0u ? T_.sol_cos : T_.sol_cos_cristal);
+      vec3 c = cielo(d); if (pdf < 0. && caustica != 2u) c += disco_sol(d, recto && reb == 0u ? T_.sol_cos : T_.sol_cos_cristal);
       if (!hecho) { alb = min(c, vec3(1.)); nor = vec3(0.); }
-      c *= T; if (reb > 0u) c *= min(1., T_.tope / max(lum(c), 1e-6)); L += c; break;
+      if (CON_BUSCA_CIELO && pdf > 0.) { float pl = pdf_cielo(d); c *= pdf * pdf / (pdf * pdf + pl * pl); }
+      c *= T; c = recorta(c, reb); L += c; break;
     }
     if (CON_PELO) {
       Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
       if (I.luz == -2) {
+        caustica = 0u;
         if (CON_HUMO && fin) break;
         Mat m = Mats(T_.mats).d[I.material];
         g_frontal = recto && reb == 0u;
@@ -106,79 +150,125 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
         // de un extremo a otro al mover la cámara una fracción de píxel.
         if (!hecho) { alb = talb * m.base; nor = fibra_fina() ? h.ejes[1] : h.normal; hecho = true; }
         Capas sin_capas;
+        if (CON_GUIA) g_luces = de_zona = luces1;
         vec3 dl = luz_directa(h.p, vec3(0.), mat3(1.), -d, sin_capas, 3, 0., 0., h) * T;
-        if (reb > 0u) dl *= min(1., T_.tope / max(lum(dl), 1e-6));
+        if (CON_GUIA) g_luces = luces1 = false;
+        dl = recorta(dl, reb);
         L += dl;
         if (++reb > T_.rebotes) break;
         vec3 f = sigue_fibra(h, d, pdf);
         if (!(pdf > 0.)) break;
-        T *= f / pdf; o = h.p; ori = o; difuso = false;
-        if (reb > 2u) { float r = min(.95, max(T.x, max(T.y, T.z))); if (azar() > r) break; T /= r; }
+        T *= f / pdf; o = h.p; ori = o; difuso = false; primera = false; abre = 1.; if (CON_CACHE) huella = -1e9;
+        if (!sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
         continue;
       }
     }
     Golpe g = detalle(q); bool fuera = dot(g.ng, d) < 0.; vec3 ng = fuera ? g.ng : -g.ng; g.ns = dot(g.ns, ng) < 0. ? -g.ns : g.ns;
-    bool visto = reb == 0u || !hecho; g_detalle = visto; Sup s = superficie(g, d); g_detalle = false;
+    bool visto = reb == 0u || !hecho; g_detalle = EXACTO || visto; Sup s = superficie(g, d); g_detalle = false;
     if (CON_FAROLES && g.luz == FAROL) s.emision /= FAROL_MAYOR * FAROL_MAYOR;
-    if (lum(s.emision) > 0.) {
+    if (lum(s.emision) > 0. && !(caustica == 2u && g.luz >= 0)) {
       float w = 1.;
       if (pdf > 0. && g.luz >= 0) {
         Luz l = Luces(T_.luces).d[g.luz]; vec3 x = g.p - ori; float area = .5 * length(cross(l.e1, l.e2));
-        float pl = l.prob * dot(x, x) / max(area * abs(dot(g.ng, d)), 1e-12); w = pdf * pdf / (pdf * pdf + pl * pl);
+        float pl = l.prob * dot(x, x) / max(area * abs(dot(g.ng, d)), 1e-12); if (CON_GUIA && de_zona) pl *= mas_luz(tramo_de(uint(g.luz))); w = pdf * pdf / (pdf * pdf + pl * pl);
       }
       // la cámara puede ver la fuente más suave de lo que alumbra, para que no salga quemada
-      vec3 c = T * s.emision * w * (reb == 0u && pdf < 0. ? s.vista : 1.); if (reb > 0u) c *= min(1., T_.tope / max(lum(c), 1e-6)); L += c;
+      vec3 c = T * s.emision * w * (reb == 0u && pdf < 0. ? s.vista : 1.); c = recorta(c, reb); L += c;
       if (CON_FINO_LLAMA && (s.marcas & M_LLAMA) != 0u && !hecho) talb = mix(talb, vec3(1.), .5);
     }
-    if (CON_FINO_LLAMA && (s.marcas & M_LLAMA) != 0u) { o = aparta(g.p, -ng); continue; }
+    if (CON_FINO_LLAMA && (s.marcas & M_LLAMA) != 0u) { caustica = 0u; o = aparta(g.p, -ng); continue; }
     if (CON_HUMO && fin) break;
     vec3 wo = -d;
     if (dot(s.n, wo) <= .01) s.n = normalize(s.n + (0.02 - dot(s.n, wo)) * wo);
     float co = clamp(dot(s.n, wo), 1e-4, 1.);
     if (CON_FINO_LLAMA && (s.marcas & M_FINO) != 0u) {
+      caustica = 0u;
       recto = false;
       float F = fresnel(co, s.ior); F = 2. * F / (1. + F);
-      if (azar() < F) { d = reflect(d, s.n); if (dot(d, ng) <= 0.) d = reflect(d, ng); o = aparta(g.p, ng); ori = o; pdf = -1.; difuso = false; }
+      if (azar1() < F) { d = reflect(d, s.n); if (dot(d, ng) <= 0.) d = reflect(d, ng); o = aparta(g.p, ng); ori = o; pdf = -1.; difuso = false; }
       else { T *= s.base; o = aparta(g.p, -ng); }
       continue;
     }
-    if (s.trans > 0. && azar() < s.trans) {   // cristal macizo
+    if (s.trans > 0. && (s.trans >= 1. || azar1() < s.trans)) {   // cristal macizo
+      if (hay_fotones && caustica != 0u) {
+        Inst ob = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
+        caustica = vidrio_foton(Mats(T_.mats).d[g.mat], ob) ? 2u : 0u;
+      }
       float a = s.rug * s.rug; vec3 h = s.n; if (a > 1e-3) { mat3 B = base(s.n); h = B * microcara(wo * B, a, azar2()); }
       float e = fuera ? s.ior : 1. / s.ior, c = clamp(dot(wo, h), 0., 1.);
-      if (azar() < fresnel(c, e)) { d = reflect(d, h); if (dot(d, ng) <= 0.) break; o = aparta(g.p, ng); }
+      if (azar1() < fresnel(c, e)) { d = reflect(d, h); if (dot(d, ng) <= 0.) break; o = aparta(g.p, ng); }
       else { d = refract(d, h, 1. / e); if (dot(d, d) < .5 || dot(d, ng) >= 0.) break; d = normalize(d); o = aparta(g.p, -ng); if (fuera) { T *= s.base; talb *= s.base; } }
       ori = o; pdf = -1.; difuso = false; if (++reb > T_.rebotes + 8u) break; continue;
     }
     Capas c = capas(s, co);
     if (!hecho) {
-      if (c.a < .01 && s.metal > .5) { talb *= s.base; } else { alb = talb * mix(c.dif + c.f0 * .5, s.base, s.metal); nor = s.n; hecho = true; }
+      if (c.a < .01 && s.metal > .5) { talb *= s.base; } else { alb = talb * mix((CON_HOJA ? c.dif + c.pasa : c.dif) + c.f0 * .5, s.base, s.metal); nor = s.n; hecho = true; }
+    }
+    vec3 color = min(c.dif + reflejo_base(c, co) + .04 * c.bz, vec3(1.)); if (CON_HOJA) color += c.pasa; if (CON_TELA) color = max(color, c.pelo.color);   // cuánta luz devuelve en total
+    // Lo que no es del todo mate devuelve en cada dirección una luz distinta (un suelo que refleja la ventana): ni se apunta ni se lee.
+    if (CON_CACHE && c.pd + c.ph + c.pt + c.ps * smoothstep(.1, .6, c.a) > CACHE_MATE) {
+      float lado = lado_cache(g.p); vec3 luz, cp = c.dif + c.f0 + .04 * c.bz; if (CON_HOJA) cp += c.pasa; if (CON_TELA) cp = max(cp, c.pelo.color); cp = clamp(cp, vec3(.02), vec3(1.));
+      if (huella > CACHE_HUELLA * lado && lee_cache(g.p, ng, lado, luz)) {
+        luz = recorta(T * cp * luz, reb);
+        if (leido || !ensena) { L += luz; break; }
+        L_leida = L + luz; leido = true;
+        for (uint i = 0u; i < apuntes; i++) apunta_cache(ap_i[i], (L_leida - ap_L[i]) / ap_T[i]);
+        apuntes = 0u;
+      }
+      if (ensena && apuntes < CACHE_CADENA && min(T.x, min(T.y, T.z)) > 1e-3 * max(T.x, max(T.y, T.z))) {
+        ap_i[apuntes] = sitio_cache(clave_cache(g.p, ng, lado)); ap_T[apuntes] = T * cp; ap_L[apuntes] = L; apuntes++;
+      }
     }
     mat3 B = base(s.n); vec3 wl = wo * B;
     // La luz que viaja por dentro es la que más ruido deja: donde mira la cámara se le dan más caminos, y cada uno pesa menos
     float ps = s.sss * (1. - s.metal), pt = visto && ps > .15 ? min(2. * ps, ps + .45 * (1. - ps)) : ps;
-    vec3 dl = directa(g.p, ng, B, wo, c, 0, ps, pt) * T; if (reb > 0u) dl *= min(1., T_.tope / max(lum(dl), 1e-6)); L += dl;
-    if (++reb > T_.rebotes) break;
-    float e = azar(); vec2 u = azar2(); vec3 il;
-    difuso = e < c.pd;
-    if (e < c.pd && ps > 0. && azar() < pt) {   // entra en el material y sale por otro sitio
-      float Fo = lum(schlick(c.f0, wl.z)), Fc = c.bz * schlick(vec3(.04), wl.z).x; T *= (1. - Fo) * (1. - Fc) * ps / (c.pd * pt); if (CON_TELA) T *= c.pelo.resto;
-      vec3 p = g.p, n1 = ng, n2 = s.n; if (!paseo(p, n1, n2, T, s.base, s.radio, visto)) break;
-      mat3 B2 = base(n2); dl = directa(p, n1, B2, n2, c, 1, 0., 0.) * T; dl *= min(1., T_.tope / max(lum(dl), 1e-6)); L += dl;
-      il = coseno(u); d = B2 * il; if (dot(d, n1) <= 0.) break; o = aparta(p, n1); ori = o; pdf = il.z / PI;
-    } else {
-      if (e < c.pd) il = coseno(u);
-      else if (CON_TELA && e >= 1. - c.pt) il = toma_pelusa(c.pelo, wl, u);
-      else il = reflect(-wl, microcara(wl, e < c.pd + c.ps ? c.a : c.ac, u));
-      vec3 f = evalua(c, wl, il, ps, pdf);
-      if (pdf <= 0.) break;
-      // la parte que entra en el material se cuenta en su propia rama
-      if (ps > 0.) { float pdf2 = pdf - c.pd * pt * il.z / PI; if (pdf2 <= 0.) break; pdf = pdf2; }
-      T *= f / pdf; d = B * il; if (dot(d, ng) <= 0.) break; o = aparta(g.p, ng); ori = o;
-      if (e >= c.pd && c.a < .003 && s.metal > .5) pdf = max(pdf, 1e-3);
+    // La tabla de la zona vale para lo mate; un reflejo limpio lo elige siempre el material
+    bool con_tabla = false;
+    if (CON_GUIA) { g_escala = clamp(c.pd + c.ph + c.ps * smoothstep(.04, .25, c.a), 0., 1.); con_tabla = primera && g_escala > .1; g_guia = con_tabla ? Guia(g_tabla).cuanto * g_escala : 0.; g_luces = de_zona = luces1 && g_escala > .1; luces1 = luces1 && !de_zona; }
+    vec3 dl = directa(g.p, ng, B, wo, c, 0, ps, pt) * T; dl = recorta(dl, reb); L += dl; if (CON_GUIA) g_luces = false;
+    caustica = 0u;
+    if (hay_fotones && reb < T_.rebotes && c.pd > .05 && c.a > .01 && c.ph == 0.) {
+      float area;
+      uvec2 sitio = celda_foton(q, area);
+      L += recorta(T * recoge_fotones(sitio, ng, B, wl, c, ps, reb, false), reb);
+      caustica = 1u;
     }
-    if (reb > 2u) { float r = min(.95, max(T.x, max(T.y, T.z))); if (azar() > r) break; T /= r; }
+    if (++reb > T_.rebotes) break;
+    { vec3 r = T * color; if (!sigue(T, max(r.x, max(r.y, r.z)), reb, L)) break; }
+    float e = azar1(), sorteo = azar1(); vec2 u = azar2(); vec3 il;
+    bool cruza = CON_HOJA && e >= c.pd && e < c.pd + c.ph;   // sigue por el otro lado de la lámina
+    difuso = e < c.pd || cruza; if (CON_CACHE) abre = max(abre, difuso || (CON_TELA && e >= 1. - c.pt) ? 1. : min(2. * (e < c.pd + c.ph + c.ps ? c.a : c.ac), 1.));
+    if (e < c.pd && ps > 0. && azar1() < pt) {   // entra en el material y sale por otro sitio
+      float Fo = lum(reflejo_base(c, wl.z)), Fc = c.bz * schlick(vec3(.04), wl.z).x; T *= (1. - Fo) * (1. - Fc) * ps / (c.pd * pt); if (CON_TELA) T *= c.pelo.resto;
+      vec3 p = g.p, n1 = ng, n2 = s.n; if (!paseo(p, n1, n2, T, s.base, s.radio, EXACTO || visto)) break;
+      mat3 B2 = base(n2); if (CON_GUIA) g_luces = de_zona; dl = directa(p, n1, B2, n2, c, 1, 0., 0.) * T; L += recorta(dl, 1u); if (CON_GUIA) g_luces = false;
+      if (hay_fotones) {
+        L += recorta(T * recoge_fotones(g_celda_salida, n1, B2, n2, c, 0., reb - 1u, true), 1u);
+        caustica = 1u;
+      }
+      d = CON_GUIA && g_guia > 0. && sorteo < g_guia ? toma_guia(Guia(g_tabla), u) : B2 * coseno(u);
+      float cs = dot(n2, d) / PI; if (cs <= 0. || dot(d, n1) <= 0.) break; o = aparta(p, n1); ori = o; pdf = cs;
+      if (CON_GUIA && con_tabla) { mira_guia(lum(L), d, cs, 1., c.pd * pt); pdf = con_guia(cs, d, 1.); T *= cs / pdf; }
+    } else {
+      bool sorteada = CON_GUIA && g_guia > 0. && sorteo < g_guia;
+      if (sorteada) { d = toma_guia(Guia(g_tabla), u); il = d * B; cruza = CON_HOJA && c.ph > 0. && il.z < 0.; if (il.z <= 0. && !cruza) break; }
+      else if (cruza) { il = coseno(u); il.z = -il.z; }
+      else if (e < c.pd) il = coseno(u);
+      else if (CON_TELA && e >= 1. - c.pt) il = toma_pelusa(c.pelo, wl, u);
+      else il = reflect(-wl, microcara(wl, e < c.pd + c.ph + c.ps ? c.a : c.ac, u));
+      vec3 f = evalua(c, wl, il, ps, pdf);
+      // la parte que entra en el material se cuenta en su propia rama
+      if (ps > 0.) pdf = max(pdf - c.pd * pt * max(il.z, 0.) / PI, 0.);
+      if (!sorteada) d = B * il;
+      if (CON_GUIA && con_tabla) { mira_guia(lum(L), d, pdf, 1. - c.pd * pt, 1.); pdf = con_guia(pdf, d, 1. - c.pd * pt); }
+      if (pdf <= 0.) break;
+      T *= f / pdf; if (cruza ? dot(d, ng) >= 0. : dot(d, ng) <= 0.) break; o = aparta(g.p, cruza ? -ng : ng); ori = o;
+      if (!EXACTO && e >= c.pd && c.a < .003 && s.metal > .5) pdf = max(pdf, 1e-3);
+    }
+    if (CON_GUIA) { primera = primera && !con_tabla; g_guia = 0.; }
   }
-  return L;
+  if (CON_CACHE) for (uint i = 0u; i < apuntes; i++) apunta_cache(ap_i[i], (L - ap_L[i]) / ap_T[i]);
+  return leido ? L_leida : L;
 }
 
 // Si en este instante el píxel mira a un cristal macizo, o lo tiene pegado. Los rayos con que se mira van aparte de los que
@@ -199,39 +289,135 @@ bool ve_cristal(uvec2 px) {
   return false;
 }
 
-const uint EXPLORA = 3u;   // instantes iguales para todos antes de repartir
+void apunta_cola(uint item) {
+  Cola co = Cola(pc.cola_out);
+#ifdef RAYOS
+  uint pos = atomicAdd(co.x, 1u); co.d[pos] = item;
+#else
+  uint pos = atomicAdd(co.n, 1u); atomicMax(co.x, (pos >> 4u) + 1u); co.d[pos] = item;
+#endif
+}
+
+// Tras los faroles y las lámparas. Desplazamientos en píxeles desde el centro.
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer FiltroPixel { float d[]; };
+float en_pixel(float u) {
+  FiltroPixel tabla = FiltroPixel(T_.faroles + 32ul * uint64_t(T_.n_faroles) + 80ul * uint64_t(T_.n_lamparas));
+  float x = u * 1024.;
+  uint i = min(uint(x), 1023u);
+  return mix(tabla.d[i], tabla.d[i + 1u], x - float(i));
+}
 
 void main() {
-  T_ = Toma(pc.toma); uvec2 px = PIXEL + pc.desde; if (any(greaterThanEqual(px, T_.res))) return;
-  uint k = px.y * T_.res.x + px.x; vec3 C = vec3(0.), A = vec3(0.), N = vec3(0.);
+  T_ = Toma(pc.toma); if (CON_CACHE) g_cache = CacheLuz(pc.cache);
+  Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
+  Vec3s D = Vec3s(T_.color + 36ul * uint64_t(T_.res.x) * uint64_t(T_.res.y));
+  bool ind = pc.cola_out != 0ul || pc.ronda > 0u;
+  uvec2 px; uint veces = 1u, tope = max(T_.cristal, 1u), m0 = 0u, cuantas = T_.muestras, sub = 0u, item = 0u;
+  if (ind) {
+    if (pc.ronda == 0u) {
+      px = PIXEL + pc.desde; if (any(greaterThanEqual(px, T_.res))) return;
+      if (T_.trozo > 0u) veces = max(1u, floatBitsToUint(D.d[(px.y & ~1u) * T_.res.x + (px.x & ~1u)].z) & 0x7FFFFFFFu);
+    } else {
+#ifdef RAYOS
+      uint idx = gl_LaunchIDEXT.x; sub = gl_LaunchIDEXT.y;
+#else
+      uint lin = gl_WorkGroupID.x * 64u + gl_LocalInvocationIndex; uint idx = lin >> 2u; sub = lin & 3u;
+      if (idx >= Cola(pc.cola_in).n) return;
+#endif
+      item = Cola(pc.cola_in).d[idx];
+      uvec2 b = uvec2(item & 0x3FFFu, (item >> 14u) & 0x3FFFu) * 2u;
+      px = b + uvec2(sub & 1u, sub >> 1u); if (any(greaterThanEqual(px, T_.res))) return;
+      veces = (item >> 28u) + 1u;
+    }
+    tope = min(max(tope, T_.reparto), 16u);
+    m0 = pc.ronda * T_.muestras;
+  } else {
+    px = PIXEL + pc.desde; if (any(greaterThanEqual(px, T_.res))) return;
+    if (T_.cristal > 1u && ve_cristal(px)) veces = T_.cristal;
+    cuantas = T_.muestras * veces;
+  }
+  // Por bloques enteros: la gráfica lleva los rayos en grupos y cada grupo tarda lo que el más largo
+  if (CON_CACHE) g_ensena = T_.trozo == 0u || (mezcla(mezcla(px.x >> 3u, px.y >> 3u), T_.trozo) % CACHE_ENSENA) == 0u;
+  uint k = px.y * T_.res.x + px.x; vec3 C = vec3(0.), A = vec3(0.), N = vec3(0.); vec4 mira = vec4(0.);
+  uvec2 bl = (T_.res + 7u) >> 3u; uint kb = (px.y >> 3u) * bl.x + (px.x >> 3u); bool mide = CON_RULETA && pc.ronda == 0u;
+  g_empeno = 1.;
+  float cuesta = 0.; if (mide && T_.trozo > 0u) { float y = lum(c.d[k]) + T_.blanco; cuesta = T_.blanco / (y * y); }   // cuánto se nota un cambio de luz ya revelado
   vec2 forma = vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov; uint n_f = 0u, resto = 0u, cuales[MAX_FAROLES_PIXEL];
   if (CON_FAROLES) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
-  uint veces = T_.cristal > 1u && ve_cristal(px) ? T_.cristal : 1u, tope = max(T_.cristal, 1u); Vec3s D = Vec3s(T_.color + 36ul * uint64_t(T_.res.x) * uint64_t(T_.res.y));
-  // Reparto: tras los primeros instantes, cada píxel pide tantas muestras como ruido lleva visto. El plano donde luego escribe el
-  // limpiador guarda mientras tanto cuánto se apartan unos instantes de otros, medido en lo que se nota ya revelado.
-  if (T_.reparto > 1u) { tope = max(tope, T_.reparto); if (T_.trozo >= EXPLORA) veces = max(veces, uint(clamp(ceil(D.d[k].x / (float(T_.trozo - 1u) * float(T_.n_trozos) * T_.fallo * T_.fallo)), 1., float(T_.reparto)))); }
-  uint muestras = T_.muestras * veces;
-  for (uint m = 0u; m < muestras; m++) {
+  for (uint j = 0u; j < cuantas; j++) {
+    uint m = m0 + j;
     // las de más van detrás de las de todos los instantes: así ninguna repite números
-    g_i = T_.muestra + m; if (m >= T_.muestras) g_i += (T_.n_trozos - 1u) * T_.muestras + T_.muestra * (tope - 2u); g_sem = mezcla(mezcla(px.x, px.y), T_.semilla); g_dim = 0u; g_pcg = mezcla(g_sem, g_i);
+    g_i = T_.muestra + m; if (m >= T_.muestras) g_i += (T_.n_trozos - 1u) * T_.muestras + T_.muestra * (tope - 2u); siembra(px, T_.res, g_i, T_.n_trozos * T_.muestras * tope, T_.semilla);
     vec2 u = azar2(), l = azar2();
-    float r = .42 * sqrt(-2. * log(1. - u.x)); vec2 f = vec2(px) + .5 + r * vec2(cos(2. * PI * u.y), sin(2. * PI * u.y));
-    vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
+    vec2 f = vec2(px) + .5;
+    if (CON_FILTRO_PIXEL) f += vec2(en_pixel(u.x), en_pixel(u.y));
+    else { float r = .42 * sqrt(-2. * log(1. - u.x)); f += r * vec2(cos(2. * PI * u.y), sin(2. * PI * u.y)); }
+    vec2 s = (2. * f / vec2(T_.res) - 1.) * forma;
     vec3 d = T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z, o = T_.cam;
     if (T_.lente > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * T_.lente; vec3 w = q * (cos(a) * T_.cam_x + sin(a) * T_.cam_y); o += w; d = d * T_.foco - w; }
+    vec3 dir = normalize(d);
+    if (CON_MOV_CAM && T_.cam_mov != 0ul) {
+      uint sem_t = mezcla(g_sem, 0x9e3779b1u);
+      float t_ray = a01(owen(bitfieldReverse(owen(g_i, sem_t)), mezcla(sem_t, 1u)));
+      CamMov cm = CamMovB(T_.cam_mov).d;
+      vec3 cx, cy, cz; ejes_quat(slerp_q(cm.q0, cm.q1, t_ray), cx, cy, cz);
+      float tf = mix(cm.tan_fov0, cm.tan_fov1, t_ray);
+      float len = mix(cm.lente0, cm.lente1, t_ray);
+      float foc = mix(cm.foco0, cm.foco1, t_ray);
+      s = (2. * f / vec2(T_.res) - 1.) * forma * (tf / T_.tan_fov);
+      vec3 dm = cx * s.x + cy * s.y + cz; o = mix(cm.ojo0, cm.ojo1, t_ray);
+      if (len > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * len; vec3 w = q * (cos(a) * cx + sin(a) * cy); o += w; dm = dm * foc - w; }
+      dir = normalize(dm);
+    }
     g_subpixel = f - (vec2(px) + .5);
-    vec3 al, no, c = camino(o, normalize(d), al, no);
-    if (CON_FAROLES) for (uint i = 0u; i < n_f + T_.n_faroles - resto; i++) { g_dim = 4096u + i; c += luz_de_farol(Faroles(T_.faroles).d[i < n_f ? cuales[i] : resto + i - n_f], s, azar2()); }
-    if (any(isnan(c)) || any(isinf(c))) c = vec3(0.);
-    C += c; A += al; N += no;
+    // La ruleta y la guía aprenden por zonas. Cada muestra usa la suya o la de al lado, al azar según lo cerca que esté: con un borde
+    // seco el ruido cambia de golpe entre una zona y otra, y el limpiador deja cuadrados.
+    if (CON_RULETA && T_.trozo > 1u) {
+      uvec2 z = min(uvec2((ivec2(px) - 4 + ivec2(vec2(azar(), azar()) * 8.)) / 8), bl - 1u);
+      g_empeno = uintBitsToFloat(Ruleta(pc.ruleta).d[4u * bl.x * bl.y + z.y * bl.x + z.x]);
+    }
+    if (CON_GUIA) {
+      uvec2 z = (T_.res + GUIA_BLOQUE - 1u) / GUIA_BLOQUE; ivec2 b = (ivec2(px) - int(GUIA_BLOQUE / 2u) + ivec2(floor(vec2(azar(), azar()) * float(GUIA_BLOQUE)))) / int(GUIA_BLOQUE);
+      b = min(b, ivec2(z) - 1); g_tabla = pc.guia + 4ul * uint64_t(GUIA_TAM) * uint64_t(uint(b.y) * z.x + uint(b.x));
+    }
+    float notas = 0.;   // cuánto se nota un cambio de luz en este píxel, mientras las tablas de la zona sigan aprendiendo
+    if (CON_GUIA && T_.trozo < GUIA_APRENDE && j < max(48u / min(T_.n_trozos, GUIA_APRENDE), 1u)) {
+      float y = T_.trozo > 0u ? lum(c.d[k]) + T_.blanco : T_.blanco; notas = T_.blanco / (y * y);
+    }
+    if (CON_GUIA) g_nota = notas;
+    vec3 al, no, col = camino(o, dir, al, no);
+    if (CON_FAROLES) for (uint i = 0u; i < n_f + T_.n_faroles - resto; i++) { g_dim = 65536u + i; col += luz_de_farol(Faroles(T_.faroles).d[i < n_f ? cuales[i] : resto + i - n_f], s, azar2()); }
+    if (any(isnan(col)) || any(isinf(col))) col = vec3(0.);
+    C += col; A += al; N += no;
+    if (CON_GUIA && g_antes >= 0. && notas > 0.) {
+      if (T_.trozo == 0u) notas = 1. / (lum(col) + T_.blanco);
+      suma_guia(max(lum(col) - g_antes, 0.) * g_p * notas);
+    }
+    if (cuesta > 0. && g_m > 0.) { float i = max(lum(col) - g_recta, 0.) * cuesta; i *= i; mira += vec4(0., min(i, 1.), min(i * g_p / g_m, 1.), g_m); }
   }
-  float q = 1. / float(muestras), w = 1. / float(T_.trozo + 1u);
-  Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
-  if (T_.reparto > 1u) {
-    float x = lum(C) * q; x /= x + T_.blanco;
-    if (T_.trozo == 0u) D.d[k] = vec3(0., x, 0.);
-    else { float d = x - D.d[k].y; D.d[k].y += d * w; D.d[k].x += float(veces) * d * (x - D.d[k].y); }   // varianza de un instante sin refuerzo
+  float q = 1. / float(cuantas), w = 1. / float(T_.trozo + 1u);
+  if (mide) {   // lo que varía un instante respecto al anterior es la varianza, sin tener que guardar la media
+    float x = lum(C) * q; x /= x + T_.blanco; float v = x - D.d[k].y; if (!ind) D.d[k].y = x;
+    if (T_.trozo > 0u && T_.trozo <= MIRADOS) { mira = min(mira * q, vec4(1.)); mira.x = min(.5 * float(cuantas) * v * v, 1.); uvec4 z = uvec4(mira * 1048576. + .5); Ruleta r = Ruleta(pc.ruleta); for (uint i = 0u; i < 4u; i++) atomicAdd(r.d[4u * kb + i], z[i]); }
   }
-  if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q; }
-  else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); n.d[k] = mix(n.d[k], N * q, w); }
+  if (ind) {
+    if (pc.ronda == 0u) {
+      float x = lum(C) * q; x /= x + T_.blanco; D.d[k].y = x;
+      if (T_.trozo == 0u) {
+        if (T_.cristal > 1u) D.d[k].z = uintBitsToFloat(ve_cristal(px) ? 1u : 0u);
+        c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q;
+      } else {
+        float s = w * q / float(veces);
+        c.d[k] = c.d[k] * (1. - w) + C * s; a.d[k] = a.d[k] * (1. - w) + A * s; n.d[k] = n.d[k] * (1. - w) + N * s;
+        if ((px.x & 1u) == 0u && (px.y & 1u) == 0u && veces > 1u) apunta_cola((px.x >> 1u) | ((px.y >> 1u) << 14u) | ((veces - 1u) << 28u));
+      }
+    } else {
+      float s = w * q / float(veces);
+      c.d[k] += C * s; a.d[k] += A * s; n.d[k] += N * s;
+      if (sub == 0u && pc.ronda + 1u < veces && pc.cola_out != 0ul) apunta_cola(item);
+    }
+  } else {
+    if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q; }
+    else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); n.d[k] = mix(n.d[k], N * q, w); }
+  }
 }

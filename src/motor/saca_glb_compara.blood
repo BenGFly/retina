@@ -1,0 +1,88 @@
+// Ida y vuelta por el lector normal, sin usar los límites ni los recuentos del
+// JSON de salida. Para cada primitiva se compara la caja en el mundo y el orden
+// de sus índices. Las hebras se comparan por sus centros y sus radios locales.
+namespace motor
+
+@derive(Copy)
+pub struct ComprobacionGlb {
+    pub piezas: u64 = 0
+    pub triangulos: u64 = 0
+    pub tramos: u64 = 0
+    pub error_caja_m: f32 = 0.0
+    pub error_punto_m: f32 = 0.0
+    pub error_radio_m: f32 = 0.0
+    pub error_ojo_m: f32 = 0.0
+    pub error_ejes: f32 = 0.0
+    pub error_fov_grados: f32 = 0.0
+}
+
+priv fn compara_pieza_glb(mut r: ComprobacionGlb, o: Objeto, m: Malla, k: u64, leido: Objeto, copia: Malla, metros: f32) fails { ErrorGlb } {
+    let n = r.piezas
+    if m.curvas != copia.curvas || m.n_vertices() != copia.n_vertices() { fail ErrorGlb { que: "la pieza $n cambió de tipo o de número de vértices" } }
+    let esperados: u64 = 0
+    for i in 0..m.indices.len() {
+        if m.mats.len() != 0 && m.mats[i / 3].to_u64() != k { continue }
+        if esperados >= copia.indices.len() || m.indices[i] != copia.indices[esperados] {
+            fail ErrorGlb { que: "el índice $esperados de la pieza $n no coincide con la escena" }
+        }
+        esperados += 1
+    }
+    if esperados != copia.indices.len() { fail ErrorGlb { que: "sobran índices en la pieza $n" } }
+    let origen = CajaGlb {}
+    let destino = CajaGlb {}
+    for i in 0..m.n_vertices() {
+        let (p, _) = vertice_glb(m, o, i)
+        let x = o.t.transform_point3(p).scale(metros)
+        let y = leido.t.transform_point3(copia.punto(i))
+        if !y.is_finite() { fail ErrorGlb { que: "posición no finita en la pieza $n" } }
+        incluye_glb(mut origen, x)
+        incluye_glb(mut destino, y)
+        r.error_punto_m = std.f32.max(r.error_punto_m, x.distance(y))
+        if m.curvas {
+            let radio = m.vertices[8 * i + 3] * metros
+            r.error_radio_m = std.f32.max(r.error_radio_m, std.f32.abs(radio - copia.vertices[8 * i + 3]))
+        }
+    }
+    let error = std.f32.max(origen.menor.distance(destino.menor), origen.mayor.distance(destino.mayor))
+    r.error_caja_m = std.f32.max(r.error_caja_m, error)
+    if r.error_punto_m > 0.00005 || r.error_caja_m > 0.00005 || r.error_radio_m > 1.0e-7 {
+        fail ErrorGlb { que: "al releer la pieza $n cambia su geometría, diferencias en metros para puntos ${r.error_punto_m}, caja ${r.error_caja_m}, radios ${r.error_radio_m}" }
+    }
+    r.piezas += 1
+    r.triangulos += copia.n_triangulos()
+    r.tramos += copia.n_tramos()
+}
+
+priv fn compara_malla_glb(mut r: ComprobacionGlb, o: Objeto, m: Malla, copia: Escena, metros: f32) fails { ErrorGlb } {
+    for k in grupos_glb(m, o) {
+        if r.piezas >= copia.objetos.len() { fail ErrorGlb { que: "falta la pieza ${r.piezas} al releer" } }
+        let leido = copia.objetos[r.piezas]
+        compara_pieza_glb(mut r, o, m, k, leido, copia.mallas[leido.malla], metros)?
+    }
+}
+
+/// Compara contra la pose original. Pasar los mismos ajustes que a Escena.glb.
+pub fn Escena.comprueba_glb(e: Escena, a: AjustesGlb, move bytes: Vec<u8>) -> ComprobacionGlb fails { ErrorGlb } {
+    let copia = Escena.nueva()
+    let g = motor.glb.Glb.lee(bytes, mut copia, false) catch {
+        motor.glb.Error { que } => fail ErrorGlb { que: "al releer el archivo con Glb.lee, $que" }
+    }
+    let r = ComprobacionGlb {}
+    for o in e.objetos {
+        if !o.visible { continue }
+        let m = e.mallas[o.malla]
+        if a.tubos && m.curvas { compara_malla_glb(mut r, o, tubos(m), copia, a.metros)? }
+        else { compara_malla_glb(mut r, o, m, copia, a.metros)? }
+    }
+    if r.piezas != copia.objetos.len() { fail ErrorGlb { que: "sobran piezas al volver a leer el GLB" } }
+    if !g.camara(mut copia, "Camera") { fail ErrorGlb { que: "falta la cámara de perspectiva al volver a leer el GLB" } }
+    let (x, y) = ejes_de(e.camara)
+    let (cx, cy) = ejes_de(copia.camara)
+    r.error_ojo_m = e.camara.ojo.scale(a.metros).distance(copia.camara.ojo)
+    r.error_ejes = std.f32.max(x.distance(cx), y.distance(cy))
+    r.error_fov_grados = std.f32.abs(e.camara.fov - copia.camara.fov)
+    if r.error_ojo_m > 0.00001 || r.error_ejes > 0.00001 || r.error_fov_grados > 0.0001 {
+        fail ErrorGlb { que: "la cámara cambia al volver a leer el GLB. Ojo ${r.error_ojo_m} m, ejes ${r.error_ejes}, ángulo ${r.error_fov_grados} grados" }
+    }
+    r
+}

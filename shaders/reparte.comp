@@ -1,0 +1,36 @@
+#version 460
+// Calcula la varianza de cada bloque 2×2 sobre Ronda 0 del instante actual y decide `veces` para el instante siguiente.
+// Al decidirse solo con instantes ya terminados, las muestras del instante siguiente son independientes y no hay sesgo.
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform P { uint64_t toma; uvec2 desde, tam; } pc;
+
+void main() {
+  Toma T_ = Toma(pc.toma);
+  uvec2 b = (pc.desde & ~1u) + gl_GlobalInvocationID.xy * 2u;
+  if (any(greaterThanEqual(b, min(pc.desde + pc.tam, T_.res)))) return;
+  uvec2 b1 = min(b + 1u, T_.res - 1u);
+  uint W = T_.res.x;
+  uint k00 = b.y * W + b.x, k10 = b.y * W + b1.x, k01 = b1.y * W + b.x, k11 = b1.y * W + b1.x;
+  Vec3s D = Vec3s(T_.color + 36ul * uint64_t(W) * uint64_t(T_.res.y));
+  float x00 = D.d[k00].y, x10 = D.d[k10].y, x01 = D.d[k01].y, x11 = D.d[k11].y;
+  float mu = .25 * (x00 + x10 + x01 + x11);
+  float v2 = .25 * ((x00 - mu) * (x00 - mu) + (x10 - mu) * (x10 - mu) + (x01 - mu) * (x01 - mu) + (x11 - mu) * (x11 - mu));
+  float va = T_.trozo == 0u ? v2 : mix(D.d[k00].x, v2, 1. / float(T_.trozo + 1u));
+  D.d[k00].x = va;
+  uint tope = min(max(T_.reparto, max(T_.cristal, 1u)), 16u);
+  float f2 = max(float(T_.n_trozos) * T_.fallo * T_.fallo, 1e-8);
+  uint veces = uint(clamp(1. + floor(va / f2), 1., float(min(T_.reparto, 16u))));
+  bool cristal = false;
+  if (T_.cristal > 1u) {
+    if (T_.trozo == 0u) {
+      cristal = (floatBitsToUint(D.d[k00].z) | floatBitsToUint(D.d[k10].z) | floatBitsToUint(D.d[k01].z) | floatBitsToUint(D.d[k11].z)) != 0u;
+    } else {
+      cristal = (floatBitsToUint(D.d[k00].z) & 0x80000000u) != 0u;
+    }
+    if (cristal) veces = max(veces, min(T_.cristal, 16u));
+  }
+  veces = min(veces, tope);
+  D.d[k00].z = uintBitsToFloat(veces | (cristal ? 0x80000000u : 0u));
+}

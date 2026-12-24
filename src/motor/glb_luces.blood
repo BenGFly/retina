@@ -1,0 +1,101 @@
+// Luces de KHR_lights_punctual. Cada nodo puede compartir la definición
+// de la lámpara pero tiene su propia posición, orientación y animación.
+namespace motor.glb
+
+@derive(std.Json)
+priv struct JFoco {
+    @std.Json(rename: "innerConeAngle") interior: Option<f64>
+    @std.Json(rename: "outerConeAngle") exterior: Option<f64>
+}
+
+@derive(std.Json)
+priv struct JLuz {
+    name: Option<str>
+    @std.Json(rename: "type") tipo: str
+    intensity: Option<f64>
+    color: Option<Vec<f64>>
+    @std.Json(rename: "range") alcance: Option<f64>
+    spot: Option<JFoco>
+}
+
+@derive(std.Json)
+priv struct JLuces { lights: Option<Vec<JLuz>> }
+
+@derive(std.Json)
+priv struct JExtEscena { @std.Json(rename: "KHR_lights_punctual") luces: Option<JLuces> }
+
+@derive(std.Json)
+priv struct JIndiceLuz { light: Option<u64> }
+
+@derive(std.Json)
+priv struct JExtNodo { @std.Json(rename: "KHR_lights_punctual") luz: Option<JIndiceLuz> }
+
+@derive(Copy, Eq)
+pub enum TipoLuz { Sol, Punto, Foco }
+
+pub struct Luz {
+    pub nombre: str
+    pub tipo: TipoLuz
+    pub posicion: math.Vec3 = math.Vec3.ZERO
+    /// Dirección de salida de la luz, hacia donde apunta el -Z del nodo.
+    pub direccion: math.Vec3 = math.Vec3.ZERO
+    /// W/m² para el sol, W/sr en el eje para puntos y focos.
+    pub intensidad: math.Vec3
+    pub alcance: f32
+    /// Semiaperturas del foco en radianes.
+    pub interior: f32
+    pub exterior: f32
+}
+
+priv struct Fuente { nodo: u64, datos: Luz }
+
+priv fn lee_luces(ext: Option<JExtEscena>, nodos: Vec<JNodo>) -> Vec<Fuente> fails { Error } {
+    let lista: Vec<JLuz> = []
+    if ext is .Some(x) { if x.luces is .Some(l) { lista = l.lights.clone() ?? [] } }
+    let luces: Vec<Fuente> = []
+    for i in 0..nodos.len() {
+        let n = nodos[i]
+        let x = match n.extensions { .Some(y) => y, .None => continue }
+        let l = match x.luz { .Some(y) => y, .None => continue }
+        let j = match l.light { .Some(y) => y, .None => continue }
+        let nombre = n.name.clone() ?? "nodo $i"
+        if j >= lista.len() { fail Error { que: "luz $j inexistente en $nombre" } }
+        let d = lista[j]
+        let tipo = match d.tipo {
+            "directional" => TipoLuz.Sol
+            "point" => TipoLuz.Punto
+            "spot" => TipoLuz.Foco
+            _ => fail Error { que: "tipo de luz ${d.tipo} desconocido en $nombre" }
+        }
+        let c = math.Vec3.ONE
+        if d.color is .Some(v) {
+            if v.len() != 3 { fail Error { que: "color de la luz $nombre sin tres componentes" } }
+            c = math.Vec3.new(f(v, 0), f(v, 1), f(v, 2))
+        }
+        let a = 0.0f32
+        let b = 0.7853981634f32
+        if d.spot is .Some(s) {
+            a = (s.interior ?? 0.0).to_f32()
+            b = (s.exterior ?? 0.7853981633974483).to_f32()
+        }
+        let valor = (d.intensity ?? 1.0).to_f32()
+        let alcance = (d.alcance ?? 0.0).to_f32()
+        if a < 0.0 || b > 1.570797 || a >= b || valor < 0.0 || alcance < 0.0 {
+            fail Error { que: "ángulo, intensidad o alcance no válido en la luz $nombre" }
+        }
+        // El exportador glTF de Blender pasa de vatios a lúmenes con 683 lm/W.
+        // En puntos y focos ya dividió la potencia entre 4π para dar candelas.
+        let datos = Luz { nombre, tipo, intensidad: c.scale(valor / 683.0), alcance, interior: a, exterior: b }
+        luces.push(Fuente { nodo: i, datos })
+    }
+    luces
+}
+
+pub fn Glb.n_luces(g: Glb) -> u64 { g.fuentes.len() }
+
+/// La pose del instante incluye el movimiento de todos los padres.
+pub fn Glb.luz(g: Glb, i: u64) -> Luz {
+    let f = g.fuentes[i]
+    let m = g.mundo[f.nodo]
+    Luz { posicion: m.translation, direccion: m.z_axis.neg().normalize_or_zero(), ..f.datos.clone() }
+}

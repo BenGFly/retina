@@ -1,0 +1,49 @@
+// Lámparas sin malla. En glTF las distancias están en metros, como en la escena.
+namespace motor
+
+@derive(Copy, Eq)
+pub enum ClaseLampara { Punto, Foco, Sol, Rectangulo, Elipse }
+
+@derive(Copy)
+pub struct Lampara {
+    pub tipo: ClaseLampara
+    pub posicion: math.Vec3 = math.Vec3.ZERO
+    /// Dirección de salida de la luz.
+    pub direccion: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+    /// W/sr en el eje para punto y foco, W/m² para sol, W totales para área.
+    pub luz: math.Vec3
+    /// Radio en metros o radio angular del sol en radianes.
+    pub radio: f32 = 0.0
+    pub alcance: f32 = 0.0
+    /// Dos lados enteros de un rectángulo, o diámetros de una elipse.
+    pub u: math.Vec3 = math.Vec3.ZERO
+    pub v: math.Vec3 = math.Vec3.ZERO
+    /// Límite del foco y anchura de la transición, en cosenos. Blender
+    /// interpola con una curva cúbica y KHR_lights_punctual con una cuadrática.
+    pub borde: f32 = 0.0
+    pub transicion: f32 = 0.0
+    pub suave: bool = false
+}
+
+priv const TAM_LAMPARA: u64 = 80
+
+// En el mismo orden que LamparaG en lamparas.glsl. La tabla sigue a los faroles
+// que realmente se usan, no al máximo que se reservó al cargar la escena.
+priv fn escribe_lamparas(mut z: motor.nativo.Zona, luces: Vec<Lampara>)
+needs { std.Unsafe } fails { motor.gpu.Error } {
+    if z.uso + luces.len() * TAM_LAMPARA > z.tam {
+        fail motor.gpu.Error { donde: "reserva las lámparas antes de Render.nuevo", codigo: 0 }
+    }
+    for l in luces {
+        z.vec3(l.posicion)
+        z.f32(l.radio)
+        z.vec3(l.direccion.normalize_or_zero())
+        z.f32(l.alcance)
+        z.vec3(l.luz)
+        z.u32(match l.tipo { .Punto => 0u32, .Foco => 1u32, .Sol => 2u32, .Rectangulo => 3u32, .Elipse => 4u32 })
+        z.vec3(l.u)
+        z.f32(l.borde)
+        z.vec3(l.v)
+        z.f32(if l.suave { -l.transicion } else { l.transicion })
+    }
+}

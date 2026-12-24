@@ -1,0 +1,89 @@
+// Bodegón en una cocina. Todas las caras de la habitación están cerradas
+// salvo el hueco de la izquierda. No hay sol, emisores ni luz de relleno.
+namespace cortos.ruidos
+
+priv fn libro(mut e: motor.Escena, p: math.Vec3, a: f32, alto: f32, papel: u32, lomo: u32) {
+    let t = tras(p).mul(giro(a))
+    let folios = e.malla(motor.formas.caja(v(0.373, alto - 0.008, 0.273), 0.002, 2))
+    let carton = e.malla(motor.formas.caja(v(0.384, 0.0042, 0.282), 0.0016, 2))
+    let canto = e.malla(motor.formas.caja(v(0.012, alto, 0.281), 0.004, 2))
+    let _ = e.objeto(folios, papel, t.mul(tras(v(0.0, alto * 0.5, 0.0))))
+    let _ = e.objeto(carton, lomo, t.mul(tras(v(0.0, 0.0021, 0.0))))
+    let _ = e.objeto(carton, lomo, t.mul(tras(v(0.0, alto - 0.0021, 0.0))))
+    let _ = e.objeto(canto, lomo, t.mul(tras(v(-0.188, 0.5 * alto, 0.0))))
+}
+
+priv fn jarra(mut e: motor.Escena, p: math.Vec3, barro: u32, esmalte: u32) {
+    torno(mut e, p, [
+        xy(0.0, 0.0), xy(0.067, 0.0), xy(0.092, 0.004), xy(0.096, 0.019),
+        xy(0.154, 0.098), xy(0.166, 0.187), xy(0.145, 0.26), xy(0.085, 0.32),
+        xy(0.070, 0.363), xy(0.072, 0.428), xy(0.093, 0.468), xy(0.087, 0.478),
+        xy(0.078, 0.467), xy(0.062, 0.425), xy(0.060, 0.349), xy(0.048, 0.319), xy(0.0, 0.304)
+    ], barro)
+    let asa: Vec<math.Vec3> = []
+    for i in 0..=23 {
+        let a = i.to_f32() * 3.14159265 / 23.0
+        asa.push(p.add(v(0.108 + 0.108 * std.f32.sin(a) - 0.043 * std.f32.cos(a), 0.303 + 0.112 * std.f32.cos(a), 0.007)))
+    }
+    tubo(mut e, asa, 0.017, barro)
+    for (r, y, d) in [(0.088f32, 0.465f32, 0.006f32), (0.072, 0.419, 0.0021), (0.071, 0.409, 0.0017),
+        (0.165, 0.192, 0.0026), (0.166, 0.179, 0.0041), (0.165, 0.168, 0.0015)] {
+        aro(mut e, p.add(v(0.0, y, 0.0)), r, d, esmalte)
+    }
+}
+
+priv fn ventana(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo { cenit: v(7.7, 9.8, 13.3), horizonte: v(10.3, 10.1, 9.5), suelo: v(4.4, 3.6, 2.71) }
+    e.revelado.exposicion = 1.17
+    let yeso = color(mut e, v(0.734, 0.652, 0.511), 0.93)
+    let pared = color(mut e, v(0.09, 0.202, 0.19), 0.87)
+    let madera = tabla(mut e)
+    let marco = color(mut e, v(0.156, 0.07, 0.032), 0.68)
+    let crema = barniz(mut e, v(0.728, 0.595, 0.432), 0.41)
+    let azul = barniz(mut e, v(0.034, 0.081, 0.147), 0.4)
+    let teja = color(mut e, v(0.55, 0.119, 0.051), 0.62)
+    let papel = color(mut e, v(0.713, 0.579, 0.402), 0.9)
+    let tallo = color(mut e, v(0.049, 0.083, 0.011), 0.62)
+    let naranja = e.material(motor.Material { base: v(0.846, 0.178, 0.014), rugosidad: 0.436, relieve: 0.18, escala: 119.0 })
+    let pelota = e.malla(motor.formas.esfera(48, 24))
+    plano(mut e, v(0.0, 0.0, 1.05), 4.0, 5.95, madera)
+    plano(mut e, v(0.0, 2.43, 1.05), 4.0, 5.95, yeso)
+    caja(mut e, v(0.0, 1.21, 3.58), v(3.21, 2.56, 0.12), 0.002, yeso)
+    caja(mut e, v(0.0, 1.21, -1.14), v(3.21, 2.56, 0.12), 0.002, pared)
+    caja(mut e, v(1.476, 1.21, 1.17), v(0.124, 2.56, 4.92), 0.002, yeso)
+    // Hueco de 84 por 97 cm. El marco y el alféizar también tapan cielo.
+    for (z, largo) in [(-0.997f32, 0.506f32), (1.922, 3.652)] {
+        caja(mut e, v(-1.252, 1.21, z), v(0.198, 2.56, largo), 0.003, yeso)
+    }
+    for (y, alto) in [(0.38f32, 0.76f32), (2.12, 0.78)] {
+        caja(mut e, v(-1.252, y, -0.324), v(0.198, alto, 0.843), 0.003, yeso)
+    }
+    for z in [-0.74f32, 0.096, -0.34] {
+        caja(mut e, v(-1.231, 1.245, z), v(0.093, 0.974, 0.039), 0.002, marco)
+    }
+    caja(mut e, v(-1.201, 0.762, -0.324), v(0.31, 0.04, 0.97), 0.006, madera)
+    caja(mut e, v(-1.231, 1.342, -0.324), v(0.062, 0.037, 0.84), 0.004, marco)
+    caja(mut e, v(0.0, 0.968, -1.055), v(3.0, 0.054, 0.059), 0.005, marco)
+    for i in 0..13 {
+        caja(mut e, v(-1.08 + 0.21 * i.to_f32(), 0.49, -1.074), v(0.018, 0.96, 0.026), 0.004, pared)
+    }
+    for j in 0..6 {
+        caja(mut e, v(0.0, 0.71, -0.49 + j.to_f32() * 0.232), v(2.184, 0.056, 0.231), 0.003, madera)
+    }
+    jarra(mut e, v(-0.293, 0.738, -0.037), teja, crema)
+    cuenco(mut e, v(0.194, 0.738, 0.13), 0.206, azul)
+    aro(mut e, v(0.194, 0.867, 0.13), 0.203, 0.003, crema)
+    for (x, y, z) in [(0.116f32, 0.867f32, 0.149f32), (0.172, 0.876, 0.043), (0.263, 0.874, 0.14),
+        (0.195, 0.954, 0.117), (0.062, 0.808, 0.414), (-0.609, 0.808, 0.106)] {
+        bola(mut e, pelota, v(x, y, z), 0.07, naranja)
+        let _ = e.objeto(pelota, tallo, tras(v(x, y + 0.069, z)).mul(tam(v(0.009, 0.003, 0.007))))
+    }
+    libro(mut e, v(0.62, 0.738, -0.062), -0.217, 0.067, papel, teja)
+    libro(mut e, v(0.612, 0.805, -0.048), 0.117, 0.044, papel, azul)
+    cuenco(mut e, v(0.616, 0.849, -0.041), 0.124, crema)
+    let ojo = v(0.586, 1.298, 2.218)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(-0.055, 0.97, 0.012), fov: 23.2, lente: 0.008, foco: ojo.distance(v(0.0, 0.925, 0.19)) },
+        viaje: v(0.124, 0.017, -0.024), mira: v(-0.014, 0.0, 0.0)
+    }
+}

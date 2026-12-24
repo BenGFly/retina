@@ -45,15 +45,16 @@ bool paseo(inout vec3 p, inout vec3 ng, inout vec3 ns, inout vec3 T, vec3 A, vec
   A = clamp(A, 0.001, .999); vec3 k4 = sqrt(sqrt(A));
   vec3 al = min(mix(1.8260523782 * pow(atan(4.98511194385 * A), vec3(1.09686102424)), .496310210422 * pow(atan(4.23190299701 * A), vec3(2.40602999408)), k4), .999999);
   vec3 st = 1. / max(radio, vec3(1e-5)), ss = st * al, w = vec3(1.);
-  vec3 o = aparta(p, -ng), d = base(-ns) * coseno(vec2(azar(), azar()));
+  vec3 o = aparta(p, -ng), d = base(-ns) * coseno(azar2());
   if (dot(d, ng) >= 0.) d = reflect(d, ng);
   for (int k = 0; k < 160; k++) {
-    vec3 pr = w * T; pr /= max(pr.x + pr.y + pr.z, 1e-20); float e = azar(); int c = e < pr.x ? 0 : e < pr.x + pr.y ? 1 : 2;
-    float t = -log(1. - azar()) / st[c];
+    vec3 pr = w * T; pr /= max(pr.x + pr.y + pr.z, 1e-20); float e = k == 0 ? azar1() : azar(); int c = e < pr.x ? 0 : e < pr.x + pr.y ? 1 : 2;
+    float t = -log(1. - (k == 0 ? azar1() : azar())) / st[c];
     rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, 0x02, o, 0., d, t); while (rayQueryProceedEXT(q)) {}
     if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
       t = rayQueryGetIntersectionTEXT(q, true); vec3 tr = exp(-st * t); w *= tr / max(dot(pr, tr), 1e-20);
       T *= w; salida_paseo(q, d, fino, p, ng, ns);
+      if (CON_FOTONES && pc.fotones != 0ul) { float area; g_celda_salida = celda_foton(q, area); }
       return true;
     }
     vec3 tr = exp(-st * t); w *= ss * tr / max(dot(pr, st * tr), 1e-20); o += d * t;

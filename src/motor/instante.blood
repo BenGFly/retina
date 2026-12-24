@@ -8,8 +8,8 @@ priv fn escribe_material(mut z: motor.nativo.Zona, entrada: Material) needs { st
     z.f32(m.rugosidad)
     z.vec3(m.emision)
     z.f32(m.metal)
-    z.vec3(m.alcance)
-    z.f32(m.translucido)
+    z.vec3(if m.hoja > 0.0 { m.hoja_color } else { m.alcance })
+    z.f32(if m.hoja > 0.0 { m.hoja } else { m.translucido })
     z.vec3(m.base2)
     z.f32(m.cristal)
     z.f32(m.ior)
@@ -22,6 +22,8 @@ priv fn escribe_material(mut z: motor.nativo.Zona, entrada: Material) needs { st
     if m.sin_sombra { marcas = marcas | 4 }
     if m.con_texturas() { marcas = marcas | 8 }
     if m.usa_alfa() { marcas = marcas | 16 }
+    if m.hoja > 0.0 { marcas = marcas | 32 }
+    if m.hoja_independiente { marcas = marcas | 64 }
     z.u32(marcas)
     z.f32(m.a_la_vista)
     z.vec3(m.tela)
@@ -115,12 +117,13 @@ priv fn escribe_faroles(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32
     n
 }
 
-/// Escribe la lista de triángulos que dan luz. Devuelve cuántos son y dónde empieza cada objeto.
+/// Escribe la lista de triángulos que dan luz y, detrás, los tramos en que se divide. Devuelve cuántos son y dónde empieza cada objeto.
 priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32>) -> u32 needs { std.Unsafe } {
     let suma: f64 = 0.0
     let n: u64 = 0
     // Primera vuelta: cuánta luz da cada triángulo
     let fuerza: Vec<f32> = []
+    let grupos: Vec<u64> = []
     for o in e.objetos {
         let m = e.materiales[o.material.to_u64()]
         let l = luminancia(m.emision)
@@ -139,6 +142,7 @@ priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32>)
             suma += f.to_f64()
         }
         n += malla.n_triangulos()
+        grupos.push(malla.n_triangulos())
     }
     if n == 0 || suma <= 0.0 { return 0 }
     let acum: f64 = 0.0
@@ -178,6 +182,9 @@ priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32>)
             z.f32(if i == n { 2.0 } else { acum.to_f32() })
         }
     }
+    let desde = tramos_de(grupos)
+    for t in desde { z.u32(t) }
+    for x in antes_de(desde, fuerza, suma) { z.f32(x) }
     n.to_u32()
 }
 
@@ -206,28 +213,63 @@ priv fn escribe_humo(mut z: motor.nativo.Zona, h: Humo) needs { std.Unsafe } {
 /// Hacia dónde quedan la derecha y lo alto de la imagen.
 priv fn ejes_de(c: Camara) -> (math.Vec3, math.Vec3) {
     let frente = c.mira.sub(c.ojo).normalize_or_zero()
-    let lado = frente.cross(math.Vec3.Y).normalize_or_zero()
+    let lado = lado_camara(frente)
     let alto = lado.cross(frente)
     let cg = std.f32.cos(c.giro)
     let sg = std.f32.sin(c.giro)
     (lado.scale(cg).add(alto.scale(sg)), alto.scale(cg).sub(lado.scale(sg)))
 }
 
+priv fn camara_igual(a: Camara, b: Camara) -> bool {
+    a.ojo.x == b.ojo.x && a.ojo.y == b.ojo.y && a.ojo.z == b.ojo.z
+        && a.mira.x == b.mira.x && a.mira.y == b.mira.y && a.mira.z == b.mira.z
+        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco
+}
+
+priv fn escribe_cam_mov(mut z: motor.nativo.Zona, c0: Camara, c1: Camara) needs { std.Unsafe } {
+    let f0 = c0.mira.sub(c0.ojo).normalize_or_zero()
+    let (l0, a0) = ejes_de(c0)
+    let q0 = quat_de_ejes(l0, a0, f0.scale(-1.0))
+    let f1 = c1.mira.sub(c1.ojo).normalize_or_zero()
+    let (l1, a1) = ejes_de(c1)
+    let q1 = q0.mismo_lado(quat_de_ejes(l1, a1, f1.scale(-1.0)))
+    let ini = z.uso
+    z.vec3(c0.ojo)
+    z.f32(c0.lente)
+    z.vec3(c1.ojo)
+    z.f32(c1.lente)
+    z.f32(q0.x); z.f32(q0.y); z.f32(q0.z); z.f32(q0.w)
+    z.f32(q1.x); z.f32(q1.y); z.f32(q1.z); z.f32(q1.w)
+    z.f32(std.f32.tan(c0.fov * 0.5 * 0.017453292))
+    z.f32(std.f32.tan(c1.fov * 0.5 * 0.017453292))
+    z.f32(if c0.foco > 0.0 { c0.foco } else { c0.mira.distance(c0.ojo) })
+    z.f32(if c1.foco > 0.0 { c1.foco } else { c1.mira.distance(c1.ojo) })
+    assert z.uso == ini + 80
+}
+
 /// Deja en el búfer de subida todo lo que cambia en un instante.
-priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, tiempo: f32) -> u32 needs { std.Unsafe } fails { motor.gpu.Error } {
+priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, tiempo: f32, cam_mov: Option<(Camara, Camara)> = .None) -> u32 needs { std.Unsafe } fails { motor.gpu.Error } {
     let base = r.subida.mapa
     let dir = r.escena.dir
-    if e.humos.len() * 96 > r.r.luces - r.r.humos {
+    if e.humos.len() * 96 > r.r.cam_mov - r.r.humos {
         fail motor.gpu.Error { donde: "reserva los humos antes de Render.nuevo", codigo: 0 }
     }
     if (r.r.opciones & HUMO) == 0 && e.bruma.densidad != 0.0 {
         fail motor.gpu.Error { donde: "activa la bruma antes de Render.nuevo", codigo: 0 }
     }
     let inicio: Vec<i32> = []
-    let zl = motor.nativo.Zona { base: base + r.r.luces, uso: 0, tam: MAX_LUCES * 72 }
+    let zl = motor.nativo.Zona { base: base + r.r.luces, uso: 0, tam: MAX_LUCES * 72 + TAM_TRAMOS }
     let n_luces = escribe_luces(mut zl, e, mut inicio)
     let zq = motor.nativo.Zona { base: base + TAM_TOMA, uso: 0, tam: r.r.vk - TAM_TOMA }
     let n_faroles = if (r.r.opciones & FAROLES) != 0 { escribe_faroles(mut zq, e, mut inicio) } else { 0u32 }
+    if e.lamparas.len() > 0 {
+        if (r.r.opciones & LAMPARAS) == 0 { fail motor.gpu.Error { donde: "reserva las lámparas antes de Render.nuevo", codigo: 0 } }
+        escribe_lamparas(mut zq, e.lamparas)?
+    }
+    if zq.uso + r.filtro.len() * 4 > zq.tam {
+        fail motor.gpu.Error { donde: "no cabe el filtro tras las lámparas", codigo: 0 }
+    }
+    for x in r.filtro { zq.f32(x) }
 
     let zm = motor.nativo.Zona { base: base + r.r.mats, uso: 0, tam: r.r.huesos - r.r.mats }
     for m in e.materiales {
@@ -263,7 +305,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     let zi = motor.nativo.Zona { base: base + r.r.insts, uso: 0, tam: r.r.mats - r.r.insts }
     let zh = motor.nativo.Zona { base: base + r.r.huesos, uso: 0, tam: r.r.formas - r.r.huesos }
     let zf = motor.nativo.Zona { base: base + r.r.formas, uso: 0, tam: r.r.humos - r.r.formas }
-    let zs = motor.nativo.Zona { base: base + r.r.humos, uso: 0, tam: r.r.luces - r.r.humos }
+    let zs = motor.nativo.Zona { base: base + r.r.humos, uso: 0, tam: r.r.cam_mov - r.r.humos }
     for h in e.humos { escribe_humo(mut zs, h) }
     for i in 0..e.objetos.len() {
         let g = r.objetos[i]
@@ -323,7 +365,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     z.vec3(alto)
     z.f32(std.f32.tan(c.fov * 0.5 * 0.017453292))
     z.vec3(frente)
-    z.f32(0.0)
+    z.u32(e.lamparas.len().to_u32())
     z.u32(r.a.ancho)
     z.u32(r.a.alto)
     z.u32(trozo * r.a.muestras)
@@ -341,7 +383,8 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     z.vec3(e.cielo.luz_sol)
     z.f32(e.cielo.estrellas)
     z.vec3(e.cielo.cenit)
-    z.f32(e.cielo.curva)
+    // La foto y el degradado del cielo se excluyen. Comparten este campo.
+    z.f32(if r.panorama != 0 { e.panorama.desplazamiento } else { e.cielo.curva })
     z.vec3(e.cielo.horizonte)
     z.u32(e.panorama.ancho)
     z.vec3(e.cielo.suelo)
@@ -360,5 +403,21 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     z.f32(0.18 / std.f32.max(e.revelado.exposicion, 0.0001))
     z.f32(r.a.fallo)
     assert z.uso == 320
+    let dir_cam_mov: u64 = 0
+    if cam_mov is .Some((c0, c1)) {
+        if !camara_igual(c0, c1) {
+            let zc = motor.nativo.Zona { base: base + r.r.cam_mov, uso: 0, tam: 80 }
+            escribe_cam_mov(mut zc, c0, c1)
+            dir_cam_mov = dir + r.r.cam_mov
+        }
+    }
+    z.u64(dir_cam_mov)
+    z.u32(0)
+    z.u32(0)
+    assert z.uso == 336
+    if r.a.causticas > 0 {
+        let cristales = motor.nativo.Zona { base: base + r.r.cam_mov + 80, uso: 0, tam: r.r.luces - r.r.cam_mov - 80 }
+        r.n_cristales = escribe_cristales(mut cristales, e)
+    }
     n_luces
 }

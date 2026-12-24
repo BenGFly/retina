@@ -1,0 +1,109 @@
+// Figuras y materiales compartidos. Cada escena elige su propia luz.
+namespace cortos.ruidos
+
+priv const VUELTA: f32 = 6.283185307
+
+priv fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+priv fn xy(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
+priv fn circular(a: f32) -> math.Vec3 { v(std.f32.cos(a), 0.0, std.f32.sin(a)) }
+priv fn tras(p: math.Vec3) -> math.Transform { math.Transform.from_translation(p) }
+priv fn tam(p: math.Vec3) -> math.Transform { math.Transform.from_scale(p) }
+priv fn giro(a: f32) -> math.Transform { math.Transform.from_rotation_y(a) }
+
+priv fn azar(mut s: u32) -> f32 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    (s >> 8).to_f32() / 16777216.0
+}
+
+priv fn color(mut e: motor.Escena, c: math.Vec3, r: f32) -> u32 {
+    e.material(motor.Material { base: c, rugosidad: r })
+}
+
+priv fn metal(mut e: motor.Escena, c: math.Vec3, r: f32) -> u32 {
+    e.material(motor.Material { base: c, metal: 1.0, rugosidad: r })
+}
+
+priv fn barniz(mut e: motor.Escena, c: math.Vec3, r: f32) -> u32 {
+    e.material(motor.Material { base: c, rugosidad: r, barniz: 0.61, barniz_rugosidad: 0.145 })
+}
+
+priv fn luz(mut e: motor.Escena, c: math.Vec3) -> u32 {
+    e.material(motor.Material { base: math.Vec3.ZERO, emision: c })
+}
+
+priv fn tabla(mut e: motor.Escena) -> u32 {
+    e.material(motor.Material {
+        base: v(0.147, 0.055, 0.019), base2: v(0.437, 0.21, 0.078), patron: .Madera,
+        rugosidad: 0.46, relieve: 0.145, escala: 1.74, barniz: 0.26, barniz_rugosidad: 0.37
+    })
+}
+
+priv fn caja(mut e: motor.Escena, p: math.Vec3, lados: math.Vec3, r: f32, mat: u32) {
+    let m = e.malla(motor.formas.caja(lados, r, if r > 0.004 { 3u32 } else { 1 }))
+    let _ = e.objeto(m, mat, tras(p))
+}
+
+priv fn plano(mut e: motor.Escena, p: math.Vec3, ancho: f32, fondo: f32, mat: u32) {
+    let m = e.malla(motor.formas.suelo(ancho, fondo))
+    let _ = e.objeto(m, mat, tras(p))
+}
+
+priv fn panel(mut e: motor.Escena, p: math.Vec3, foco: math.Vec3, ancho: f32, alto: f32, mat: u32) {
+    let m = e.malla(motor.formas.suelo(ancho, alto))
+    let frente = foco.sub(p).normalize_or_zero()
+    let x = math.Vec3.Y.cross(frente).normalize_or_zero()
+    let _ = e.objeto(m, mat, math.Transform.from_cols(x, frente, x.cross(frente), p))
+}
+
+priv fn bola(mut e: motor.Escena, m: u64, p: math.Vec3, r: f32, mat: u32) {
+    let _ = e.objeto(m, mat, tras(p).mul(tam(math.Vec3.splat(r))))
+}
+
+priv fn tubo(mut e: motor.Escena, puntos: Vec<math.Vec3>, r: f32, mat: u32) {
+    let m = e.malla(motor.formas.tubo(puntos, 9, { _t => r }))
+    let _ = e.objeto(m, mat, math.Transform.IDENTITY)
+}
+
+priv fn torno(mut e: motor.Escena, p: math.Vec3, perfil: Vec<math.Vec2>, mat: u32) {
+    let m = e.malla(motor.formas.torno(motor.formas.curva(perfil, 5), 80))
+    let _ = e.objeto(m, mat, tras(p))
+}
+
+priv fn aro(mut e: motor.Escena, p: math.Vec3, r: f32, ancho: f32, mat: u32) {
+    let perfil: Vec<math.Vec2> = []
+    for i in 0..=10 {
+        let a = VUELTA * i.to_f32() / 10.0
+        perfil.push(xy(r + ancho * std.f32.cos(a), ancho * std.f32.sin(a)))
+    }
+    let m = e.malla(motor.formas.torno(perfil, 88))
+    let _ = e.objeto(m, mat, tras(p))
+}
+
+priv fn cara(mut m: motor.Malla, a: u32, b: u32, c: u32) {
+    m.indices.push(a)
+    m.indices.push(b)
+    m.indices.push(c)
+}
+
+priv fn tinte(c: math.Vec3) -> f32 {
+    let r = (255.0 * std.f32.sqrt(std.num.clamp(c.x, 0.0, 1.0)) + 0.5).to_u32()
+    let g = (255.0 * std.f32.sqrt(std.num.clamp(c.y, 0.0, 1.0)) + 0.5).to_u32()
+    let b = (255.0 * std.f32.sqrt(std.num.clamp(c.z, 0.0, 1.0)) + 0.5).to_u32()
+    (r | (g << 8) | (b << 16)).to_f32()
+}
+
+priv fn cuenco(mut e: motor.Escena, p: math.Vec3, r: f32, mat: u32) {
+    let perfil: Vec<math.Vec2> = [
+        xy(0.0, 0.0), xy(0.31, 0.0), xy(0.42, 0.018), xy(0.47, 0.081),
+        xy(0.67, 0.17), xy(0.921, 0.408), xy(1.0, 0.62), xy(0.951, 0.645),
+        xy(0.85, 0.43), xy(0.63, 0.236), xy(0.37, 0.158), xy(0.0, 0.148)
+    ]
+    let m = e.malla(motor.formas.torno(motor.formas.curva(perfil, 6), 96))
+    let _ = e.objeto(m, mat, tras(p).mul(tam(math.Vec3.splat(r))))
+}
+
+priv fn fondo(mut e: motor.Escena, c: math.Vec3) {
+    e.cielo = motor.Cielo { cenit: c, horizonte: c, suelo: c }
+}

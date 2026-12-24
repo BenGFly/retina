@@ -33,6 +33,7 @@ priv const ST_TUBERIA_RAYOS_PROPIEDADES: u32 = 1000347001
 priv struct Equipo {
     camino: Camino = .Calculo
     barridas: bool = false
+    indirecto: bool = false
     asa: u64 = 0
     base: u64 = 0
     paso: u64 = 0
@@ -85,6 +86,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     std.ffi.MutPtr.from_raw<u64>(q + 8).write(rt)
     let _ = motor.nativo.Llama.a2(coge(gipa, inst, "vkGetPhysicalDeviceFeatures2", mut z)?, fis, q)
     let barridas = nv != 0 && motor.nativo.lee_u32(nv + 20) != 0 && motor.nativo.lee_u32(m5 + 16) != 0
+    let indirecto = motor.nativo.lee_u32(rt + 28) != 0
     if pedido == .Calculo || motor.nativo.lee_u32(rt + 16) == 0 {
         return Equipo { camino: elige_camino(pedido, false, false)?, barridas }
     }
@@ -112,7 +114,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         fail Error { donde: "la gráfica no da los límites de la tabla de rayos. Usa calculo", codigo: 0 }
     }
     let paso = (asa + unidad - 1) / unidad * unidad
-    Equipo { camino, barridas, asa, base, paso, maximo }
+    Equipo { camino, barridas, indirecto, asa, base, paso, maximo }
 }
 
 pub fn Gpu.comprueba_tamano(g: Gpu, ancho: u32, alto: u32) fails { Error } {

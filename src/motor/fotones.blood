@@ -1,0 +1,107 @@
+// En cada instante se mandan fotones a los cristales de la escena. El mapa se
+// vuelve a llenar desde cero, también al renderizar un fotograma suelto.
+namespace motor
+
+@derive(Copy)
+priv struct Causticas {
+    programa: motor.gpu.Tuberia
+    mapa: motor.gpu.Bufer
+}
+
+/// Un índice por lista, como en fotones.glsl.
+priv const CABEZAS_FOTONES: u64 = 524_288 * 4
+
+priv fn cristal_macizo(e: Escena, o: Objeto) -> bool {
+    let m = e.materiales[o.material.to_u64()]
+    let g = e.mallas[o.malla]
+    m.cristal >= 1.0 && !m.transparente() && g.mats.len() == 0 && g.n_triangulos() != 0
+}
+
+priv fn usa_fotones(e: Escena, a: Ajustes) -> bool {
+    if a.causticas == 0 || a.exacto { return false }
+    for o in e.objetos { if cristal_macizo(e, o) { return true } }
+    false
+}
+
+/// Se reparte por tamaño lineal aproximado. Usar el área dejaría casi sin
+/// fotones las gotas pequeñas que hay encima de un estanque grande.
+/// Esta medida solo afecta al sorteo. El shader calcula el área real.
+priv fn tamano_cristal(m: Malla, t: math.Transform) -> f32 {
+    let n = m.n_vertices()
+    let a = t.transform_point3(m.punto(0))
+    let largo = 1.0e-6f32
+    for i in 1..25 {
+        let b = t.transform_point3(m.punto(i * (n - 1) / 24))
+        largo = std.f32.max(largo, b.distance(a))
+    }
+    largo
+}
+
+priv fn escribe_cristales(mut z: motor.nativo.Zona, e: Escena) -> u32 needs { std.Unsafe } {
+    let suma = 0.0f32
+    let n = 0u32
+    for i in 0..e.objetos.len() {
+        let o = e.objetos[i]
+        if !o.visible || !cristal_macizo(e, o) { continue }
+        let m = e.mallas[o.malla]
+        let peso = tamano_cristal(m, o.t)
+        suma += peso
+        z.u32(i.to_u32())
+        z.u32(m.n_triangulos().to_u32())
+        z.f32(peso)
+        z.f32(suma)
+        n += 1
+    }
+    n
+}
+
+/// Se borran solo las cabezas de las listas. Cada fotón tiene su propio sitio.
+priv fn lanza_fotones(mut r: Render) -> u64 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    if r.n_cristales == 0 { return 0 }
+    if r.causticas is .Some(c) {
+        let d: Vec<u32> = Vec.with_capacity(11)
+        par(mut d, r.escena.dir)
+        par(mut d, c.mapa.dir)
+        par(mut d, r.escena.dir + r.r.vk)
+        par(mut d, r.escena.dir + r.r.cam_mov + 80)
+        d.push(r.n_cristales)
+        d.push(r.a.causticas)
+        d.push(r.a.semilla)
+        r.g.rellena(c.mapa, 0, CABEZAS_FOTONES, 0)
+        r.g.barrera()
+        r.g.vincula(r.banco)
+        r.g.despacha(c.programa, d, (r.a.causticas + 63) / 64, 1)
+        r.g.barrera()
+        return c.mapa.dir
+    }
+    0
+}
+
+test "los fotones solo se lanzan si se piden, fuera del modo exacto y con cristal macizo" {
+    let e = Escena.nueva()
+    let a = Ajustes { causticas: 65536 }
+    assert !usa_fotones(e, a)
+    let m = e.material(Material { cristal: 1.0 })
+    let k = e.malla(motor.formas.esfera(8, 4))
+    let _ = e.objeto(k, m, math.Transform.IDENTITY)
+    assert usa_fotones(e, a) && !usa_fotones(e, Ajustes {})
+    assert !usa_fotones(e, Ajustes { exacto: true, ..a })
+    e.materiales[m.to_u64()].fino = true
+    assert !usa_fotones(e, a)
+    e.materiales[m.to_u64()].fino = false
+    e.materiales[m.to_u64()].sin_sombra = true
+    assert !usa_fotones(e, a)
+}
+
+test "la clave del crudo distingue el programa de fotones y la cantidad por instante" {
+    let e = Escena.nueva()
+    let spv = Shaders { trazador: [1], piel: [], movimiento: [], revelado: [], estabiliza: [] }
+    let sin = claves_de(e, spv, 0).escena.valor
+    let con = claves_de(e, spv, FOTONES)
+    assert sin != con.escena.valor
+    spv.fotones.push(1)
+    assert sin == claves_de(e, spv, 0).escena.valor
+    assert con.escena.valor != claves_de(e, spv, FOTONES).escena.valor
+    let a = Ajustes { causticas: 65536 }
+    assert clave_para(con, a, 1, false).valor != clave_para(con, Ajustes { causticas: 65537, ..a }, 1, false).valor
+}

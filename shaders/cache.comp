@@ -1,0 +1,13 @@
+#version 460
+// Al acabar cada instante, lo apuntado en la caché de luz pasa a lo que se puede leer (cache.glsl).
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+#include "cache.glsl"
+layout(local_size_x = 256) in;
+layout(push_constant, scalar) uniform P { uint64_t sitio; } pc;
+
+void main() {
+  CacheLuz c = CacheLuz(pc.sitio); uint i = 4u * gl_GlobalInvocationID.x, n = c.suma[i + 3u]; if (n == 0u) return;
+  for (uint k = 0u; k < 3u; k++) { c.luz[i + k] += float(c.suma[i + k]) / CACHE_ESCALA; c.suma[i + k] = 0u; }
+  c.luz[i + 3u] += float(n); c.suma[i + 3u] = 0u;
+}

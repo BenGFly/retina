@@ -56,10 +56,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     l.pre_albedo = motor.nativo.Llama.r2(filtro_f, disp, rt)
     let _ = motor.nativo.Llama.a9(pon, l.pre_albedo, albedo, mem, 3, w, h, plano, 0, 0)
     let _ = motor.nativo.Llama.a9(pon, l.pre_albedo, output, mem, 3, w, h, plano, 0, 0)
+    // Al color y a las normales les basta la calidad media: el error final es el mismo y se ahorra un tercio del tiempo de limpiar
+    let _ = motor.nativo.Llama.a3(int_f, l.pre_albedo, calidad, 5)
     let _ = motor.nativo.Llama.a1(listo, l.pre_albedo)
     l.pre_normal = motor.nativo.Llama.r2(filtro_f, disp, rt)
     let _ = motor.nativo.Llama.a9(pon, l.pre_normal, normal, mem, 3, w, h, plano * 2, 0, 0)
     let _ = motor.nativo.Llama.a9(pon, l.pre_normal, output, mem, 3, w, h, plano * 2, 0, 0)
+    let _ = motor.nativo.Llama.a3(int_f, l.pre_normal, calidad, 5)
     let _ = motor.nativo.Llama.a1(listo, l.pre_normal)
     l.filtro = motor.nativo.Llama.r2(filtro_f, disp, rt)
     let _ = motor.nativo.Llama.a9(pon, l.filtro, color, mem, 3, w, h, 0, 0, 0)
@@ -76,8 +79,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 
 /// Limpia la imagen. Devuelve el control cuando el resultado ya está en la gráfica.
 pub fn Limpiador.pasa(l: Limpiador) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
+    l.pasa_auxiliares()?
+    l.pasa_luz()?
+}
+
+/// Limpia el albedo y las normales en su sitio.
+pub fn Limpiador.pasa_auxiliares(l: Limpiador) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
     let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_albedo)
     let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_normal)
+    mira(l, "limpiar los auxiliares")?
+}
+
+/// Limpia la luz con los auxiliares ya limpios.
+pub fn Limpiador.pasa_luz(l: Limpiador) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
     let _ = motor.nativo.Llama.a1(l.ejecuta, l.filtro)
     mira(l, "limpiar")?
 }

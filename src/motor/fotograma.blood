@@ -52,6 +52,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let subidas: [motor.gpu.Bufer; 2] = [r.subida, r.subida2]
     let clave = Clave {}
     let archiva = r.claves is .Some(_) && !(que is .Nuevo(_))
+    let cam_prev: Option<Camara> = .None
     for k in 0..r.a.trozos {
         let ranura = (k & 1).to_u64()
         if k >= 2 {
@@ -60,13 +61,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
         r.subida = subidas[ranura]
         let t = segundo_de(r.a, n, k)
+        let (cam_mov, sig_cam) = camara_tramo(r.a, mut e, n, k, cam_prev, pose)
+        cam_prev = sig_cam
         let hueco: Option<u64> = .None
         if r.estable.radio > 0 && k == r.a.trozos / 2 {
             hueco = .Some(n.to_u64() % (2 * r.estable.radio + 1))
             escribe_vecinas(r, mut e, n, t, pose)
         }
         pose(t, mut e)
-        luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t) catch { err => {
+        luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t, cam_mov) catch { err => {
             // Si se corrige la escena y se vuelve a intentar, las dos subidas
             // deben seguir separadas y el envío anterior ha de estar retirado.
             r.subida = subidas[0]
@@ -114,6 +117,27 @@ priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mu
 }
 
 priv fn semilla_de(a: Ajustes, n: u32) -> u32 { if a.semilla_fija { 0 } else { n + a.semilla * 65536 } }
+
+/// En qué segundo cae el borde `borde` (0..trozos) del obturador del fotograma `n`.
+priv fn borde_de(a: Ajustes, n: u32, borde: u32) -> f32 {
+    let dentro = borde.to_f32() / a.trozos.to_f32() * a.obturador
+    (n.to_f32() + dentro) / a.fps
+}
+
+/// Cámara al inicio y al final del tramo `k`. Si el obturador es cero o la cámara no se mueve, devuelve `.None`.
+priv fn camara_tramo(a: Ajustes, mut e: Escena, n: u32, k: u32, prev: Option<Camara>, pose: (f32, mut Escena) -> ()) -> (Option<(Camara, Camara)>, Option<Camara>) {
+    if a.obturador <= 0.0 { return (.None, .None) }
+    let c0 = match prev {
+        .Some(c) => c
+        .None => {
+            pose(borde_de(a, n, k), mut e)
+            e.camara
+        }
+    }
+    pose(borde_de(a, n, k + 1), mut e)
+    let c1 = e.camara
+    if camara_igual(c0, c1) { (.None, .Some(c1)) } else { (.Some((c0, c1)), .Some(c1)) }
+}
 
 /// En qué segundo cae el instante `k` del fotograma `n`.
 priv fn segundo_de(a: Ajustes, n: u32, k: u32) -> f32 {

@@ -175,7 +175,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.g.copia(r.crudos[c].planos, b, px * 36)
     if pasos {
         let h = n.to_u64() % (2 * r.estable.radio + 1)
-        r.g.copia_entre(r.estable.huecos[h], px * 16, b, px * 36, px * 20)
+        r.g.copia_entre(r.estable.huecos[h], px * EN_PASOS, b, px * 36, px * 20)
     }
     r.g.barrera()
     r.g.lanza()?
@@ -239,7 +239,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.g.copia(b, r.crudos[c].planos, px * 36)
     if pasos {
         r.g.copia(b, r.planos, px * 36)
-        r.g.copia_entre(b, px * 36, r.estable.huecos[h], px * 16, px * 20)
+        r.g.copia_entre(b, px * 36, r.estable.huecos[h], px * EN_PASOS, px * 20)
     }
     r.g.barrera()
     r.g.lanza()?
@@ -264,14 +264,17 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { E
     let b = lee_crudo(r, n, ruta)?
     let f = b.ficha
     let clave = Clave {}
+    let cam_prev: Option<Camara> = .None
     for k in 0..r.a.trozos {
         let t = segundo_de(r.a, n, k)
+        let (cam_mov, sig_cam) = camara_tramo(r.a, mut e, n, k, cam_prev, pose)
+        cam_prev = sig_cam
         if r.estable.radio > 0 && k == r.a.trozos / 2 {
             escribe_vecinas(r, mut e, n, t, pose)
             if f.vecinas != clave_movimiento(r) { fail ErrorCrudo { que: "en $ruta no coincide la clave de movimiento de los vecinos de $n" } }
         }
         pose(t, mut e)
-        let luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t)?
+        let luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t, cam_mov)?
         suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces)
     }
     if f.dinamica != clave.valor { fail ErrorCrudo { que: "en $ruta no coincide la clave de escena para $n. Comprueba la cámara, los materiales, las luces y la postura" } }

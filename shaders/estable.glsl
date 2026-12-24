@@ -1,12 +1,11 @@
 // Lo que se guarda de cada fotograma para juntarlo con sus vecinos. Lo comparten movimiento.comp y estabiliza.comp.
-// Dónde estaba y dónde estará el punto (en píxeles), a qué profundidad, profundidad y objeto de ahora, y cuánto gira la superficie
+// Dónde estaba y dónde estará el punto (en píxeles), a qué profundidad, profundidad y objeto de ahora, y giro (0..15) + deslizamiento (16..31)
 struct Paso { uint antes, despues, espera, sitio, giro; };
 const uint BRILLA = 0x8000u;   // marca que acompaña al número de objeto
 const uint PELO = 0x7FFFu;     // todas las hebras son el mismo objeto: un rayo por píxel cae en una distinta cada vez, a menudo de otro tono y otra malla
 layout(buffer_reference, scalar) buffer Pasos { Paso d[]; };
-// Cada hueco guarda tres planos seguidos: luz (8 bytes por píxel), color (8) y pasos (20). Los pasos van al final porque son los
-// únicos que se conforman con estar alineados a 4 bytes: con un número impar de píxeles, detrás de ellos no cabe nada de 8.
-uint64_t en_pasos(uint64_t hueco, uvec2 res) { return hueco + 16ul * uint64_t(res.x) * uint64_t(res.y); }
+// Cada hueco guarda tres planos seguidos de 4 B por píxel: luz (RGB9E5), color (RGB9E5) y pasos (20 B) = 28 B por píxel.
+uint64_t en_pasos(uint64_t hueco, uvec2 res) { return hueco + 8ul * uint64_t(res.x) * uint64_t(res.y); }
 struct CamaraG { vec3 ojo; float tan_fov; vec3 x; float _a; vec3 y; float _b; vec3 z; float _c; };
 layout(buffer_reference, scalar) readonly buffer Camaras { CamaraG d[2]; };
 struct Postura { vec4 a, b, c; uint64_t verts, _libre; };

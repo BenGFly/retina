@@ -90,3 +90,9 @@ pub fn Gpu.copia_entre(mut g: Gpu, de: Bufer, inicio: u64, a: Bufer, destino: u6
     g.z.u64(tam)
     let _ = motor.nativo.Llama.a5(g.f.copia, g.orden, de.id, a.id, 1, r)
 }
+
+/// Rellena un tramo del búfer (múltiplo de 4 bytes) con la palabra `valor`.
+pub fn Gpu.rellena(g: Gpu, b: Bufer, desde: u64, tam: u64, valor: u32) needs { motor.nativo.Llama } {
+    assert desde % 4 == 0 && tam % 4 == 0 && desde <= b.tam && tam <= b.tam - desde
+    let _ = motor.nativo.Llama.a5(g.f.rellena, g.orden, b.id, desde, tam, valor.to_u64())
+}

@@ -29,7 +29,7 @@ priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, 
 priv fn envia_instante(mut r: Render, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     if trozo == 0 { r.g.empieza()? } else { r.g.empieza_tras()? }
-    let copia_tam = mult(r.r.luces + n_luces.to_u64() * 72, 16)
+    let copia_tam = mult(r.r.luces + n_luces.to_u64() * 72 + TAM_TRAMOS, 16)
     r.g.copia(r.subida, r.escena, copia_tam)
     r.g.barrera()
     let taller = mult(r.taller.dir, 256)
@@ -87,9 +87,122 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     d.push(z.x0)
     d.push(z.y0)
+    let ruleta: u64 = if r.ruleta is .Some(_) { r.empeno.dir } else { 0 }
+    let guia: u64 = if r.guia is .Some(_) { r.zonas.dir } else { 0 }
+    let cache: u64 = if r.cache is .Some(_) { r.sitios.dir } else { 0 }
+    if trozo == 0 && (ruleta != 0 || guia != 0 || cache != 0) {
+        if ruleta != 0 { r.g.rellena(r.empeno, 0, r.empeno.tam / 4 * 4, 0) }
+        if guia != 0 { r.g.rellena(r.zonas, 0, r.zonas.tam / 4 * 4, 0) }
+        if cache != 0 { r.g.rellena(r.sitios, 0, r.sitios.tam / 4 * 4, 0) }
+        r.g.barrera()
+    }
     if z.x1 > z.x0 {
-        r.g.vincula(r.banco)
-        r.g.traza(r.trazador, d, z.x1 - z.x0, z.y1 - z.y0)
+        let fotones = lanza_fotones(mut r)
+        let zw = z.x1 - z.x0
+        let zh = z.y1 - z.y0
+        if r.repartidor is .Some(rep) && r.a.reparto > 1 {
+            let calculo: u32 = if r.g.camino == .Calculo { 1 } else { 0 }
+            let cab_y: u32 = if calculo == 1 { 1 } else { 4 }
+            let tope = std.num.min(std.num.max(r.a.reparto, r.a.cristal), 16)
+            if trozo > 0 {
+                // Cabecera de cola_a: {0, 4, 1, 0} en rayos o {0, 1, 1, 0} en cálculo (4 rangos disjuntos)
+                r.g.rellena(r.cola_reparto, 0, 4, 0)
+                r.g.rellena(r.cola_reparto, 4, 4, cab_y)
+                r.g.rellena(r.cola_reparto, 8, 4, 1)
+                r.g.rellena(r.cola_reparto, 12, 4, 0)
+                r.g.barrera()
+            }
+            par(mut d, 0)
+            par(mut d, r.cola_reparto.dir)
+            d.push(0); d.push(r.a.cache)
+            par(mut d, ruleta)
+            par(mut d, guia)
+            par(mut d, cache)
+            if fotones != 0 { par(mut d, fotones); d.push(r.a.causticas) }
+            r.g.vincula(r.banco)
+            r.g.traza(r.trazador, d, zw, zh)
+            r.g.barrera()
+            if trozo > 0 {
+                for ronda in 1u32..tope {
+                    let in_off = if (ronda & 1) == 1 { 0u64 } else { r.cola_paso }
+                    let out_off = if (ronda & 1) == 1 { r.cola_paso } else { 0u64 }
+                    let mas = ronda + 1 < tope
+                    if mas {
+                        r.g.rellena(r.cola_reparto, out_off, 4, 0)
+                        r.g.rellena(r.cola_reparto, out_off + 4, 4, cab_y)
+                        r.g.rellena(r.cola_reparto, out_off + 8, 4, 1)
+                        r.g.rellena(r.cola_reparto, out_off + 12, 4, 0)
+                        r.g.barrera()
+                    }
+                    let dk: Vec<u32> = Vec.with_capacity(16)
+                    par(mut dk, r.escena.dir)
+                    dk.push(z.x0); dk.push(z.y0)
+                    par(mut dk, r.cola_reparto.dir + in_off)
+                    par(mut dk, if mas { r.cola_reparto.dir + out_off } else { 0 })
+                    dk.push(ronda); dk.push(r.a.cache)   // las direcciones de 8 bytes van en múltiplos de 8
+                    par(mut dk, ruleta)
+                    par(mut dk, guia)
+                    par(mut dk, cache)
+                    if fotones != 0 { par(mut dk, fotones); dk.push(r.a.causticas) }
+                    r.g.vincula(r.banco)
+                    r.g.traza_indirecto(r.trazador, dk, r.cola_reparto, in_off)
+                    r.g.barrera()
+                }
+            }
+            if trozo + 1 < r.a.trozos {
+                let bw = ((z.x1 + 1) / 2) - (z.x0 / 2)
+                let bh = ((z.y1 + 1) / 2) - (z.y0 / 2)
+                let dr: Vec<u32> = Vec.with_capacity(6)
+                par(mut dr, r.escena.dir)
+                dr.push(z.x0); dr.push(z.y0); dr.push(zw); dr.push(zh)
+                r.g.despacha(rep, dr, (bw + 7) / 8, (bh + 7) / 8)
+                r.g.barrera()
+            }
+        } else {
+            par(mut d, 0)
+            par(mut d, 0)
+            d.push(0); d.push(r.a.cache)
+            par(mut d, ruleta)
+            par(mut d, guia)
+            par(mut d, cache)
+            if fotones != 0 { par(mut d, fotones); d.push(r.a.causticas) }
+            r.g.vincula(r.banco)
+            r.g.traza(r.trazador, d, zw, zh)
+        }
+    }
+    if r.ruleta is .Some(t) {
+        // Del segundo instante en adelante ya se sabe de dónde viene el ruido
+        if trozo > 0 && trozo + 1 < r.a.trozos {
+            let dr: Vec<u32> = Vec.with_capacity(5)
+            par(mut dr, ruleta)
+            dr.push(r.a.ancho); dr.push(r.a.alto); dr.push(trozo)
+            r.g.barrera()
+            r.g.despacha(t, dr, ((r.a.ancho + 7) / 8 + 7) / 8, ((r.a.alto + 7) / 8 + 7) / 8)
+            r.g.barrera()
+        }
+    }
+    if r.guia is .Some(t) {
+        // Tras los instantes 1, 2, 4 y 8: al principio se aprende mucho en cada uno y luego casi nada
+        let van = trozo + 1
+        if van < r.a.trozos && van <= 16 && (van & trozo) == 0 {
+            let zx = (r.a.ancho + 15) / 16
+            let zy = (r.a.alto + 15) / 16
+            let dg: Vec<u32> = Vec.with_capacity(5)
+            par(mut dg, guia)
+            dg.push(zx); dg.push(zy); dg.push(if trozo == 0 { 1 } else { 0 })
+            r.g.barrera()
+            r.g.despacha(t, dg, zx, zy)
+            r.g.barrera()
+        }
+    }
+    if r.cache is .Some(t) {
+        if trozo + 1 < r.a.trozos {
+            let dc: Vec<u32> = Vec.with_capacity(2)
+            par(mut dc, cache)
+            r.g.barrera()
+            r.g.despacha(t, dc, (CASILLAS / 256).to_u32(), 1)
+            r.g.barrera()
+        }
     }
     if crudo is .Some(c) {
         if trozo + 1 == r.a.trozos && z.x1 > z.x0 {

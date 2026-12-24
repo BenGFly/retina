@@ -74,6 +74,11 @@ def carpeta(rama):
 
 def huella(c, partes, extra=()):
     h = hashlib.sha1()
+    # Las opciones de compilación cambian el SPIR-V aunque el GLSL sea idéntico.
+    # Cuenta tanto para la copia congelada como para la marca de los shaders.
+    if 'shaders' in partes:
+        with open(os.path.join(c, 'shaders.ps1'), 'rb') as script:
+            h.update(script.read())
     for p in partes:
         for d, _, fs in sorted(os.walk(os.path.join(c, p))):
             for f in sorted(fs):

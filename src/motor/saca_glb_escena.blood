@@ -1,0 +1,293 @@
+// Sistema diestro, +Y arriba y cámara hacia -Z, igual que glTF.
+// Todas las distancias, incluidas las de las fuentes, se expresan en metros.
+namespace motor
+
+// En glTF cada nodo se ha de poder descomponer en escala, rotación y traslación.
+// En una cizalla buscamos dos nodos, sin duplicar ni deformar la malla compartida.
+// Jacobi a un lado ortogonaliza las columnas A*V. El hijo aplica V transpuesta.
+priv fn separa_glb(t: math.Transform) -> (math.Transform, Option<math.Transform>) {
+    let a = [t.x_axis, t.y_axis, t.z_axis]
+    let v = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]
+    for vuelta in 0..10 {
+        let cambio = false
+        for i in 0..3 {
+            let j = (i + 1) % 3
+            let x = a[i]
+            let y = a[j]
+            let d = x.dot(y)
+            if std.f32.abs(d) <= 1.0e-6 * x.length() * y.length() { continue }
+            let tau = (y.dot(y) - x.dot(x)) / (2.0 * d)
+            let tg = (if tau < 0.0 { -1.0f32 } else { 1.0 }) / (std.f32.abs(tau) + std.f32.sqrt(1.0 + tau * tau))
+            let c = 1.0 / std.f32.sqrt(1.0 + tg * tg)
+            let s = tg * c
+            a[i] = x.scale(c).sub(y.scale(s))
+            a[j] = x.scale(s).add(y.scale(c))
+            let l = v[i]
+            let r = v[j]
+            v[i] = l.scale(c).sub(r.scale(s))
+            v[j] = l.scale(s).add(r.scale(c))
+            cambio = true
+        }
+        if !cambio {
+            if vuelta == 0 { return (t, .None) }
+            break
+        }
+    }
+    let padre = math.Transform.from_cols(a[0], a[1], a[2], t.translation)
+    let hijo = math.Transform.from_cols(math.Vec3.new(v[0].x, v[1].x, v[2].x),
+        math.Vec3.new(v[0].y, v[1].y, v[2].y), math.Vec3.new(v[0].z, v[1].z, v[2].z), math.Vec3.ZERO)
+    (hijo, .Some(padre))
+}
+
+priv fn matriz_glb(mut w: std.json.Writer, t: math.Transform, metros: f32) fails { ErrorGlb } {
+    let x = t.x_axis.normalize_or_zero()
+    let y = t.y_axis.normalize_or_zero()
+    let z = t.z_axis.normalize_or_zero()
+    if !t.x_axis.is_finite() || !t.y_axis.is_finite() || !t.z_axis.is_finite() || !t.translation.is_finite() ||
+       std.f32.abs(x.dot(y)) > 1.0e-5 || std.f32.abs(x.dot(z)) > 1.0e-5 || std.f32.abs(y.dot(z)) > 1.0e-5 {
+        fail ErrorGlb { que: "glTF necesita una transformación finita sin cizalla. Ejes ${x.dot(y)}, ${x.dot(z)}, ${y.dot(z)}" }
+    }
+    w.key("matrix")
+    w.begin_array()
+    for v in [t.x_axis, t.y_axis, t.z_axis] { w.f32(v.x); w.f32(v.y); w.f32(v.z); w.f32(0.0) }
+    let p = t.translation.scale(metros)
+    w.f32(p.x); w.f32(p.y); w.f32(p.z); w.f32(1.0)
+    w.end_array()
+}
+
+priv fn lente_glb(mut w: std.json.Writer, c: Camara, a: AjustesGlb) {
+    w.begin_object()
+    let foco = if c.foco > 0.0 { c.foco } else { c.ojo.distance(c.mira) }
+    campo3_glb(mut w, "positionM", c.ojo.scale(a.metros))
+    campo3_glb(mut w, "targetM", c.mira.scale(a.metros))
+    w.field_f32("rollRad", c.giro)
+    w.field_f32("verticalFovRad", c.fov * 0.017453293)
+    w.field_f32("apertureRadiusM", c.lente * a.metros)
+    w.field_f32("focusDistanceM", foco * a.metros)
+    w.field_f32("shutterFraction", a.obturador)
+    w.field_f32("shutterOpenS", a.fotograma.to_f32() / a.fps)
+    w.field_f32("shutterCloseS", (a.fotograma.to_f32() + a.obturador) / a.fps)
+    w.end_object()
+}
+
+priv fn emision_media_glb(e: Escena, m: Material) -> math.Vec3 {
+    let v = emision_glb(m)
+    if m.mapa_emision.imagen == 0 { return v }
+    let foto = e.imagenes[m.mapa_emision.imagen.to_u64() - 1]
+    let n = foto.pixels.len() / 4
+    let r: f64 = 0.0
+    let g: f64 = 0.0
+    let b: f64 = 0.0
+    for i in 0..n {
+        r += lineal(foto.pixels[i * 4]).to_f64()
+        g += lineal(foto.pixels[i * 4 + 1]).to_f64()
+        b += lineal(foto.pixels[i * 4 + 2]).to_f64()
+    }
+    math.Vec3.new(v.x * r.to_f32(), v.y * g.to_f32(), v.z * b.to_f32()).scale(1.0 / n.to_f32())
+}
+
+// Para una esfera, el radio real. En los demás emisores, la esfera de igual
+// área. La potencia es la integral hemisférica de la radiancia (pi * A * L).
+priv fn luces_glb(mut w: std.json.Writer, e: Escena, a: AjustesGlb, plano: PlanoGlb) {
+    w.key("lights")
+    w.begin_array()
+    for j in 0..plano.nodos.len() {
+        let o = e.objetos[plano.nodos[j].objeto]
+        let m = e.mallas[o.malla]
+        if m.curvas { continue }
+        for k in grupos_glb(m, o) {
+            let mat = e.materiales[k]
+            if maximo_glb(mat.emision) <= 0.0 { continue }
+            let radiancia = emision_media_glb(e, mat)
+            let centro = o.t.translation.scale(a.metros)
+            let radio = o.t.x_axis.length() * a.metros
+            let area = 12.566370614359 * radio * radio
+            if !mat.farol {
+                let suma: f64 = 0.0
+                let caja = CajaGlb {}
+                for i in 0..m.n_triangulos() {
+                    if m.mats.len() != 0 && m.mats[i].to_u64() != k { continue }
+                    let (p0, _) = vertice_glb(m, o, m.indices[3 * i].to_u64())
+                    let (p1, _) = vertice_glb(m, o, m.indices[3 * i + 1].to_u64())
+                    let (p2, _) = vertice_glb(m, o, m.indices[3 * i + 2].to_u64())
+                    let p = o.t.transform_point3(p0)
+                    let q = o.t.transform_point3(p1)
+                    let r = o.t.transform_point3(p2)
+                    incluye_glb(mut caja, p); incluye_glb(mut caja, q); incluye_glb(mut caja, r)
+                    suma += q.sub(p).cross(r.sub(p)).length().to_f64() * 0.5
+                }
+                centro = caja.menor.add(caja.mayor).scale(0.5 * a.metros)
+                area = suma.to_f32() * a.metros * a.metros
+                radio = std.f32.sqrt(area / 12.566370614359)
+            }
+            w.begin_object()
+            w.field_u64("node", j)
+            w.field_str("material", "material_$k")
+            w.field_str("kind", if mat.farol { "sphere" } else { "mesh" })
+            campo3_glb(mut w, "positionM", centro)
+            w.field_f32("radiusM", radio)
+            w.field_f32("areaM2", area)
+            campo3_glb(mut w, "radianceRGB", radiancia)
+            campo3_glb(mut w, "powerRGB", radiancia.scale(area * 3.14159265))
+            w.field_f32("cameraGain", mat.a_la_vista)
+            w.field_bool("decorative", mat.adorno || mat.farol)
+            w.field_bool("estimatedRadiance", mat.mapa_emision.imagen != 0 || mat.patron == .Llama)
+            w.end_object()
+        }
+    }
+    w.end_array()
+}
+
+priv fn extras_glb(mut w: std.json.Writer, e: Escena, a: AjustesGlb, plano: PlanoGlb) {
+    w.begin_object()
+    w.field_u64("frame", a.fotograma.to_u64())
+    w.field_f32("fps", a.fps)
+    w.field_f32("timeS", (a.fotograma.to_f32() + 0.5 * a.obturador) / a.fps)
+    w.field_u64("width", a.ancho.to_u64())
+    w.field_u64("height", a.alto.to_u64())
+    w.field_f32("metresPerSourceUnit", a.metros)
+    w.field_str("basis", "right-handed, +Y up, camera looks along local -Z")
+    w.key("units")
+    w.begin_object()
+    w.field_str("length", "metres")
+    w.field_str("time", "seconds")
+    w.field_str("radianceRGB", "linear RGB, relative W/(m^2 sr)")
+    w.field_str("powerRGB", "linear RGB, relative W per channel, pi * areaM2 * radianceRGB, one emitting side")
+    w.field_str("radiusM", "sphere radius or equal-area sphere radius for mesh emitters")
+    w.field_str("sunRGB", "linear RGB, relative W/m^2 integrated over the sun disc")
+    w.end_object()
+    w.key("camera")
+    lente_glb(mut w, e.camara, a)
+    let c = e.cielo
+    w.key("sky")
+    w.begin_object()
+    campo3_glb(mut w, "zenithRGB", c.cenit)
+    campo3_glb(mut w, "horizonRGB", c.horizonte)
+    campo3_glb(mut w, "groundRGB", c.suelo)
+    w.field_f32("exponent", c.curva)
+    w.field_f32("stars", c.estrellas)
+    w.end_object()
+    w.key("sun")
+    w.begin_object()
+    campo3_glb(mut w, "directionToSun", c.sol.normalize_or_zero())
+    campo3_glb(mut w, "sunRGB", c.luz_sol)
+    w.field_f32("angularRadiusRad", c.radio_sol * 0.017453293)
+    w.field_f32("reflectionRadiusMultiplier", c.sol_en_cristal)
+    w.end_object()
+    let r = e.revelado
+    w.key("grading")
+    w.begin_object()
+    w.field_f32("exposureEV", r.exposicion)
+    w.field_f32("contrast", r.contraste)
+    w.field_f32("saturation", r.saturacion)
+    w.field_f32("glow", r.resplandor)
+    w.field_f32("vignette", r.vineta)
+    w.field_f32("grain", r.grano)
+    w.field_f32("fade", r.fundido)
+    campo3_glb(mut w, "tintRGB", r.tinte)
+    w.end_object()
+    w.key("fog")
+    w.begin_object()
+    campo3_glb(mut w, "colourRGB", e.bruma.color)
+    w.field_f32("densityPerM", e.bruma.densidad / a.metros)
+    w.end_object()
+    w.key("smoke")
+    w.begin_array()
+    for h in e.humos {
+        if h.densidad <= 0.0 { continue }
+        w.begin_object()
+        w.field_str("shape", match h.forma { .Bola => "ellipsoid", .Caja => "box", .Anillo => "ring" })
+        campo3_glb(mut w, "centreM", h.centro.scale(a.metros))
+        campo3_glb(mut w, "halfExtentM", h.medio.scale(a.metros))
+        campo3_glb(mut w, "colourRGB", h.color)
+        w.field_f32("densityPerM", h.densidad / a.metros)
+        w.field_f32("anisotropy", h.adelante)
+        w.field_f32("frequencyPerM", h.escala / a.metros)
+        w.field_f32("radiusM", h.radio * a.metros)
+        w.field_f32("heightM", h.alto * a.metros)
+        w.field_f32("widthM", h.ancho * a.metros)
+        w.end_object()
+    }
+    w.end_array()
+    luces_glb(mut w, e, a, plano)
+    w.end_object()
+}
+
+priv fn escena_glb(mut w: std.json.Writer, e: Escena, a: AjustesGlb, plano: PlanoGlb, ficha: str, mut avisos: Vec<str>) fails { ErrorGlb } {
+    let c = e.camara
+    let (lado, alto) = ejes_de(c)
+    if lado.length() == 0.0 || !std.f32.is_finite(c.fov) || c.fov <= 0.0 || c.fov >= 180.0 {
+        fail ErrorGlb { que: "la cámara necesita una dirección válida y un campo vertical entre 0 y 180 grados" }
+    }
+    let t = math.Transform.from_cols(lado, alto, c.ojo.sub(c.mira).normalize_or_zero(), c.ojo)
+    w.key("nodes")
+    w.begin_array()
+    let padres: Vec<(u64, math.Transform)> = []
+    let raices: Vec<u64> = []
+    for i in 0..plano.nodos.len() {
+        let n = plano.nodos[i]
+        let (local, padre) = separa_glb(e.objetos[n.objeto].t)
+        if padre is .Some(p) {
+            raices.push(plano.nodos.len() + 1 + padres.len())
+            padres.push((i, p))
+        } else { raices.push(i) }
+        w.begin_object()
+        w.field_str("name", "object_${n.objeto}")
+        w.field_u64("mesh", n.malla)
+        matriz_glb(mut w, local, a.metros) catch {
+            ErrorGlb { que } => fail ErrorGlb { que: "Objeto ${n.objeto} con malla ${e.objetos[n.objeto].malla}. $que" }
+        }
+        w.end_object()
+    }
+    w.begin_object()
+    w.field_str("name", "Camera")
+    w.field_u64("camera", 0)
+    matriz_glb(mut w, t, a.metros)?
+    w.end_object()
+    raices.push(plano.nodos.len())
+    for par in padres {
+        let (hijo, padre) = par
+        w.begin_object()
+        w.key("children")
+        w.begin_array()
+        w.u64(hijo)
+        w.end_array()
+        matriz_glb(mut w, padre, a.metros)?
+        w.end_object()
+    }
+    w.end_array()
+    w.key("cameras")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("type", "perspective")
+    w.field_str("name", "Camera")
+    w.key("perspective")
+    w.begin_object()
+    w.field_f32("aspectRatio", a.ancho.to_f32() / a.alto.to_f32())
+    w.field_f32("yfov", c.fov * 0.017453293)
+    w.field_f32("znear", 0.001 * a.metros)
+    w.end_object()
+    w.key("extras")
+    lente_glb(mut w, c, a)
+    w.end_object()
+    w.end_array()
+    w.field_u64("scene", 0)
+    w.key("scenes")
+    w.begin_array()
+    w.begin_object()
+    w.key("nodes")
+    w.begin_array()
+    for j in raices { w.u64(j) }
+    w.end_array()
+    w.field_raw("extras", ficha) catch { _ => fail ErrorGlb { que: "la ficha de cámara y luz no es JSON válido" } }
+    w.end_object()
+    w.end_array()
+    avisa_glb(mut avisos, "One visible pose is frozen. Bones and morphs are baked into geometry. Motion blur, animation and hidden objects are omitted.")
+    avisa_glb(mut avisos, "Lens, shutter, sky, sun and grading are metadata. A generic viewer will not reproduce depth of field, the environment, denoising or the final colour treatment automatically.")
+    avisa_glb(mut avisos, "Lights remain emissive meshes. Sidecar powers use one emitting side and mean texture or flame radiance. Do not add a second copy of the lights.")
+    for h in e.humos {
+        if h.densidad > 0.0 { avisa_glb(mut avisos, "Smoke keeps its mean colour, bounds and density in metadata only. The animated noise and volume scattering are omitted.") }
+    }
+    if e.bruma.densidad > 0.0 { avisa_glb(mut avisos, "Fog colour and density are recorded only in metadata.") }
+    if e.panorama.pixeles.len() > 0 { avisa_glb(mut avisos, "The HDR panorama is omitted. Sky metadata describes the fallback gradient.") }
+}

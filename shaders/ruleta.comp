@@ -1,0 +1,26 @@
+#version 460
+// Con cuánto empeño se siguen los rebotes en cada zona de la imagen, según de dónde venga su ruido.
+//
+// Si seguir un rebote con probabilidad p = k·m (m, la luz que aún puede traer) ahorra tiempo y añade ruido, el mejor k es
+//   k² = coste · Q / (M · A)
+// A: varianza de lo que no son rebotes; Q: cuadrado de lo que traen los rebotes, partido por m; M: media de m;
+// coste: lo que cuesta un rayo de cámara con su luz directa, en partes de lo que cuestan sus rebotes.
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform P { uint64_t sitio; uvec2 res; uint trozo; } pc;
+layout(buffer_reference, scalar) buffer Ruleta { uint d[]; };
+const float COSTE = .4;
+
+void main() {
+  uvec2 n = (pc.res + 7u) >> 3u; ivec2 b = ivec2(gl_GlobalInvocationID.xy); if (any(greaterThanEqual(b, ivec2(n)))) return;
+  Ruleta r = Ruleta(pc.sitio); vec4 s = vec4(0.); float cuenta = 0.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {   // con los de al lado: un bloque solo tiene pocas muestras y no hay saltos entre zonas
+    ivec2 v = b + ivec2(x, y); if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(n)))) continue;
+    uint k = 4u * (uint(v.y) * n.x + uint(v.x)); s += vec4(r.d[k], r.d[k + 1u], r.d[k + 2u], r.d[k + 3u]) / 1048576.; cuenta += 64. * float(min(pc.trozo, MIRADOS));
+  }
+  s /= max(cuenta, 1.);
+  // Un poco de prudencia: con pocas muestras los rebotes parecen mejores de lo que son
+  float a = max(s.x - s.y, .02 * s.x), k = s.x > 1e-9 ? sqrt(COSTE * s.z / max(s.w * a, 1e-12)) : 1.;
+  r.d[4u * n.x * n.y + uint(b.y) * n.x + uint(b.x)] = floatBitsToUint(clamp(k, .15, 8.));
+}

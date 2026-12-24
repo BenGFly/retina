@@ -1,0 +1,106 @@
+// Fiesta sobre un canal. Quince guirnaldas, veinte bombillas por
+// guirnalda. Cada una entra en el sorteo de luces por área y potencia.
+namespace cortos.ruidos
+
+priv fn hilo(a: f32, z: f32, h: f32, comba: f32) -> math.Vec3 {
+    v(3.21 * a, h + comba * a * a + 0.187 * a, z + 0.133 * a)
+}
+
+priv fn guirnaldas(mut e: motor.Escena) -> Plano {
+    fondo(mut e, v(0.0076, 0.0193, 0.061))
+    e.revelado.resplandor = 0.084
+    e.revelado.exposicion = -0.247
+    let agua = e.material(motor.Material {
+        base: v(0.047, 0.108, 0.144), metal: 0.56, rugosidad: 0.149, relieve: 0.05, escala: 1.73
+    })
+    let piedra = color(mut e, v(0.207, 0.173, 0.154), 0.691)
+    let hierro = metal(mut e, v(0.087, 0.061, 0.042), 0.327)
+    let noche = color(mut e, v(0.009, 0.017, 0.028), 0.253)
+    let cal = color(mut e, v(0.534, 0.397, 0.268), 0.787)
+    let ladrillo = color(mut e, v(0.384, 0.119, 0.071), 0.776)
+    let turquesa = color(mut e, v(0.046, 0.187, 0.207), 0.726)
+    let materiales = [cal, ladrillo, turquesa, piedra]
+    let bombillas = [
+        luz(mut e, v(69.0, 29.5, 6.04)), luz(mut e, v(73.0, 48.4, 17.7)), luz(mut e, v(41.3, 5.2, 2.03)),
+        luz(mut e, v(2.4, 24.7, 29.4)), luz(mut e, v(24.2, 7.72, 1.43)), luz(mut e, v(84.7, 55.8, 24.6))
+    ]
+    let foco = e.malla(motor.formas.esfera(9, 6))
+    let casquillo = e.malla(motor.formas.caja(v(0.55, 0.74, 0.55), 0.12, 1))
+    plano(mut e, v(0.0, 0.0, -16.0), 10.0, 58.0, agua)
+    let s = 0x7e671c9u32
+    for lado in [-1.0f32, 1.0] {
+        caja(mut e, v(2.59 * lado, 0.138, -15.0), v(1.782, 0.381, 42.0), 0.02, piedra)
+        caja(mut e, v(1.743 * lado, 0.323, -15.0), v(0.183, 0.134, 42.0), 0.017, cal)
+        caja(mut e, v(1.745 * lado, 1.116, -15.0), v(0.054, 0.054, 42.0), 0.021, hierro)
+        for i in 0..28 {
+            let z = 2.5 - 1.348 * i.to_f32()
+            caja(mut e, v(1.748 * lado, 0.751, z), v(0.061, 0.766, 0.061), 0.012, hierro)
+        }
+        for i in 0..10 {
+            let z = 1.6 - i.to_f32() * 3.871
+            let h = 4.82 + 3.42 * azar(mut s)
+            let pared = materiales[(4.0 * azar(mut s)).to_u64()]
+            caja(mut e, v(3.633 * lado, 0.5 * h, z), v(0.85, h, 3.86), 0.012, pared)
+            caja(mut e, v(3.21 * lado, h, z), v(0.48, 0.118, 3.86), 0.014, piedra)
+            for j in 0..3 {
+                let x = 3.183 * lado
+                let t = z + (j.to_f32() - 1.0) * 1.21
+                caja(mut e, v(x, 1.52, t), v(0.078, 2.374, 0.907), 0.036, noche)
+                caja(mut e, v(x - 0.06 * lado, 2.162, t), v(0.074, 0.071, 0.941), 0.009, piedra)
+                caja(mut e, v(x - 0.059 * lado, 1.221, t), v(0.073, 1.816, 0.041), 0.007, hierro)
+                for k in [-1.0f32, 1.0] {
+                    caja(mut e, v(x - 0.027 * lado, 1.55, t + k * 0.468), v(0.112, 2.34, 0.051), 0.008, piedra)
+                }
+                caja(mut e, v(x, 3.947, t), v(0.078, 1.407, 0.802), 0.013, noche)
+                caja(mut e, v(x, 3.218, t), v(0.239, 0.091, 0.961), 0.012, piedra)
+                caja(mut e, v(x - 0.048 * lado, 3.951, t), v(0.041, 1.394, 0.051), 0.005, pared)
+            }
+        }
+    }
+    // Un pequeño puente de piedra recoge las luces al fondo del canal.
+    for i in 0..31 {
+        let a = (i.to_f32() + 0.5) * 3.14159265 / 31.0
+        let bloque = e.malla(motor.formas.caja(v(0.532, 0.323, 1.61), 0.021, 1))
+        let p = v(2.917 * std.f32.cos(a), -0.953 + 2.917 * std.f32.sin(a), -21.57)
+        let _ = e.objeto(bloque, cal, tras(p).mul(math.Transform.from_rotation_z(a)))
+    }
+    caja(mut e, v(0.0, 2.142, -21.57), v(6.6, 0.31, 1.66), 0.037, piedra)
+    caja(mut e, v(0.0, 3.037, -20.83), v(6.6, 0.117, 0.098), 0.02, hierro)
+    for i in 0..16 {
+        caja(mut e, v((i.to_f32() - 7.5) * 0.396, 2.62, -20.83), v(0.068, 0.828, 0.068), 0.013, hierro)
+    }
+    for j in 0..15 {
+        let z = 0.571 - 2.28 * j.to_f32()
+        let h = 2.12 + 0.046 * j.to_f32() + 1.34 * azar(mut s)
+        let comba = 0.637 + 0.55 * azar(mut s)
+        let puntos: Vec<math.Vec3> = [hilo((i.to_f32() - 20.0) / 20.0, z, h, comba) for i in 0..=40]
+        tubo(mut e, puntos, 0.009, hierro)
+        for i in 0..20 {
+            let p = hilo((i.to_f32() - 9.5) / 10.0, z, h, comba)
+            let a = azar(mut s)
+            let r = 0.022 + 0.096 * a * a
+            let mat = bombillas[(azar(mut s) * 6.0).to_u64()]
+            let _ = e.objeto(casquillo, hierro, tras(p.sub(v(0.0, r * 0.25, 0.0))).mul(tam(math.Vec3.splat(r))))
+            let _ = e.objeto(foco, mat, tras(p.sub(v(0.0, r * 1.62, 0.0))).mul(tam(v(r, 1.178 * r, r))))
+        }
+    }
+    let ojo = v(-0.49, 0.826, 4.774)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.0, 1.46, -3.72), fov: 34.892, lente: 0.029, foco: 6.61 },
+        viaje: v(0.132, -0.01, -0.143), mira: v(0.052, 0.0, 0.0)
+    }
+}
+
+test "las trescientas bombillas son emisores de área" {
+    let e = motor.Escena.nueva()
+    let _ = guirnaldas(mut e)
+    let cuantas = 0u32
+    for o in e.objetos {
+        let mat = e.materiales[o.material.to_u64()]
+        if motor.luminancia(mat.emision) > 0.0 {
+            assert !mat.farol && !mat.adorno
+            cuantas += 1
+        }
+    }
+    assert cuantas == 300
+}

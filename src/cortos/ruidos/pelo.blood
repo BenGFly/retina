@@ -1,0 +1,78 @@
+// Dos brochas de afeitar. Las cerdas más largas se curvan bajo su
+// propio peso. La pared derecha protege del sol a la brocha pequeña.
+namespace cortos.ruidos
+
+priv fn cerdas(centro: math.Vec3, r: f32, cantidad: u32, mut s: u32) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    let puntos: Vec<math.Vec3> = []
+    for i in 0u32..cantidad {
+        let a = VUELTA * azar(mut s)
+        let d = circular(a)
+        let u = std.f32.sqrt(azar(mut s))
+        let base = centro.add(d.scale(r * u * 0.494))
+        let mechon = 0.036 * std.f32.sin(d.x * u * 21.63 + 4.21 * d.z)
+        let alto = r * (1.946 - 0.487 * u * u + 0.15 * azar(mut s) + mechon)
+        let sale = r * u * (0.413 + 0.138 * azar(mut s))
+        let lado = d.cross(math.Vec3.Y)
+        let curva = lado.scale(r * (0.136 * (azar(mut s) - 0.5) + mechon))
+        let largo = if azar(mut s) < 0.021 { 1.126f32 } else { 1.0 }
+        puntos.clear()
+        for j in 0..=4 {
+            let t = j.to_f32() / 4.0
+            let h = t * largo * alto - 0.14 * r * u * t * t * t
+            let q = base.add(v(0.0, h, 0.0)).add(d.scale(sale * t * t * largo))
+            let doblez = 0.00042 * t * std.f32.sin(9.14 * t + 6.31 * a)
+            puntos.push(q.add(curva.scale(t)).add(lado.scale(doblez)))
+        }
+        let radio = 0.000040 * (0.698 + 0.49 * azar(mut s))
+        let _ = m.hebra(puntos, radio, radio * 0.29)
+    }
+    m
+}
+
+priv fn brocha(mut e: motor.Escena, p: math.Vec3, r: f32, mango: u32, virola: u32, pelo: u32, mut s: u32) {
+    let perfil: Vec<math.Vec2> = [
+        xy(0.0, 0.0), xy(0.50, 0.0), xy(0.677, 0.061), xy(0.703, 0.233),
+        xy(0.513, 0.826), xy(0.427, 1.373), xy(0.668, 1.937), xy(0.62, 2.013), xy(0.0, 2.036)
+    ]
+    let torneado = e.malla(motor.formas.torno(motor.formas.curva(perfil, 8), 72))
+    let _ = e.objeto(torneado, mango, tras(p).mul(tam(math.Vec3.splat(r))))
+    let cuello = p.add(v(0.0, 1.968 * r, 0.0))
+    let camisa: Vec<math.Vec2> = [xy(0.0, 0.0), xy(0.635, 0.0), xy(0.625, 0.098), xy(0.575, 0.384),
+        xy(0.573, 0.572), xy(0.536, 0.58), xy(0.522, 0.446), xy(0.0, 0.431)]
+    let casquillo = e.malla(motor.formas.torno(motor.formas.curva(camisa, 4), 72))
+    let _ = e.objeto(casquillo, virola, tras(cuello).mul(tam(math.Vec3.splat(r))))
+    for y in [0.06f32, 0.129, 0.431, 0.55] {
+        let rr = if y < 0.17 { 0.617f32 } else { 0.581 }
+        aro(mut e, cuello.add(v(0.0, r * y, 0.0)), rr * r, 0.022 * r, virola)
+    }
+    let m = e.malla(cerdas(cuello.add(v(0.0, 0.414 * r, 0.0)), r, 14960, mut s))
+    let _ = e.objeto(m, pelo, math.Transform.IDENTITY)
+}
+
+priv fn barberia(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo {
+        sol: v(-0.467, 0.392, -1.0).normalize_or_zero(), luz_sol: v(8.97, 6.291, 3.282), radio_sol: 0.58,
+        cenit: v(0.108, 0.176, 0.319), horizonte: v(0.377, 0.429, 0.511), suelo: v(0.125, 0.095, 0.074)
+    }
+    let s = 172531u32
+    let encimera = color(mut e, v(0.328, 0.303, 0.25), 0.342)
+    let pared = color(mut e, v(0.017, 0.064, 0.061), 0.753)
+    let marfil = barniz(mut e, v(0.751, 0.604, 0.384), 0.271)
+    let azabache = barniz(mut e, v(0.033, 0.012, 0.007), 0.301)
+    let laton = metal(mut e, v(0.707, 0.385, 0.134), 0.259)
+    let tejon = e.pelo(motor.Pelo { melanina: 0.358, rojizo: 0.391, rugosidad: 0.328, variacion: 0.356 })
+    let claro = e.pelo(motor.Pelo { melanina: 0.136, rojizo: 0.571, rugosidad: 0.286, variacion: 0.281 })
+    plano(mut e, math.Vec3.ZERO, 1.84, 1.3, encimera)
+    caja(mut e, v(0.128, 0.18, -0.216), v(0.403, 0.38, 0.028), 0.005, pared)
+    caja(mut e, v(-0.248, 0.18, -0.216), v(0.123, 0.38, 0.028), 0.005, pared)
+    caja(mut e, v(-0.189, 0.18, -0.173), v(0.008, 0.38, 0.081), 0.002, marfil)
+    brocha(mut e, v(-0.033, 0.0, 0.0), 0.034, azabache, laton, tejon, mut s)
+    brocha(mut e, v(0.044, 0.0, -0.013), 0.0291, marfil, laton, claro, mut s)
+    cuenco(mut e, v(-0.126, 0.0, -0.052), 0.067, marfil)
+    let ojo = v(0.029, 0.109, 0.354)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.0, 0.1049, 0.0), fov: 19.24, lente: 0.00176, foco: ojo.distance(v(-0.009, 0.119, 0.018)) },
+        viaje: v(0.0173, 0.0006, -0.002), mira: v(0.0044, 0.0, 0.0)
+    }
+}

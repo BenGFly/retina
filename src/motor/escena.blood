@@ -118,6 +118,12 @@ pub struct Material {
     /// Es lo mismo que Subsurface Weight y Subsurface Radius × Scale en Blender.
     pub translucido: f32 = 0.0
     pub alcance: math.Vec3 = math.Vec3 { x: 0.01, y: 0.005, z: 0.003 }
+    /// Lámina fina (una hoja, un pétalo, papel): parte de la luz difusa que la cruza (0 a 1) y su color, que multiplica a `base`.
+    /// Es el Translucent BSDF de Blender. Cuesta y mancha mucho menos que `translucido`, que queda para lo que tiene grosor.
+    pub hoja: f32 = 0.0
+    /// El color de Translucent BSDF es absoluto. En glTF multiplica al color difuso.
+    pub hoja_independiente: bool = false
+    pub hoja_color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
     /// Segundo color de los patrones.
     pub base2: math.Vec3 = math.Vec3 { x: 0.5, y: 0.5, z: 0.5 }
     pub cristal: f32 = 0.0
@@ -178,6 +184,13 @@ pub struct Objeto {
     pub pesos_formas: Vec<f32> = []
 }
 
+/// Eje de partida para medir el giro. Sirve también para vistas cenitales.
+pub fn lado_camara(frente: math.Vec3) -> math.Vec3 {
+    let lado = frente.cross(math.Vec3.Y)
+    if lado.dot(lado) > 1.0e-12 { return lado.normalize_or_zero() }
+    frente.cross(math.Vec3.Z).normalize_or_zero()
+}
+
 @derive(Copy)
 pub struct Camara {
     pub ojo: math.Vec3
@@ -225,6 +238,8 @@ pub struct Revelado {
 
 /// Foto esférica del cielo (el doble de ancha que de alta), en RGB9E5. Vacía: cielo en degradado.
 pub struct Panorama {
+    /// Giro horizontal de las coordenadas del cielo, en vueltas.
+    pub desplazamiento: f32 = 0.0
     pub ancho: u32 = 0
     pub alto: u32 = 0
     pub pixeles: Vec<u32> = []
@@ -269,6 +284,8 @@ pub struct Escena {
     pub cielo: Cielo
     pub revelado: Revelado
     pub panorama: Panorama
+    /// Las lámparas se reservan al abrir el render y se pueden mover con cada pose.
+    pub lamparas: Vec<Lampara> = []
     /// Reserva los volúmenes antes de Render.nuevo. La pose puede moverlos y modificar sus campos.
     pub humos: Vec<Humo> = []
     pub bruma: Bruma = Bruma {}

@@ -1,0 +1,58 @@
+// PFM RGB lineal, con origen abajo a la izquierda. Blender aplica su propia
+// gestión de color al resultado, sin deshacer la curva ni leer un PNG de 8 bits.
+namespace motor
+
+pub fn Render.pfm(mut r: Render) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let w = r.a.ancho.to_u64()
+    let h = r.a.alto.to_u64()
+    let fila = w * 12
+    let tam = h * fila
+    let inicio = if r.limpiador is .Some(_) { 3 * tam } else { 0u64 }
+    let b = r.g.bufer(tam, .Lectura)?
+    r.g.empieza()?
+    r.g.copia_desde(r.planos, inicio, b, tam)
+    r.g.barrera()
+    r.g.lanza()?
+    let _ = r.g.espera()?
+    let texto = "PF\n$w $h\n-1.0\n"
+    let cab: [u8] = texto
+    let datos: Vec<u8> = Vec.filled(cab.len + tam, 0)
+    for i in 0..cab.len { datos[i] = cab[i] }
+    let dst = datos.view_of_mut()
+    for y in 0..h {
+        let i = cab.len + (h - 1 - y) * fila
+        let _ = motor.nativo.Win.trae_u8(mut dst[i..i+fila], b.mapa + y * fila, fila)
+    }
+    r.g.suelta(b)
+    datos
+}
+
+/// Los planos tal como están en la gráfica, uno detrás de otro y en decimales de 32 bits: luz, color, normales y, si se limpia,
+/// el resultado. Para estudiar el limpiador fuera del motor.
+pub fn Render.vuelca(mut r: Render) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let planos: u64 = if r.limpiador is .Some(_) { 4 } else { 3 }
+    trae(mut r, r.planos, 0, r.a.ancho.to_u64() * r.a.alto.to_u64() * 12 * planos)?
+}
+
+/// Los pasos (estable.glsl) del fotograma `n`, que tiene que seguir en su hueco.
+pub fn Render.vuelca_pasos(mut r: Render, n: u32) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let px = r.a.ancho.to_u64() * r.a.alto.to_u64()
+    trae(mut r, r.estable.huecos[n.to_u64() % r.estable.huecos.len()], px * EN_PASOS, px * 20)?
+}
+
+priv fn trae(mut r: Render, de: motor.gpu.Bufer, desde: u64, tam: u64) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let b = r.g.bufer(tam, .Lectura)?
+    r.g.empieza()?
+    r.g.copia_desde(de, desde, b, tam)
+    r.g.barrera()
+    r.g.lanza()?
+    let _ = r.g.espera()?
+    let datos: Vec<u8> = Vec.filled(tam, 0)
+    let _ = motor.nativo.Win.trae_u8(mut datos, b.mapa, tam)
+    r.g.suelta(b)
+    datos
+}

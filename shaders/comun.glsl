@@ -21,7 +21,10 @@ const uint M_LLAMA = 2u;     // brilla y deja pasar los rayos
 const uint M_SIN_SOMBRA = 4u;
 const uint M_MAPAS = 8u;
 const uint M_ALFA = 16u;
-const uint LUZ_ALFA = 0x40000000u; // el índice de objeto sustituye al de material en estas fuentes
+const uint M_HOJA_INDEPENDIENTE = 64u; // Translucent BSDF conserva su color aunque la cara iluminada sea negra.
+const uint M_HOJA = 32u;     // lámina fina: `sss` es la parte de la luz difusa que la atraviesa y `sss_radio`, su color
+const uint MIRADOS = 48u;    // instantes que mide la ruleta (ruleta.comp): con más, las sumas de un bloque no cabrían en 32 bits
+const uint LUZ_ALFA =0x40000000u; // el índice de objeto sustituye al de material en estas fuentes
 // Las fuentes que llevan mapas pasan solo las UV interpoladas a superficie().
 const uint MUESTRA_LUZ = 0x80000000u;
 struct Mapas {
@@ -34,6 +37,13 @@ struct HumoG {
   vec3 deriva; float escala; vec2 umbral; float tiempo; float radio; float alto; float ancho; vec2 estira;
 };
 struct FarolG { vec3 p; float r; vec3 luz; float _libre; };
+struct CamMov {
+  vec3 ojo0; float lente0;
+  vec3 ojo1; float lente1;
+  vec4 q0;
+  vec4 q1;
+  float tan_fov0, tan_fov1, foco0, foco1;
+};
 
 layout(buffer_reference, scalar) readonly buffer Verts { Vert d[]; };
 layout(buffer_reference, scalar) readonly buffer Uints { uint d[]; };
@@ -44,6 +54,7 @@ layout(buffer_reference, scalar) readonly buffer Coordenadas { vec2 d[]; };
 layout(buffer_reference, scalar) readonly buffer Luces { Luz d[]; };
 layout(buffer_reference, scalar) readonly buffer Humos { HumoG d[]; };
 layout(buffer_reference, scalar) readonly buffer Faroles { FarolG d[]; };
+layout(buffer_reference, scalar) readonly buffer CamMovB { CamMov d; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Alfas { vec2 d[]; };
 layout(buffer_reference, scalar) buffer Vec3s { vec3 d[]; };
 layout(buffer_reference, scalar) buffer Pixeles { uint d[]; };
@@ -53,7 +64,7 @@ layout(buffer_reference, scalar) readonly buffer Toma {
   vec3 cam; float lente;
   vec3 cam_x; float foco;
   vec3 cam_y; float tan_fov;
-  vec3 cam_z; float hojas;
+  vec3 cam_z; uint n_lamparas;
   uvec2 res; uint muestra; uint muestras;
   uint semilla; uint rebotes; uint n_luces; float tope;
   uint trozo; uint n_trozos; float tiempo; uint n_materiales;
@@ -64,7 +75,25 @@ layout(buffer_reference, scalar) readonly buffer Toma {
   vec3 suelo; uint pan_alto;
   uint64_t humos; uint n_humos; vec3 bruma; float bruma_densidad; uint rebotes_humo;
   uint64_t faroles; uint n_faroles; float sol_cos_cristal; uint cristal; uint reparto; float blanco, fallo;
+  uint64_t cam_mov; uint mov_flags, _mov_pad;
 };
+
+vec4 slerp_q(vec4 a, vec4 b, float t) {
+  float d = clamp(dot(a, b), -1., 1.);
+  if (d < 0.) { b = -b; d = -d; }
+  if (d > .99995) return normalize(mix(a, b, t));
+  float ang = acos(d), s = 1. / sin(ang);
+  return (sin((1. - t) * ang) * a + sin(t * ang) * b) * s;
+}
+
+void ejes_quat(vec4 q, out vec3 cx, out vec3 cy, out vec3 cz) {
+  float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+  float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+  float wx = q.w * q.x, wy = q.w * q.y, wz = q.w * q.z;
+  cx = vec3(1. - 2. * (yy + zz), 2. * (xy + wz), 2. * (xz - wy));
+  cy = vec3(2. * (xy - wz), 1. - 2. * (xx + zz), 2. * (yz + wx));
+  cz = -vec3(2. * (xz + wy), 2. * (yz - wx), 1. - 2. * (xx + yy));
+}
 
 uint mezcla(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
 uint mezcla(uint a, uint b) { return mezcla(a ^ (b * 0x9e3779b9u + 0x7f4a7c15u + (a << 6) + (a >> 2))); }

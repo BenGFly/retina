@@ -3,24 +3,47 @@
 // Se junta después de limpiar. Al revés, el ruido movido de sitio deja de ser independiente en cada píxel y el limpiador lo
 // toma por textura.
 // modo 0: guarda el fotograma recién limpiado. modo 1: junta los vecinos y deja el resultado listo para revelar.
+// Con `previos` hay además una junta anterior a la limpieza, que le da al limpiador el ruido de varios fotogramas ya promediado.
+// Para que ese ruido siga suelto en cada píxel, los vecinos se copian enteros, del píxel más cercano y sin interpolar.
+// modo 2: guarda la luz sin limpiar, dividida por el color también sin limpiar, y ese color: los dos llevan los mismos bordes. Al
+// juntar solo cambia la luz, y un píxel sin vecinos se queda como estaba.
+// modo 5: guarda el color y la normal ya limpios. modo 3: junta la luz de los vecinos y la deja en los planos. modo 4: guarda lo limpio.
+// modo 6: como el 1, cuando lo guardado viene de ahí.
 #extension GL_GOOGLE_include_directive : require
 #include "comun.glsl"
 #include "estable.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 const int MAX_RADIO = 4, MAX = 2 * MAX_RADIO + 1;
 layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque; } pc;   // lente: su radio en píxeles a un metro; enfoque: 1 / distancia enfocada
-layout(buffer_reference, scalar) buffer Mitades { uvec2 d[]; };   // cuatro números de 16 bits por píxel
+layout(buffer_reference, scalar) buffer Palabras { uint d[]; };
 layout(constant_id = 0) const uint OPCIONES = 0u;
 const bool CON_PELO = (OPCIONES & 262144u) != 0u;   // solo con pelo fino (`detalle` 2 o más): en lo demás, lo de más abajo («lo desenfocado») cuesta tiempo y no quita temblor
+const bool HAY_PELO = (OPCIONES & 64u) != 0u;
 const float FONDO = .02;   // para poder separar la luz del color también en lo negro
 
 uint64_t N() { return uint64_t(pc.res.x) * uint64_t(pc.res.y); }
 Pasos pasos(uint64_t h) { return Pasos(en_pasos(h, pc.res)); }
-vec4 lee(uint64_t plano, uint j) { uvec2 v = Mitades(plano).d[j]; return vec4(unpackHalf2x16(v.x), unpackHalf2x16(v.y)); }
-uvec2 junta(vec3 c, float w) { return uvec2(packHalf2x16(c.xy), packHalf2x16(vec2(c.z, w))); }
-// Junto a la luz va lo que se desliza el píxel sobre lo que tiene al lado, si está en un contorno
+// Luz y color en 4 bytes: nueve bits por canal con el exponente en común (RGB9E5). Con R11G11B10F, de seis bits, el humo y
+// lo oscuro perdían un 9 % de precisión.
+uint emp(vec3 c) {
+  c = clamp(c, vec3(0.), vec3(65408.)); float m = max(max(c.r, c.g), max(c.b, 1.6e-5));
+  int e = int(floor(log2(m))) + 1; if (floor(m * exp2(float(9 - e)) + .5) >= 512.) e++;
+  uvec3 q = min(uvec3(c * exp2(float(9 - e)) + .5), uvec3(511u)); return q.r | (q.g << 9u) | (q.b << 18u) | (uint(e + 15) << 27u);
+}
+vec3 des(uint u) { return vec3(u & 511u, (u >> 9u) & 511u, (u >> 18u) & 511u) * exp2(float(u >> 27u) - 24.); }
+vec3 lee_luz(uint64_t h, uint j) { return des(Palabras(h).d[j]); }
+vec3 color_de(uint64_t h, uint j) { return des(Palabras(h + 4ul * N()).d[j]); }
+// Lo que brilla no se separa de su color. Con `previos` el color guardado es el de verdad, que es el que ve el limpiador
+vec3 lee_col(uint64_t h, uint j) { return pc.modo >= 2u && ((pasos(h).d[j].sitio >> 16) & BRILLA) != 0u ? vec3(1.) : color_de(h, j); }
+uint64_t cruda(uint64_t h) { return h + 28ul * N(); }
+uint64_t normal(uint64_t h) { return h + 32ul * N(); }
+uint64_t propio(uint64_t h) { return h + 36ul * N(); }   // su color sin limpiar
+uint emp_n(vec3 n) { uvec3 q = uvec3(clamp(n * .5 + .5, 0., 1.) * 1023. + .5); return q.x | (q.y << 10u) | (q.z << 20u); }
+vec3 des_n(uint u) { return vec3(u & 1023u, (u >> 10u) & 1023u, (u >> 20u) & 1023u) * (2. / 1023.) - 1.; }
+float lee_giro(uint g, int lado) { return float((g >> (uint(lado) * 8u)) & 255u) * (.5 / 255.); }
+float lee_desliza(uint g) { return unpackHalf2x16(g >> 16u).x; }
 uint64_t luz(uint64_t h) { return h; }
-uint64_t color(uint64_t h) { return h + 8ul * N(); }
+uint64_t color(uint64_t h) { return h + 4ul * N(); }
 vec4 catmull(float t) { return .5 * vec4(t * (t * (2. - t) - 1.), t * t * (3. * t - 5.) + 2., t * (t * (4. - 3. * t) + 1.), t * t * (t - 1.)); }
 
 // Entre dos hebras, o entre una hebra y la piel de debajo, no hay contorno que respetar
@@ -66,9 +89,9 @@ vec3 en(uint64_t h, vec2 x, uint quien, bool todo, float espera, out float w, ou
   vec3 fino = vec3(0.), basto = vec3(0.), menor = vec3(1e9), mayor = vec3(-1e9); bool todos = true; w = 0.; suelto = 0.;
   for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
     uvec2 v = uvec2(clamp(e + ivec2(i, j) - 1, ivec2(0), ivec2(pc.res) - 1)); uint k = v.y * pc.res.x + v.x;
-    bool centro = i > 0 && i < 3 && j > 0 && j < 3; vec4 m = lee(luz(h), k); vec3 l = todo ? m.rgb * (lee(color(h), k).rgb + FONDO) : m.rgb; fino += a[i] * b[j] * l;
-    uint s = pasos(h).d[k].sitio; if (!cerca(s, espera) || (((s >> 16) ^ quien) & BRILLA) != 0u) { todos = false; continue; }
-    suelto = max(suelto, m.w);
+    bool centro = i > 0 && i < 3 && j > 0 && j < 3; vec3 m = lee_luz(h, k); vec3 l = todo ? m * (lee_col(h, k) + FONDO) : m; fino += a[i] * b[j] * l;
+    Paso pk = pasos(h).d[k]; uint s = pk.sitio; if (!cerca(s, espera) || (((s >> 16) ^ quien) & BRILLA) != 0u) { todos = false; continue; }
+    suelto = max(suelto, lee_desliza(pk.giro));
     if (centro) { float p = (i == 2 ? f.x : 1. - f.x) * (j == 2 ? f.y : 1. - f.y); basto += p * l; w += p; menor = min(menor, l); mayor = max(mayor, l); }
   }
   return todos ? clamp(fino, menor, mayor) : basto / max(w, 1e-6);
@@ -118,10 +141,47 @@ Mezcla mezcla(uint64_t h, vec2 x) {
 vec3 entero(uint64_t h, vec2 x) {
   vec2 q = x - .5, f = fract(q); ivec2 e = ivec2(floor(q)); vec4 a = catmull(f.x), b = catmull(f.y); vec3 c = vec3(0.), menor = vec3(1e9), mayor = vec3(-1e9);
   for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
-    uvec2 v = uvec2(clamp(e + ivec2(i, j) - 1, ivec2(0), ivec2(pc.res) - 1)); uint k = v.y * pc.res.x + v.x; vec3 l = lee(luz(h), k).rgb * (lee(color(h), k).rgb + FONDO);
+    uvec2 v = uvec2(clamp(e + ivec2(i, j) - 1, ivec2(0), ivec2(pc.res) - 1)); uint k = v.y * pc.res.x + v.x; vec3 l = lee_luz(h, k) * (lee_col(h, k) + FONDO);
     c += a[i] * b[j] * l; if (i > 0 && i < 3 && j > 0 && j < 3) { menor = min(menor, l); mayor = max(mayor, l); }
   }
   return clamp(c, menor, mayor);
+}
+
+// Media de la luz sin limpiar alrededor de un píxel y cuánto se puede equivocar esa media
+const int CAJA = 3;
+void caja(uint64_t h, ivec2 px, out vec3 media, out vec3 duda) {
+  vec3 s = vec3(0.), c = vec3(0.); const float n = float((2 * CAJA + 1) * (2 * CAJA + 1));
+  for (int y = -CAJA; y <= CAJA; y++) for (int x = -CAJA; x <= CAJA; x++) {
+    ivec2 v = clamp(px + ivec2(x, y), ivec2(0), ivec2(pc.res) - 1); vec3 l = des(Palabras(cruda(h)).d[v.y * int(pc.res.x) + v.x]); s += l; c += l * l;
+  }
+  media = s / n; duda = max(c / n - media * media, 0.) / n;
+}
+// La luz sin limpiar del mismo punto en los fotogramas de al lado. Un vecino vale si su media de alrededor no se aparta de la de aquí
+// más de lo que explica el ruido de las dos.
+vec3 junta_cruda(ivec2 px, uint k) {
+  uint64_t yo = pc.hueco[pc.radio]; Paso pyo = pasos(yo).d[k]; float d0 = lee_desliza(pyo.giro); vec2 v0 = ritmo(pyo); uint quien = pyo.sitio >> 16;
+  vec3 suma = des(Palabras(cruda(yo)).d[k]), m0, q0; float peso = 1.;
+  // Una hebra nunca cae en el mismo píxel que en el vecino, y junto al pelo el fondo también lleva hebras mezcladas: hasta donde las
+  // lleva el movimiento, que el rayo de seguir puntos no ve
+  if (HAY_PELO) for (int i = 0; i < 289; i++) { ivec2 v = px + ivec2(i % 17, i / 17) - 8; if (all(greaterThanEqual(v, ivec2(0))) && all(lessThan(v, ivec2(pc.res))) && (pasos(yo).d[v.y * int(pc.res.x) + v.x].sitio >> 16) == PELO) return suma; }
+  caja(yo, px, m0, q0);
+  for (int lado = 0; lado < 2; lado++) {
+    vec2 x = vec2(px) + .5; uint kk = k; uint64_t h = yo; float giro = 0.;
+    for (int i = 1; i <= pc.radio; i++) {
+      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera)[lado]; giro += lee_giro(p.giro, lado);
+      h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
+      if (h == 0ul || any(lessThan(x, vec2(0.))) || any(greaterThanEqual(x, vec2(pc.res)))) break;
+      int j = busca(h, x, quien, espera); if (j < 0) break;
+      kk = uint(j); Paso q = pasos(h).d[kk];
+      float v = (1. - smoothstep(.12, .35, giro)) * (1. - smoothstep(1.5, 5., length(ritmo(q) - v0))) * (1. - smoothstep(.15, .6, float(i) * max(lee_desliza(q.giro), d0)));
+      if (v <= 0.) continue;
+      vec3 m1, q1; caja(h, ivec2(j % int(pc.res.x), j / int(pc.res.x)), m1, q1);
+      vec3 d = m0 - m1, t = d * d / (1.8 * (q0 + q1) + .01 * max(m0, m1) * max(m0, m1) + 1e-6);
+      v *= 1. - smoothstep(.7, 1.6, max(t.x, max(t.y, t.z)));
+      suma += v * des(Palabras(cruda(h)).d[kk]); peso += v;
+    }
+  }
+  return suma / peso;
 }
 
 void main() {
@@ -129,17 +189,35 @@ void main() {
   uint k = px.y * pc.res.x + px.x; uint64_t plano = 12ul * N(); Vec3s A = Vec3s(pc.planos + plano), D = Vec3s(pc.planos + 3ul * plano);
   if (pc.modo == 0u) {
     uint64_t h = pc.hueco[0]; vec3 a = ((pasos(h).d[k].sitio >> 16) & BRILLA) != 0u ? vec3(1.) : clamp(A.d[k], 0., 4.);
-    Mitades(color(h)).d[k] = junta(a, 0.); Mitades(luz(h)).d[k] = junta(clamp(D.d[k] / (a + FONDO), 0., 6e4), desliza(h, ivec2(px)));
+    uint ca = emp(a); Palabras(color(h)).d[k] = ca; Palabras(luz(h)).d[k] = emp(D.d[k] / (des(ca) + FONDO));   // se divide por el color ya redondeado: al multiplicar después, su error se va
+    pasos(h).d[k].giro = (pasos(h).d[k].giro & 0xFFFFu) | ((packHalf2x16(vec2(desliza(h, ivec2(px)), 0.)) & 0xFFFFu) << 16u);
     return;
   }
-  uint64_t yo = pc.hueco[pc.radio]; vec4 m0 = lee(luz(yo), k); vec3 c0 = lee(color(yo), k).rgb + FONDO;
+  if (pc.modo == 2u) {
+    uint64_t h = pc.hueco[0]; uint ca = emp(A.d[k]); Palabras(propio(h)).d[k] = ca; Palabras(cruda(h)).d[k] = emp(Vec3s(pc.planos).d[k] / (des(ca) + FONDO));
+    return;
+  }
+  if (pc.modo == 5u) {
+    uint64_t h = pc.hueco[0]; Palabras(color(h)).d[k] = emp(clamp(A.d[k], 0., 4.)); Palabras(normal(h)).d[k] = emp_n(Vec3s(pc.planos + 2ul * plano).d[k]);
+    pasos(h).d[k].giro = (pasos(h).d[k].giro & 0xFFFFu) | ((packHalf2x16(vec2(desliza(h, ivec2(px)), 0.)) & 0xFFFFu) << 16u);
+    return;
+  }
+  if (pc.modo == 3u) {
+    uint64_t h = pc.hueco[pc.radio]; Vec3s(pc.planos).d[k] = junta_cruda(ivec2(px), k) * (des(Palabras(propio(h)).d[k]) + FONDO); A.d[k] = color_de(h, k); Vec3s(pc.planos + 2ul * plano).d[k] = des_n(Palabras(normal(h)).d[k]);
+    return;
+  }
+  if (pc.modo == 4u) {
+    uint64_t h = pc.hueco[0]; Palabras(luz(h)).d[k] = emp(D.d[k] / (lee_col(h, k) + FONDO));
+    return;
+  }
+  uint64_t yo = pc.hueco[pc.radio]; Paso pyo = pasos(yo).d[k]; vec3 m0 = lee_luz(yo, k); float d0 = lee_desliza(pyo.giro); vec3 c0 = lee_col(yo, k) + FONDO;
   // La primera muestra es el propio píxel
-  vec3 tono[MAX]; float vale[MAX]; int n = 1; tono[0] = m0.rgb; vale[0] = 1.;
-  uint quien = pasos(yo).d[k].sitio >> 16; vec2 v0 = ritmo(pasos(yo).d[k]);
+  vec3 tono[MAX]; float vale[MAX]; int n = 1; tono[0] = m0; vale[0] = 1.;
+  uint quien = pyo.sitio >> 16; vec2 v0 = ritmo(pyo);
   Mezcla aqui; bool pelo = false, borroso = false;
-  if (CON_PELO) { aqui = mezcla(yo, vec2(px) + .5); pelo = quien == PELO; borroso = aqui.nitido < .1 || (aqui.pelo && m0.w > 0.); }   // el color de una hebra más fina que un píxel tiene tanto ruido como su luz: se juntan los dos
-  if (borroso || pelo) { tono[0] = m0.rgb * c0; c0 = vec3(1.); }
-  vec3 visto[2 * MAX_RADIO]; float cuanto[2 * MAX_RADIO]; bool filo = m0.w > 0. && !borroso;
+  if (CON_PELO) { aqui = mezcla(yo, vec2(px) + .5); pelo = quien == PELO; borroso = aqui.nitido < .1 || (aqui.pelo && d0 > 0.); }   // el color de una hebra más fina que un píxel tiene tanto ruido como su luz: se juntan los dos
+  if (borroso || pelo) { tono[0] = m0 * c0; c0 = vec3(1.); }
+  vec3 visto[2 * MAX_RADIO]; float cuanto[2 * MAX_RADIO]; bool filo = d0 > 0. && !borroso;
   for (int i = 0; i < 2 * MAX_RADIO; i++) cuanto[i] = 0.;
   for (int lado = 0; lado < 2; lado++) {
     vec2 x = vec2(px) + .5; uint kk = k; uint64_t h = yo; float giro = 0.;
@@ -153,14 +231,14 @@ void main() {
       visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v;
     }
     for (int i = 1; !borroso && i <= pc.radio; i++) {
-      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera)[lado]; giro += unpackHalf2x16(p.giro)[lado];
+      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera)[lado]; giro += lee_giro(p.giro, lado);
       h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
       if (h == 0ul || any(lessThan(x, vec2(0.))) || any(greaterThanEqual(x, vec2(pc.res)))) break;
       int j = busca(h, x, quien, espera); if (j < 0) break;   // ahí se ve otra cosa
       kk = uint(j); float w, suelto; vec3 l = en(h, x, quien, pelo, espera, w, suelto); if (w < .2) continue;
       // Si la luz ha cambiado de verdad (un brillo que se mueve, una llama que se enciende) no se mezcla
       float v = 1. - smoothstep(.2, .6, lejos(l, tono[0]));
-      v *= 1. - smoothstep(.15, .6, float(i) * max(suelto, m0.w));
+      v *= 1. - smoothstep(.15, .6, float(i) * max(suelto, d0));
       v *= 1. - smoothstep(.12, .35, giro);   // al girar le da la luz de otra manera: un párpado que se cierra
       v *= 1. - smoothstep(1.5, 5., length(ritmo(pasos(h).d[kk]) - v0));   // si acelera, un fotograma está más borroso que el otro
       visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v; filo = filo || suelto > 0.;

@@ -1,0 +1,86 @@
+// Tabla para buscar en la foto del cielo las partes que más alumbran.
+//
+// Un sol pequeño dentro de la foto solo lo encuentra por casualidad un rebote de cada muchos, y deja ruido.
+// Con la tabla, cada choque manda además un rayo hacia lo que destaca. Se descuenta la media del cielo: el resto,
+// parejo, ya lo encuentran bien los rebotes (Karlík y otros, «MIS compensation», 2019).
+namespace motor
+
+const LADO_MAXIMO: u32 = 2048
+
+priv fn luz_de_pixel(c: u32) -> f32 {
+    let e = std.f32.exp2((c >> 27).to_f32() - 24.0)
+    e * (0.2126 * (c & 511).to_f32() + 0.7152 * ((c >> 9) & 511).to_f32() + 0.0722 * ((c >> 18) & 511).to_f32())
+}
+
+/// Por orden: ancho, alto, parte de la luz que destaca y un hueco; las filas acumuladas (alto + 1) y, de cada fila, sus
+/// casillas acumuladas (ancho + 1). Vacía si el cielo es tan parejo que buscar no ayuda.
+pub fn tabla_del_cielo(p: Panorama) -> Vec<u32> {
+    if p.ancho < 4 || p.alto < 2 { return [] }
+    // En las fotos grandes, cada casilla junta varios píxeles
+    let paso: u32 = 1
+    while p.ancho / paso > LADO_MAXIMO && p.ancho % (paso * 2) == 0 && p.alto % (paso * 2) == 0 { paso *= 2 }
+    let w = (p.ancho / paso).to_u64()
+    let h = (p.alto / paso).to_u64()
+    let pw = p.ancho.to_u64()
+    let ph = p.alto.to_u64()
+    let ps = paso.to_u64()
+    let luz: Vec<f32> = Vec.with_capacity(p.pixeles.len())
+    for c in p.pixeles { luz.push(luz_de_pixel(c)) }
+    // La foto se lee mezclando píxeles vecinos: la media de una casilla reparte 1/8, 6/8 y 1/8 en cada eje
+    let casillas: Vec<f32> = Vec.filled(w * h, 0.0)
+    let suma = 0.0f64
+    let banda: Vec<f64> = Vec.with_capacity(h)
+    for y in 0..h {
+        banda.push(std.f64.cos(3.141592653589793 * y.to_f64() / h.to_f64()) - std.f64.cos(3.141592653589793 * (y + 1).to_f64() / h.to_f64()))
+        let fila = 0.0f64
+        for x in 0..w {
+            let s = 0.0f32
+            for j in y * ps..(y + 1) * ps {
+                let a = if j == 0 { 0 } else { (j - 1) * pw }
+                let b = j * pw
+                let c = std.num.min(j + 1, ph - 1) * pw
+                for i in x * ps..(x + 1) * ps {
+                    let l = (i + pw - 1) % pw
+                    let r = (i + 1) % pw
+                    s += luz[a + l] + luz[a + r] + luz[c + l] + luz[c + r] + 6.0 * (luz[a + i] + luz[c + i] + luz[b + l] + luz[b + r]) + 36.0 * luz[b + i]
+                }
+            }
+            let v = s / (64.0 * (ps * ps).to_f32())
+            casillas[y * w + x] = v
+            fila += v.to_f64()
+        }
+        suma += fila * banda[y]
+    }
+    let media = suma / (2.0 * w.to_f64())
+    if !(media > 0.0) { return [] }
+    let filas: Vec<f64> = Vec.with_capacity(h)
+    let destaca = 0.0f64
+    for y in 0..h {
+        let fila = 0.0f64
+        for x in 0..w { fila += std.num.max(0.0, casillas[y * w + x].to_f64() - media) }
+        filas.push(fila)
+        destaca += fila * banda[y]
+    }
+    let parte = destaca / suma
+    if parte < 0.05 { return [] }
+    let t: Vec<u32> = Vec.with_capacity(5 + h + h * (w + 1))
+    t.push(w.to_u32())
+    t.push(h.to_u32())
+    t.push(std.f32.to_bits(parte.to_f32()))
+    t.push(0)
+    let va = 0.0f64
+    t.push(std.f32.to_bits(0.0))
+    for y in 0..h {
+        va += filas[y] * banda[y]
+        t.push(std.f32.to_bits(if y + 1 == h { 1.0 } else { (va / destaca).to_f32() }))
+    }
+    for y in 0..h {
+        let v = 0.0f64
+        t.push(std.f32.to_bits(0.0))
+        for x in 0..w {
+            v += std.num.max(0.0, casillas[y * w + x].to_f64() - media)
+            t.push(std.f32.to_bits(if x + 1 == w { 1.0 } else if filas[y] > 0.0 { (v / filas[y]).to_f32() } else { 0.0 }))
+        }
+    }
+    t
+}

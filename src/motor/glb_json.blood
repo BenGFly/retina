@@ -27,8 +27,10 @@ priv struct JMalla { name: Option<str>, primitives: Vec<JParte>, weights: Option
 
 @derive(std.Json)
 priv struct JNodo {
+    extensions: Option<JExtNodo>
     name: Option<str>
     mesh: Option<u64>
+    weights: Option<Vec<f64>>
     skin: Option<u64>
     camera: Option<u64>
     children: Option<Vec<u64>>
@@ -146,11 +148,42 @@ priv struct JTela {
 }
 
 @derive(std.Json)
+priv struct JBrillo { @std.Json(rename: "emissiveStrength") cuanto: Option<f64> }
+
+@derive(std.Json)
+priv struct JTransmision { @std.Json(rename: "transmissionFactor") cuanto: Option<f64> }
+
+@derive(std.Json)
+priv struct JVolumen { @std.Json(rename: "thicknessFactor") grosor: Option<f64> }
+
+@derive(std.Json)
+priv struct JLamina {
+    @std.Json(rename: "diffuseTransmissionFactor") cuanto: Option<f64>
+    @std.Json(rename: "diffuseTransmissionColorFactor") color: Option<Vec<f64>>
+}
+
+@derive(std.Json)
 priv struct JExtras {
+    @std.Json(rename: "KHR_materials_diffuse_transmission") lamina: Option<JLamina>
+    @std.Json(rename: "KHR_materials_emissive_strength") brillo: Option<JBrillo>
+    @std.Json(rename: "KHR_materials_transmission") transmision: Option<JTransmision>
+    @std.Json(rename: "KHR_materials_volume") volumen: Option<JVolumen>
     @std.Json(rename: "KHR_materials_sheen") tela: Option<JTela>
     @std.Json(rename: "KHR_materials_clearcoat") barniz: Option<JBarniz>
     @std.Json(rename: "KHR_materials_specular") reflejo: Option<JReflejo>
     @std.Json(rename: "KHR_materials_ior") ior: Option<JIor>
+}
+
+@derive(std.Json)
+priv struct JFibra {
+    color: Vec<f64>
+    melanin: f64
+    redness: f64
+    roughness: f64
+    @std.Json(rename: "azimuthalRoughness") transversal: f64
+    @std.Json(rename: "cuticleTiltDegrees") inclinacion: f64
+    ior: f64
+    variation: f64
 }
 
 @derive(std.Json)
@@ -169,10 +202,12 @@ priv struct JMaterial {
 priv struct JPerspectiva { yfov: f64 }
 
 @derive(std.Json)
-priv struct JCamara { perspective: Option<JPerspectiva> }
+priv struct JCamara { name: Option<str>, perspective: Option<JPerspectiva> }
 
 @derive(std.Json)
 priv struct JTodo {
+    extensions: Option<JExtEscena>
+    @std.Json(rename: "extensionsUsed") usadas: Option<Vec<str>>
     @std.Json(rename: "extensionsRequired") requeridas: Option<Vec<str>>
     nodes: Option<Vec<JNodo>>
     meshes: Option<Vec<JMalla>>

@@ -1,0 +1,29 @@
+namespace motor
+
+priv fn gris(v: u32, e: u32) -> u32 { v | (v << 9) | (v << 18) | (e << 27) }
+
+test "la tabla del cielo: un cielo parejo no se busca y un sol pequeño se lleva casi todo" {
+    let p = Panorama { ancho: 64, alto: 32, pixeles: Vec.filled(64 * 32, gris(256, 16)) }
+    assert tabla_del_cielo(p).len() == 0
+    // Un píxel 2048 veces más brillante en la fila 16, columna 40
+    p.pixeles[16 * 64 + 40] = gris(256, 27)
+    let t = tabla_del_cielo(p)
+    assert t.len() == 4 + 33 + 32 * 65
+    assert t[0] == 64 && t[1] == 32
+    let parte = std.f32.from_bits(t[2])
+    assert parte > 0.4 && parte < 1.0
+    // Las filas acumulan de 0 a 1 sin bajar nunca
+    let antes = 0.0f32
+    for y in 0..=32 {
+        let v = std.f32.from_bits(t[4 + y])
+        assert v >= antes
+        antes = v
+    }
+    assert antes == 1.0
+    // En su fila, el sol se lleva unos 6/8; los vecinos, un octavo cada uno por la mezcla de la foto
+    let fila = 4 + 33 + 16 * 65
+    let sol = std.f32.from_bits(t[fila + 41]) - std.f32.from_bits(t[fila + 40])
+    assert std.f32.abs(sol - 0.75) < 0.01
+    let lado = std.f32.from_bits(t[fila + 40]) - std.f32.from_bits(t[fila + 39])
+    assert std.f32.abs(lado - 0.125) < 0.01
+}

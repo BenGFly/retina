@@ -1,0 +1,240 @@
+#version 460
+// Desde la fuente hasta el primer receptor mate tras uno o más cristales.
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#include "comun.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform P {
+  uint64_t toma, fotones, transformaciones, cristales;
+  uint n_cristales, cantidad, semilla;
+} pc;
+Toma T_;
+#include "azar.glsl"
+#include "geometria.glsl"
+#include "materiales/base.glsl"
+#include "materiales/camaleon.glsl"
+#include "materiales/suelo.glsl"
+#include "materiales/bichos.glsl"
+#include "materiales/granos.glsl"
+#include "materiales/patrones.glsl"
+#include "reflejo.glsl"
+#include "volumen.glsl"
+#include "lamparas.glsl"
+#define LANZA_FOTONES
+#include "fotones.glsl"
+
+struct Destino { uint objeto, caras; float peso, suma; };
+layout(buffer_reference, scalar) readonly buffer Destinos { Destino d[]; };
+// Las tres filas de la transformación de instancia de Vulkan y 16 bytes de datos.
+struct Pieza { mat3x4 filas; uvec4 resto; };
+layout(buffer_reference, scalar) readonly buffer Piezas { Pieza d[]; };
+
+vec2 en_triangulo() {
+  vec2 b = azar2();
+  return b.x + b.y > 1. ? 1. - b : b;
+}
+
+// Se elige un triángulo del cristal y un punto uniforme dentro de él. El
+// peso devuelve el área dividida por la probabilidad de elegir la cara.
+Destino destino(out vec3 p, out vec3 n, out float peso) {
+  Destinos tabla = Destinos(pc.cristales);
+  uint a = 0u, b = pc.n_cristales - 1u;
+  float total = tabla.d[b].suma, u = azar1() * total;
+  while (a < b) {
+    uint m = (a + b) >> 1;
+    if (u < tabla.d[m].suma) b = m; else a = m + 1u;
+  }
+  Destino z = tabla.d[a];
+  Inst ob = Insts(T_.insts).d[z.objeto];
+  Uints ind = Uints(ob.indices); Verts v = Verts(ob.verts);
+  uint j = 3u * min(uint(azar1() * float(z.caras)), z.caras - 1u);
+  mat3x4 M = Piezas(pc.transformaciones).d[z.objeto].filas;
+  vec3 o = v.d[ind.d[j]].p;
+  vec3 e = vec4(v.d[ind.d[j+1u]].p - o, 0.) * M;
+  vec3 f = vec4(v.d[ind.d[j+2u]].p - o, 0.) * M;
+  vec2 bc = en_triangulo();
+  p = vec4(o, 1.) * M + e * bc.x + f * bc.y;
+  vec3 q = cross(e, f);
+  peso = .5 * length(q) * (float(z.caras) * total / z.peso);
+  n = normalize(q);
+  return z;
+}
+
+// Radiancia dividida por la densidad de la dirección, igual que al buscar
+// la luz desde una superficie. El sol visto por vidrio puede ser más ancho.
+vec3 fuente(vec3 p, out vec3 wi, out float t) {
+  bool sol = lum(T_.sol_color) > 0. && T_.sol_cos_cristal < 1.;
+  bool focos = CON_LAMPARAS && T_.n_lamparas > 0u;
+  bool luces = T_.n_luces > 0u;
+  float ps = sol ? (focos || luces ? .8 : 1.) : 0.;
+  float u = azar1();
+  t = 1e6;
+  if (u < ps) {
+    wi = cono_luz(T_.sol_dir, 1. - T_.sol_cos_cristal, azar2());
+    return T_.sol_color / ps;
+  }
+  float pl = (1. - ps) / (focos && luces ? 2. : 1.);
+  if (focos && u < ps + pl) {
+    uint i = min(uint(azar1() * float(T_.n_lamparas)), T_.n_lamparas - 1u);
+    float pdf;
+    return toma_lampara(lampara(i), p, wi, t, pdf) * (float(T_.n_lamparas) / pl);
+  }
+  if (!luces) return vec3(0.);
+  Luces tabla = Luces(T_.luces);
+  uint a = 0u, b = T_.n_luces - 1u;
+  float k = azar1();
+  while (a < b) {
+    uint m = (a + b) >> 1;
+    if (k < tabla.d[m].acum) b = m; else a = m + 1u;
+  }
+  Luz l = tabla.d[a];
+  vec2 bc = en_triangulo();
+  vec3 q = l.p + bc.x * l.e1 + bc.y * l.e2 - p;
+  t = length(q);
+  if (t <= 0. || l.prob <= 0.) return vec3(0.);
+  wi = q / t;
+  vec3 normal = cross(l.e1, l.e2);
+  vec2 uv = (1. - bc.x - bc.y) * l.t0 + bc.x * l.t1 + bc.y * l.t2;
+  uint mat = l.material;
+  float cobertura = 1.;
+  if (CON_ALFA && (mat & LUZ_ALFA) != 0u) {
+    Inst emisor = Insts(T_.insts).d[mat & ~LUZ_ALFA];
+    mat = emisor.material;
+    cobertura = cobertura_luz(emisor, a, bc, uv);
+  }
+  return emision_fuente(mat, uv, normalize(normal), wi) * (cobertura * .5 * abs(dot(normal, wi)) / (t*t*pl*l.prob));
+}
+
+// En un recorte o una textura con opacidad también puede pasar un fotón.
+bool cubre_foton(rayQueryEXT q) {
+  int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false);
+  uint k = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
+  Inst ob = Insts(T_.insts).d[i];
+  uint j = ob.mats != 0ul ? Uints(ob.mats).d[k] : ob.material;
+  Mat m = Mats(T_.mats).d[j];
+  return (m.marcas & M_ALFA) == 0u || azar() < opacidad(q, ob, k, j, m);
+}
+
+// El índice del fotón es fijo. El cero en la lista significa fin.
+void deposita(rayQueryEXT q, vec3 flujo, vec3 wi, uint profundidad) {
+  float area;
+  uvec2 sitio = celda_foton(q, area);
+  if (area <= 0. || any(isnan(flujo)) || any(isinf(flujo))) return;
+  MapaFotones mapa = MapaFotones(pc.fotones);
+  uint i = gl_GlobalInvocationID.x;
+  uint anterior = atomicExchange(mapa.cabeza[sitio.x], i + 1u);
+  mapa.d[i] = Foton(anterior | (profundidad << 24), sitio.y, flujo / area, wi);
+}
+
+// Elegimos entre cuatro puntos con preferencia por la zona enfocada y
+// las caras al sol. No se descarta la luz que sale de fuera del encuadre.
+Destino elige_cristal(out vec3 p, out vec3 n, out float peso) {
+  Destino z;
+  float suma = 0., elegido = 1.;
+  vec3 foco = T_.cam + T_.cam_z * T_.foco;
+  float ancho = max(2. * T_.tan_fov * T_.foco, 1.e-6);
+  bool sol = lum(T_.sol_color) > 0. && T_.sol_cos_cristal < 1.;
+  for (int j = 0; j < 4; j++) {
+    vec3 x, normal;
+    float a;
+    Destino c = destino(x, normal, a);
+    vec3 u = (x - foco) / ancho;
+    float r2 = dot(u, u);
+    float v = .08 + .92 / (1. + r2 * r2);
+    if (sol && a > 0.) v *= .25 + .75 * max(0., dot(normal, T_.sol_dir));
+    suma += v;
+    float b = azar();
+    if (j == 0 || b * suma < v) { elegido = v; z = c; p = x; n = normal; peso = a; }
+  }
+  // Cada propuesta aporta una cuarta parte. Se divide por la probabilidad
+  // de haber elegido justo esta para conservar la energía del conjunto.
+  peso *= suma / (4. * elegido);
+  return z;
+}
+
+void main() {
+  uint i = gl_GlobalInvocationID.x;
+  if (i >= pc.cantidad) return;
+  T_ = Toma(pc.toma);
+  // La misma sucesión de Sobol acompaña al cristal de un fotograma al
+  // siguiente. Las muestras de cámara siguen cambiando con el fotograma.
+  g_sem = mezcla(pc.semilla ^ 0xc24639abu, T_.trozo);
+  g_i = i; g_dim = 0u; g_pcg = mezcla(g_sem, i);
+  vec3 p, n, wi;
+  float peso, t;
+  Destino elegido = elige_cristal(p, n, peso);
+  if (peso <= 0.) return;
+  vec3 flujo = fuente(p, wi, t);
+  if (lum(flujo) <= 0.) return;
+  flujo *= abs(dot(n, wi)) * (peso / float(pc.cantidad));
+
+  // Al mirar hacia la fuente desde la cara elegida, una cara anterior del
+  // mismo cristal también la oculta. Así cada camino solo se lanza una vez.
+  float margen = 2.e-6 * max(1., length(p));
+  vec3 o = p + margen * wi, d = -wi;
+  rayQueryEXT sombra;
+  uint flags = CON_ALFA ? 0u : gl_RayFlagsOpaqueEXT;
+  rayQueryInitializeEXT(sombra, accelerationStructureEXT(T_.acel), flags | gl_RayFlagsTerminateOnFirstHitEXT | CARAS, TODO, o, 0., wi, max(0., t - 3. * margen));
+  while (rayQueryProceedEXT(sombra)) {
+    if (CON_ALFA && cubre_foton(sombra)) rayQueryConfirmIntersectionEXT(sombra);
+  }
+  if (rayQueryGetIntersectionTypeEXT(sombra, true) != gl_RayQueryCommittedIntersectionNoneEXT) return;
+  if (CON_CAJAS) flujo *= cruza_humo(o, wi, t);
+
+  for (uint reb = 0u; reb < min(T_.rebotes + 8u, 40u); reb++) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, TODO, o, 0., d, 1e6);
+    while (rayQueryProceedEXT(q)) {
+      if (CON_ALFA && cubre_foton(q)) rayQueryConfirmIntersectionEXT(q);
+    }
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return;
+    if (CON_CAJAS && reb > 0u) flujo *= cruza_humo(o, d, rayQueryGetIntersectionTEXT(q, true));
+    uint id = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true));
+    if (reb == 0u && id != elegido.objeto) return;
+    Inst ob = Insts(T_.insts).d[id];
+    if (ob.luz == -2) return;
+    Mat mat = Mats(T_.mats).d[ob.material];
+    if (!vidrio_foton(mat, ob)) {
+      if (reb > 0u) deposita(q, flujo, -d, reb);
+      return;
+    }
+    Golpe g = detalle(q);
+    bool fuera = dot(g.ng, d) < 0.;
+    vec3 ng = fuera ? g.ng : -g.ng;
+    if (dot(g.ns, ng) < 0.) g.ns = -g.ns;
+    Sup s = superficie(g, d);
+    vec3 h = s.n;
+    if (dot(h, -d) <= .01) h = normalize(h + (.02 - dot(h, -d)) * -d);
+    vec3 ns = h;
+    float a = s.rug * s.rug, ci = dot(-d, ns);
+    if (a > .001) {
+      mat3 B = base(h);
+      h = B * microcara(-d * B, a, azar2());
+    }
+    float e = fuera ? s.ior : 1. / s.ior, co = clamp(dot(-d, h), 0., 1.);
+    float entrada = abs(dot(d, ng));
+    bool rebota = azar1() < fresnel(co, e);
+    if (rebota) {
+      d = reflect(d, h);
+      if (dot(d, ng) <= 0.) return;
+      o = aparta(g.p, ng);
+    } else {
+      d = refract(d, h, 1. / e);
+      if (dot(d, d) < .5 || dot(d, ng) >= 0.) return;
+      d = normalize(d);
+      o = aparta(g.p, -ng);
+      // El camino de la cámara tiñe al entrar. Desde la fuente es al salir.
+      if (!fuera) flujo *= s.base;
+      flujo /= e*e;
+    }
+    // El flujo atraviesa el área geométrica, pero la ley de Snell se
+    // aplica sobre la normal interpolada. Se compensa el cambio de ángulo.
+    if (a > .001) {
+      // Desde la cámara se sortea la normal visible del otro lado. El
+      // cociente de ambas densidades cancela los cosenos de la microcara.
+      float cs = dot(d, rebota ? ns : -ns);
+      if (cs <= 0.) return;
+      flujo *= (ci * (1. + lam(ci, a)) * abs(dot(d, ng))) / max(entrada * cs * (1. + lam(cs, a)), 1e-12);
+    } else flujo *= (co * abs(dot(d, ng))) / max(entrada * abs(dot(d, h)), 1e-12);
+  }
+}

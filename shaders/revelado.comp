@@ -39,7 +39,7 @@ void main() {
       vec3 c = Vec3s(pc.de).d[g.y * grande.x + g.x]; if (pc.fuerza > 0.) c = mix(c, toma(pc.brillo, pc.rde, u), pc.fuerza);
       c = min(c, vec3(1e6));   // muy por encima del blanco: más allá se desborda y sale negro
       vec2 q = (u - .5) * vec2(float(pc.ra.x) / float(pc.ra.y), 1.); c *= pc.tinte * exp2(pc.exposicion) * mix(1., pow(1. / (1. + dot(q, q)), 2.), pc.vineta) * pc.fundido;
-      suma += agx(c);
+      suma += pc.contraste < 0. ? clamp(c, 0., 1.) : agx(c);
     }
     vec3 c = suma / float(pc.detalle * pc.detalle);
     c = mix(12.92 * c, 1.055 * pow(max(c, 1e-8), vec3(1. / 2.4)) - .055, greaterThan(c, vec3(.0031308)));

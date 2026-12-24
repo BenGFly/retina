@@ -1,5 +1,24 @@
 namespace motor
 
+test "el paquete reconoce los once programas y rechaza una tabla cortada" {
+    let b: Vec<u8> = [5, 6, 7]
+    for i in 0..11 {
+        let datos = codigo_calculo()
+        datos[16] = i.to_u8()
+        b.push_bytes(datos.view_of())
+    }
+    for _ in 0..11 { b.push(40); b.push(0); b.push(0); b.push(0) }
+    b.push(82); b.push(83); b.push(80); b.push(51)
+    let p = Shaders.paquete(b.view_of())?
+    assert p.trazador[16] == 0 && p.ser[16] == 2 && p.estabiliza[16] == 6
+    assert p.reparte[16] == 7 && p.ruleta[16] == 8 && p.guia[16] == 9 && p.cache[16] == 10
+    let fallo = false
+    try {
+        let _ = Shaders.paquete(b.view_of()[0..b.len()-1])?
+    } catch { motor.gpu.Error { .. } => { fallo = true } }
+    assert fallo
+}
+
 // Cabecera y punto de entrada mínimos para probar el lector, sin llamar a Vulkan.
 priv fn codigo_calculo() -> Vec<u8> {
     [

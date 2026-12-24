@@ -51,13 +51,26 @@ A film is one Blood file in `src/cortos/`: geometry, materials, animation, camer
 
 `./c.ps1 cortos.<film>.main` compiles it. Render a range with `./salida/cortos.<film>.exe <first-last> <width> <steps> <samples> <folder>`; the header of each `main` lists its arguments.
 
+## If it looks noisy
+
+Settings live in `motor.Ajustes` ([`render.blood`](src/motor/render.blood) explains each one). Try them in this order, and measure with `strip` instead of trusting your eyes:
+
+1. `estabiliza: 2` or `3` merges that many neighbours on each side. It is off by default because a single frame then has to trace its neighbours too; in a video they are already there. `previos` (1) also merges before denoising and only counts with `estabiliza` on.
+2. Fur, grass or wires thinner than a pixel: `detalle: 2` with a quarter of `muestras`. Same time, four times the memory.
+3. Small highlights inside solid glass: `cristal: 3`.
+4. Sun through glass or water drops: `causticas: 163840` (off by default).
+5. A few noisy zones in a clean picture: `reparto: 4` sends the extra rays there (needs 8 steps or more).
+6. Only then, more `muestras`. Four times the rays halve the noise.
+
+Do not lower `tope` to hide bright dots: it removes real light. `exacto: true` turns every shortcut off; use it to compare with another renderer.
+
 ## Sharing the GPU
 
 `./gpu.ps1 '<command>'` waits for its turn. Use it for every long render, so several agents can work at once without spoiling each other's timings. The live session takes the same turn by itself.
 
 ## Changing the engine
 
-`src/motor` is the engine and `shaders` runs on the GPU. Run `./t.ps1` and `./pruebas.ps1`, then prove the change with the Fair (see [CONTRIBUTING.md](CONTRIBUTING.md)): it compares time, error against a reference, flicker, memory and size shot by shot.
+`src/motor` is the engine and `shaders` runs on the GPU. Run `./t.ps1` and `./pruebas.ps1`, then prove the change with the Fair (see [CONTRIBUTING.md](CONTRIBUTING.md)): it compares time, error against a reference, flicker, memory and size shot by shot. For noise, `cortos.ruidos` has thirteen small scenes with one difficulty each; `RUIDOS_*` variables change one setting without recompiling.
 
 The engine is split so several agents can work on it without touching the same file (`src/motor`, unless noted):
 
@@ -67,10 +80,10 @@ The engine is split so several agents can work on it without touching the same f
 | GPU memory and work | `bufer`, `cola`, `tuberias` (programs), `acel` (acceleration structures), `gpu_rayos` (ray tracing pipeline) |
 | Scene, as a film sees it | `escena`, `formas` |
 | From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `crudos` |
-| Denoise, steady video, final colour | `limpia`, `estabiliza`, `revela` |
+| Denoise, steady video, final colour | `limpia`, `estabiliza` (before and after denoising), `revela` |
 | GLB import | `glb`, `glb_json`, `glb_datos`, `glb_mallas`, `glb_materiales`, `glb_animacion` |
 | Live session | `abierto`, `ordenes`, `cambios`, `zona`, `capturas`, `guardado`, `clave` |
-| Light on the GPU | `shaders/trazador.comp` (the path of a ray) and its parts: `azar`, `geometria`, `cielo`, `reflejo`, `luz_directa`, `piel_luz` |
+| Light on the GPU | `shaders/trazador.comp` (the path of a ray) and its parts: `azar`, `geometria`, `cielo`, `lamparas`, `reflejo`, `luz_directa`, `piel_luz`, `volumen`, `cache` (light shared between rays) |
 | Materials on the GPU | `shaders/materiales/`: `base` (shared), `patrones` (dispatch), one file per special material |
 
 The structures in `shaders/comun.glsl` and what `instante.blood` writes follow the same order: change both or neither. `movimiento.spv` and `estabiliza.spv` always travel together.

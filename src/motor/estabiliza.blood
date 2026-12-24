@@ -10,12 +10,19 @@ namespace motor
 pub const MAX_ESTABLE: u32 = 4
 priv const NADIE: u64 = 0xFFFF_FFFF_FFFF_FFFF
 priv const CAMARAS: u64 = 128
-/// Lo que ocupa cada píxel guardado: pasos, luz y color.
-priv const POR_PIXEL: u64 = 36
+/// Lo que ocupa cada píxel guardado: luz (4 B), color (4 B) y pasos (20 B).
+priv const POR_PIXEL: u64 = 28
+/// Con `previos`, además la luz sin limpiar, la normal y el color sin limpiar.
+priv const POR_PIXEL_CRUDO: u64 = 40
+/// Dónde empiezan los pasos, en bytes por píxel. Igual que en estable.glsl.
+priv const EN_PASOS: u64 = 8
 
 priv struct Estable {
-    /// Vecinos a cada lado; 0 si está apagado.
+    /// Vecinos a cada lado; 0 si está apagado. Son los de después de limpiar y los de antes.
     radio: u64
+    previos: u64
+    /// Con `previos`: si lo que hay en el hueco ya se ha limpiado junto con sus vecinos.
+    limpio: Vec<bool>
     movimiento: motor.gpu.Tuberia
     junta: motor.gpu.Tuberia
     subida: motor.gpu.Bufer
@@ -35,7 +42,9 @@ priv struct Estable {
 
 priv fn prepara_estable(mut g: motor.gpu.Gpu, a: Ajustes, spv: Shaders, opciones: u32, mallas: Vec<MallaGpu>, objetos: Vec<ObjetoGpu>, e: Escena, n_huesos: u64, n_pesos: u64) -> Estable
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    let radio = if a.limpiar { std.num.min(a.estabiliza, MAX_ESTABLE).to_u64() } else { 0u64 }
+    let tras = if a.limpiar { std.num.min(a.estabiliza, MAX_ESTABLE).to_u64() } else { 0u64 }
+    let previos = if tras > 0 && !a.archivar { std.num.min(a.previos.to_u64(), MAX_ESTABLE.to_u64() - tras) } else { 0u64 }
+    let radio = tras + previos
     let no = objetos.len()
     let huesos = mult(CAMARAS + 2 * no * 64, 64)
     let formas = mult(huesos + 2 * n_huesos * 48, 64)
@@ -47,6 +56,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let tiene: Vec<u64> = []
     let tomas: Vec<u32> = []
     let revelados: Vec<Revelado> = []
+    let limpio: Vec<bool> = []
     if radio > 0 {
         for _ in 0..2 {
             for i in 0..objetos.len() {
@@ -55,14 +65,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             }
         }
         for _ in 0..2 * radio + 1 {
-            huecos.push(g.bufer(a.ancho.to_u64() * a.alto.to_u64() * POR_PIXEL, .Grafica)?)
+            huecos.push(g.bufer(a.ancho.to_u64() * a.alto.to_u64() * (if previos > 0 { POR_PIXEL_CRUDO } else { POR_PIXEL }), .Grafica)?)
+            limpio.push(false)
             tiene.push(NADIE)
             tomas.push(0)
             revelados.push(Revelado {})
         }
     }
     Estable {
-        radio
+        radio, previos, limpio
         movimiento: g.tuberia_con_curvas(spv.movimiento, opciones, g.barridas)?
         junta: g.tuberia_especializada(spv.estabiliza, opciones)?
         subida, posturas, dobladas, huesos, formas, n_huesos, n_pesos, huecos, tiene, tomas, revelados
@@ -122,7 +133,7 @@ priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64) needs { std.Unsa
 }
 
 /// `c` es la cámara del fotograma que se guarda: su desenfoque dice lo anchos que son los contornos.
-priv fn pasa_estable(mut r: Render, huecos: [u64], modo: u32, piso: f32, c: Camara) -> f32
+priv fn pasa_estable(mut r: Render, huecos: [u64], modo: u32, radio: u64, piso: f32, c: Camara) -> f32
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let d: Vec<u32> = []
     par(mut d, r.planos.dir)
@@ -130,7 +141,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     d.push(r.a.ancho)
     d.push(r.a.alto)
     d.push(modo)
-    d.push(r.estable.radio.to_u32())
+    d.push(radio.to_u32())
     d.push(std.f32.to_bits(piso))
     d.push(std.f32.to_bits(c.lente * r.a.alto.to_f32() * 0.5 / std.f32.tan(c.fov * 0.5 * 0.017453292)))
     d.push(std.f32.to_bits(1.0 / std.f32.max(if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }, 0.001)))
@@ -173,9 +184,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 /// Mismo recorrido al terminar de trazar y al reabrir los planos y pasos de un archivo.
 priv fn limpia_hueco(mut r: Render, h: u64, n: u64, c: Camara, v: Revelado)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    if r.limpiador is .Some(l) { l.pasa()? }
     let dir: [u64; 1] = [r.estable.huecos[h].dir]
-    let _ = pasa_estable(mut r, dir, 0, 0.0, c)?
+    if r.estable.previos > 0 {
+        let _ = pasa_estable(mut r, dir, 2, 0, 0.0, c)?
+        if r.limpiador is .Some(l) { l.pasa_auxiliares()? }
+        let _ = pasa_estable(mut r, dir, 5, 0, 0.0, c)?
+        // Los que se hubieran juntado con lo que había aquí ya no valen
+        for i in 0..r.estable.tiene.len() { if r.estable.tiene[i] == NADIE || (r.estable.tiene[i] <= n + r.estable.previos && n <= r.estable.tiene[i] + r.estable.previos) { r.estable.limpio[i] = false } }
+        r.estable.limpio[h] = false
+    } else {
+        if r.limpiador is .Some(l) { l.pasa()? }
+        let _ = pasa_estable(mut r, dir, 0, 0, 0.0, c)?
+    }
     r.estable.tiene[h] = n
     r.estable.tomas[h] = c.toma
     r.estable.revelados[h] = v
@@ -183,14 +203,36 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 
 priv fn junta_huecos(mut r: Render, yo: u64, v: Revelado, c: Camara)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    let radio = r.estable.radio
-    let cuantos = 2 * radio + 1
+    let tras = r.estable.radio - r.estable.previos
+    if r.estable.previos > 0 {
+        let cuantos = 2 * r.estable.radio + 1
+        for k in (yo - std.num.min(yo, tras))..yo + tras + 1 {
+            let h = k % cuantos
+            if r.estable.limpio[h] || r.estable.tomas[h] != r.estable.tomas[yo % cuantos] { continue }
+            let juntos = ventana(r, k, r.estable.previos)
+            let _ = pasa_estable(mut r, juntos, 3, r.estable.previos, 0.0, c)?
+            if r.limpiador is .Some(l) { l.pasa_luz()? }
+            let dir: [u64; 1] = [r.estable.huecos[h].dir]
+            let _ = pasa_estable(mut r, dir, 4, 0, 0.0, c)?
+            r.estable.limpio[h] = true
+        }
+    }
+    let dirs = ventana(r, yo, tras)
+    let _ = pasa_estable(mut r, dirs, if r.estable.previos > 0 { 6 } else { 1 }, tras, 0.05 / std.f32.pow(2.0, v.exposicion), c)?
+}
+
+/// Los huecos de `yo` y de sus vecinos hasta `radio`, en orden. 0 donde no hay o es otra toma.
+priv fn ventana(r: Render, yo: u64, radio: u64) -> Vec<u64> {
+    let cuantos = 2 * r.estable.radio + 1
     let toma = r.estable.tomas[yo % cuantos]
     let dirs: Vec<u64> = []
-    for i in 0..cuantos {
+    for i in 0..2 * radio + 1 {
         let k = yo + i
-        let vale = k >= radio && r.estable.tomas[(k - radio) % cuantos] == toma
+        let vale = k >= radio && r.estable.tiene[(k - radio) % cuantos] == k - radio && r.estable.tomas[(k - radio) % cuantos] == toma
         dirs.push(if vale { r.estable.huecos[(k - radio) % cuantos].dir } else { 0u64 })
     }
-    let _ = pasa_estable(mut r, dirs, 1, 0.05 / std.f32.pow(2.0, v.exposicion), c)?
+    dirs
 }
+
+/// Vecinos por lado que se juntan después de limpiar: lo que pide `Ajustes.estabiliza`.
+fn Render.vecinos(r: Render) -> u64 { if r.estable.radio > 0 { r.estable.radio - r.estable.previos } else { 0 } }

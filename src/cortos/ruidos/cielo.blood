@@ -1,0 +1,96 @@
+// El disco forma parte de la imagen HDR. No hay un sol adicional.
+// Su diámetro, de algo menos de un grado, deja muy pocos texeles
+// brillantes entre más de dos millones de muestras de cielo.
+namespace cortos.ruidos
+
+priv fn empaqueta(c: math.Vec3) -> u32 {
+    let a = std.num.max(c.x, std.num.max(c.y, c.z))
+    let escala = 8192.0f32
+    let exp = 11u32
+    while escala * a > 511.0 && exp < 31 { escala *= 0.5; exp += 1 }
+    (exp << 27) | ((c.z * escala + 0.5).to_u32() << 18) | ((c.y * escala + 0.5).to_u32() << 9) | (c.x * escala + 0.5).to_u32()
+}
+
+priv fn marina() -> motor.Panorama {
+    let foto = motor.Panorama { ancho: 2048, alto: 1024, pixeles: Vec.with_capacity(2048 * 1024) }
+    let sol = v(-0.541, 0.728, 0.413).normalize_or_zero()
+    let meridianos: Vec<(f32, f32, f32)> = []
+    for i in 0..2048 {
+        let a = (i.to_f32() - 1023.5) * VUELTA / 2048.0
+        meridianos.push((std.f32.sin(a), -std.f32.cos(a), a))
+    }
+    for j in 0..1024 {
+        let a = (511.5 - j.to_f32()) * VUELTA / 2048.0
+        let y = std.f32.sin(a)
+        let r = std.f32.cos(a)
+        let cielo = v(0.062, 0.208, 0.503).lerp(v(1.05, 1.24, 1.573), std.f32.exp(-6.97 * std.num.max(0.0, y)))
+        for (x, z, b) in meridianos {
+            let d = v(x * r, y, z * r)
+            let u = std.num.max(0.0, 1.0 - d.dot(sol))
+            let resplandor = 0.012 / (0.008 + u) + 0.019 / (0.106 + u)
+            let disco = 48400.0 * (1.0 - std.f32.smoothstep(0.000021, 0.000034, u))
+            let c = cielo.add(v(1.0, 0.869, 0.655).scale(disco + resplandor))
+            if y < 0.09 {
+                let costa = 0.005 + 0.019 * std.f32.sin(b * 9.2) + 0.019 * std.f32.sin(b * 18.3) + 0.007 * std.f32.sin(56.7 * b)
+                if y < costa { c = v(0.432, 0.606, 0.792) }
+                if y < -0.003 {
+                    let onda = std.f32.sin(y * 1189.0 + 1.74 * std.f32.sin(b * 34.0)) * std.f32.cos(b * 25.0)
+                    c = v(0.031, 0.323, 0.447).lerp(v(0.115, 0.517, 0.719), 0.51 + 0.37 * onda)
+                    c = c.lerp(v(0.158, 0.137, 0.105), std.f32.smoothstep(0.116, 0.562, -y))
+                }
+            }
+            foto.pixeles.push(empaqueta(c))
+        }
+    }
+    foto
+}
+
+priv fn terraza(mut e: motor.Escena) -> Plano {
+    e.panorama = marina()
+    e.cielo = motor.Cielo { luz_sol: math.Vec3.ZERO }
+    e.revelado.exposicion = -0.15
+    let cal = color(mut e, v(0.644, 0.611, 0.539), 0.87)
+    let junta = color(mut e, v(0.267, 0.203, 0.144), 0.85)
+    let mate = color(mut e, v(0.776, 0.378, 0.062), 0.849)
+    let brillo = metal(mut e, v(0.843, 0.884, 0.946), 0.087)
+    let plastico = barniz(mut e, v(0.668, 0.031, 0.016), 0.284)
+    let hueso = barniz(mut e, v(0.865, 0.803, 0.67), 0.321)
+    let tinta = color(mut e, v(0.026, 0.104, 0.168), 0.52)
+    let bola_lisa = e.malla(motor.formas.esfera(112, 56))
+    caja(mut e, v(0.0, -0.134, 0.21), v(5.1, 0.21, 2.67), 0.014, junta)
+    for i in 0..7 {
+        for j in 0..4 {
+            caja(mut e, v((i.to_f32() - 3.0) * 0.642, -0.016, (j.to_f32() - 1.47) * 0.637), v(0.639, 0.032, 0.633), 0.003, cal)
+        }
+    }
+    caja(mut e, v(0.0, -0.064, -1.094), v(5.1, 0.147, 0.213), 0.008, cal)
+    caja(mut e, v(0.0, -0.014, -0.966), v(5.1, 0.039, 0.032), 0.003, tinta)
+    let r = 0.198f32
+    for (x, z, mat) in [(-0.49f32, 0.112f32, mate), (-0.018, -0.117, brillo), (0.46, 0.062, plastico)] {
+        let p = v(x, r, z)
+        bola(mut e, bola_lisa, p, r, mat)
+        if mat != brillo {
+            let t = tras(p).mul(math.Transform.from_rotation_z(if x > 0.0 { -0.73f32 } else { 0.51 }))
+            for a in [-0.04f32, 0.04] {
+                let perfil: Vec<math.Vec2> = []
+                for i in 0..=4 {
+                    let y = a + 0.0031 * (i.to_f32() - 2.0)
+                    perfil.push(xy(std.f32.sqrt(r * r - y * y) + 0.00051, y))
+                }
+                let m = e.malla(motor.formas.torno(perfil, 144))
+                let _ = e.objeto(m, if x > 0.0 { hueso } else { tinta }, t)
+            }
+        }
+    }
+    bola(mut e, bola_lisa, v(0.169, 0.064, 0.339), 0.064, hueso)
+    let ojo = v(0.228, 0.46, 1.959)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.0, 0.219, 0.0), fov: 19.65, lente: 0.0038, foco: ojo.distance(v(0.0, 0.2, 0.13)) },
+        viaje: v(0.09, 0.013, -0.019), mira: v(0.022, 0.0, 0.0)
+    }
+}
+
+test "el panorama guarda el sol por encima del blanco corriente" {
+    let a = empaqueta(v(48400.0, 39820.0, 31203.0))
+    assert (a >> 27) == 31 && (a & 511) == 378
+}

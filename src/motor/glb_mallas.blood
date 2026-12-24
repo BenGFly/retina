@@ -134,12 +134,13 @@ priv fn lee_hebras(d: Datos, p: JParte) -> motor.Malla fails { Error } {
     let radio = decimales(d, ir)?
     let pares = enteros(d, ii)?
     let n = radio.len()
-    if pos.len() != 3 * n || pares.len() % 2 != 0 { fail Error { que: "posiciones, radios e índices de las hebras incompatibles" } }
+    if d.accesos[ip].forma != "VEC3" || d.accesos[ir].forma != "SCALAR" || d.accesos[ii].forma != "SCALAR" || n < 2 || pos.len() != 3 * n || pares.len() % 2 != 0 { fail Error { que: "posiciones, radios e índices de las hebras incompatibles" } }
     // Qué puntos siguen a otro: el que no sigue a nadie es una raíz
     let sigue: Vec<u8> = Vec.filled(n, 0)
     for k in 0..pares.len() / 2 {
         let a = pares[2 * k].to_u64()
         if a + 1 >= n || pares[2 * k + 1].to_u64() != a + 1 { fail Error { que: "los puntos de cada hebra tienen que ir seguidos" } }
+        if sigue[a + 1] == 1 { fail Error { que: "tramo de hebra repetido" } }
         sigue[a + 1] = 1
     }
     let m = motor.Malla.vacia()
@@ -150,6 +151,8 @@ priv fn lee_hebras(d: Datos, p: JParte) -> motor.Malla fails { Error } {
     for i in 0..n {
         orden = if sigue[i] == 1 { orden + 1 } else { 0 }
         let ultimo = i + 1 == n || sigue[i + 1] == 0
+        if ultimo && orden == 0 { fail Error { que: "punto de hebra aislado" } }
+        if radio[i] < 0.0 || !std.f32.is_finite(radio[i]) { fail Error { que: "radio de hebra no válido" } }
         let aqui = vec3_en(pos, 3 * i)
         let antes = if orden == 0 { aqui } else { vec3_en(pos, 3 * (i - 1)) }
         let luego = if ultimo { aqui } else { vec3_en(pos, 3 * (i + 1)) }

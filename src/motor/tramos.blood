@@ -1,0 +1,75 @@
+// La lista de luces, dividida en 128 tramos seguidos. Cada zona de la imagen aprende cuáles la alumbran (guia.glsl) y manda
+// ahí la mitad de sus rayos de sombra: con cien bombillas, casi todas quedan lejos o tapadas y buscarlas al azar es ruido.
+namespace motor
+
+/// Tramos en que se divide la lista de luces. GUIA_LUCES en guia.glsl.
+priv const TRAMOS: u64 = 128
+
+/// Lo que ocupan: dónde empieza cada uno y la potencia que queda antes, con el final.
+priv const TAM_TRAMOS: u64 = (TRAMOS + 1) * 8
+
+/// Dónde empieza cada tramo. `grupos` son los triángulos de cada objeto que da luz: mientras quepan, ningún tramo mezcla dos
+/// objetos y los que sobran parten los más finos. Los que no hacen falta quedan vacíos al final.
+priv fn tramos_de(grupos: Vec<u64>) -> Vec<u32> {
+    let n: u64 = 0
+    for g in grupos { n += g }
+    let desde: Vec<u32> = []
+    let empieza: u64 = 0
+    if n > 0 && grupos.len() <= TRAMOS {
+        let sobran = TRAMOS - grupos.len()
+        for g in grupos {
+            let partes = std.num.min(g, 1 + sobran * g / n)
+            for k in 0..partes { desde.push((empieza + k * g / partes).to_u32()) }
+            empieza += g
+        }
+    } else if n > 0 {
+        // Más objetos que tramos: cada uno junta varios seguidos
+        for i in 0..grupos.len() {
+            if desde.len() * grupos.len() <= i * TRAMOS { desde.push(empieza.to_u32()) }
+            empieza += grupos[i]
+        }
+    }
+    while desde.len() <= TRAMOS { desde.push(n.to_u32()) }
+    desde
+}
+
+/// Parte de la potencia total que queda antes de cada tramo, con las mismas cuentas que `Luz.acum`.
+priv fn antes_de(desde: Vec<u32>, fuerza: Vec<f32>, suma: f64) -> Vec<f32> {
+    let antes: Vec<f32> = []
+    let acum: f64 = 0.0
+    for i in 0..fuerza.len() {
+        while desde[antes.len()].to_u64() == i { antes.push(acum.to_f32()) }
+        acum += fuerza[i].to_f64() / suma
+    }
+    while antes.len() <= TRAMOS { antes.push(1.0) }
+    antes
+}
+
+test "los tramos de luces cubren la lista sin mezclar objetos" {
+    let d = tramos_de([12, 1, 300])
+    assert d.len() == 129 && d[0] == 0 && d[128] == 313
+    let corta_12 = false
+    let corta_13 = false
+    for i in 0..128u64 {
+        assert d[i] <= d[i + 1]
+        if d[i] == 12 { corta_12 = true }
+        if d[i] == 13 { corta_13 = true }
+    }
+    assert corta_12 && corta_13
+}
+
+test "con más objetos que tramos se juntan los seguidos" {
+    let g: Vec<u64> = Vec.filled(1000, 12)
+    let d = tramos_de(g)
+    assert d.len() == 129 && d[0] == 0 && d[127] < 12000 && d[128] == 12000
+    for i in 0..128u64 { assert d[i] < d[i + 1] && d[i] % 12 == 0 }
+}
+
+test "la potencia que queda antes de cada tramo coincide con la suma de las luces" {
+    let f: Vec<f32> = [1.0, 3.0, 4.0]
+    let d = tramos_de([1, 2])
+    let a = antes_de(d, f, 8.0)
+    assert a.len() == 129 && a[0] == 0.0 && a[1] == 0.125 && a[2] == 0.5 && a[3] == 1.0 && a[128] == 1.0
+    let nada: Vec<u64> = []
+    assert tramos_de(nada)[128] == 0
+}

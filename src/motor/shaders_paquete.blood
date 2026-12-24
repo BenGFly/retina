@@ -1,0 +1,38 @@
+// El ejecutable de Retina lleva los programas de la gráfica detrás del código.
+// El índice final contiene once tamaños de 32 bits y la firma RSP3 (retina.ps1).
+namespace motor
+
+priv const PROGRAMAS: u64 = 11
+
+priv fn dato_paquete(b: [u8], i: u64) -> u64 {
+    b[i].to_u64() | (b[i+1].to_u64() << 8) | (b[i+2].to_u64() << 16) | (b[i+3].to_u64() << 24)
+}
+
+pub fn Shaders.paquete(b: [u8]) -> Shaders fails { motor.gpu.Error } {
+    let mal = motor.gpu.Error { donde: "faltan programas de la gráfica en Retina. Vuelve a compilar con retina.ps1", codigo: 0 }
+    let indice = 4 * PROGRAMAS + 4
+    if b.len < indice || dato_paquete(b, b.len - 4) != 0x33505352 { fail mal }
+    let tabla = b.len - indice
+    let inicio = tabla
+    for i in 0..PROGRAMAS {
+        let n = dato_paquete(b, tabla + i * 4)
+        if n < 20 || n > inicio || n % 4 != 0 { fail mal }
+        inicio -= n
+    }
+    let programas: Vec<Vec<u8>> = []
+    for i in 0..PROGRAMAS {
+        let fin = inicio + dato_paquete(b, tabla + i * 4)
+        if dato_paquete(b, inicio) != 0x07230203 { fail mal }
+        let p: Vec<u8> = Vec.with_capacity(fin - inicio)
+        p.push_bytes(b[inicio..fin])
+        programas.push(p)
+        inicio = fin
+    }
+    Shaders {
+        trazador: programas[0].clone(), rayos: programas[1].clone(), ser: programas[2].clone()
+        piel: programas[3].clone(), revelado: programas[4].clone()
+        movimiento: programas[5].clone(), estabiliza: programas[6].clone()
+        reparte: programas[7].clone(), ruleta: programas[8].clone()
+        guia: programas[9].clone(), cache: programas[10].clone()
+    }
+}

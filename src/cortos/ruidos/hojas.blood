@@ -1,0 +1,112 @@
+// Amapolas en la linde. La misma lámina sirve de brizna, hoja o
+// pétalo. Los dos lados del pliegue tienen distinta normal.
+namespace cortos.ruidos
+
+priv fn lamina(mut m: motor.Malla, p: math.Vec3, eje: math.Vec3, curva: math.Vec3, lado: math.Vec3, c: math.Vec3, ancha: bool, pasos: u32) {
+    let n = if ancha { 18u32 } else { 2u32 }
+    let base = m.n_vertices().to_u32()
+    for j in 0u32..=pasos {
+        let t = j.to_f32() / pasos.to_f32()
+        let ancho = if ancha { 0.057 + 0.937 * std.f32.sin(2.14 * t) } else { 0.232 + 0.719 * std.f32.sin(2.914 * t + 0.194) }
+        let medio = p.add(eje.scale(t)).add(curva.scale(t * t))
+        let normal = lado.cross(eje.add(curva.scale(2.0 * t))).normalize_or_zero()
+        for i in 0u32..=n {
+            let x = 2.0 * i.to_f32() / n.to_f32() - 1.0
+            let onda = if ancha { 0.076 * std.f32.cos(10.43 * x + 1.4 * t) } else { 0.0 }
+            let alto = lado.length() * ancho * (x * x * 0.34 + onda)
+            let recorte = if ancha { (0.25 * x * x + 0.018 * std.f32.cos(14.1 * x)) * t * t * t } else { 0.0 }
+            let q = medio.add(lado.scale(x * ancho)).add(normal.scale(alto)).sub(eje.scale(recorte))
+            let luz = if ancha { 0.153 + 0.86 * std.f32.smoothstep(0.25, 0.91, t) + onda } else { 0.36 + t * 0.83 + (if i == 1 { 0.101f32 } else { 0.0 }) }
+            motor.formas.vertice(mut m, q, normal.sub(lado.normalize_or_zero().scale(0.37 * x)), tinte(c.scale(luz)), -1.0)
+            if j < pasos && i < n {
+                let k = base + j * (n + 1) + i
+                cara(mut m, k, k + 1, k + n + 1)
+                cara(mut m, k + 1, k + n + 2, k + n + 1)
+            }
+        }
+    }
+}
+
+priv fn amapola(mut m: motor.Malla, p: math.Vec3, r: f32, a: f32, mut s: u32) {
+    let d = v(0.23 * std.f32.sin(a), 0.61, 0.882).normalize_or_zero()
+    let x = math.Vec3.Y.cross(d).normalize_or_zero()
+    let y = d.cross(x)
+    for j in 0..6 {
+        let b = VUELTA * j.to_f32() / 6.0 + a
+        let l = x.scale(std.f32.cos(b)).add(y.scale(std.f32.sin(b)))
+        let u = (0.826 + 0.213 * azar(mut s)) * r
+        let hacia = l.scale(0.73 * u).add(d.scale(0.58 * u))
+        let curva = l.scale(0.294 * u).sub(d.scale(u * (0.24 + 0.521 * azar(mut s))))
+        let c = v(0.884, 0.017, 0.0031).lerp(v(0.981, 0.082, 0.015), azar(mut s))
+        lamina(mut m, p, hacia, curva, l.cross(d).scale(0.682 * u), c, true, 9)
+    }
+    for j in 0..49 {
+        let b = 2.4 * j.to_f32()
+        let l = x.scale(std.f32.cos(b)).add(y.scale(std.f32.sin(b)))
+        let u = r * 0.21 * std.f32.sqrt(azar(mut s))
+        let q = p.add(l.scale(u)).add(d.scale(0.11 * r))
+        let c = if j % 4 == 0 { v(0.74, 0.442, 0.047) } else { v(0.044, 0.019, 0.043) }
+        lamina(mut m, q, d.scale(0.218 * r), l.scale(0.102 * r), l.cross(d).scale(0.028 * r), c, false, 2)
+    }
+}
+
+priv fn ribera(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo {
+        sol: v(-0.318, 0.272, -1.0).normalize_or_zero(), luz_sol: v(14.7, 9.16, 3.84), radio_sol: 0.37,
+        horizonte: v(1.197, 0.818, 0.415), cenit: v(0.138, 0.283, 0.557), suelo: v(0.083, 0.092, 0.017)
+    }
+    e.revelado.exposicion = -0.216
+    e.revelado.resplandor = 0.061
+    let mat = e.material(motor.Material {
+        base: math.Vec3.ONE, patron: .Vertices, rugosidad: 0.624, translucido: 0.53, alcance: v(0.00029, 0.00037, 0.000105)
+    })
+    let tierra = color(mut e, v(0.106, 0.051, 0.012), 0.897)
+    plano(mut e, math.Vec3.ZERO, 15.0, 15.0, tierra)
+    let s = 1890251u32
+    let m = motor.Malla.vacia()
+    for i in 0..1610 {
+        let x = 2.47 * (azar(mut s) - 0.5)
+        let z = 0.169 - 2.157 * azar(mut s)
+        if std.f32.abs(x) < 0.24 && z > -0.22 { continue }
+        let p = v(x, 0.0, z)
+        let alto = 0.141 + 0.361 * azar(mut s)
+        let a = azar(mut s)
+        let c = v(0.033, 0.097, 0.007).lerp(v(0.381, 0.392, 0.053), a)
+        for j in 0..6 {
+            let d = circular(VUELTA * azar(mut s))
+            let q = d.scale(0.094 * alto).add(v(0.0, alto * (0.54 + 0.65 * azar(mut s)), 0.0))
+            let curva = d.scale(0.128).add(v(0.026, -0.126 * azar(mut s), 0.0))
+            let lado = d.cross(math.Vec3.Y).scale(0.0016 + azar(mut s) * 0.0058)
+            lamina(mut m, p, q, curva, lado, c, false, 3)
+        }
+        if i % 45 == 0 { amapola(mut m, p.add(v(0.0, alto, 0.0)), 0.042, x * 2.1, mut s) }
+    }
+    let _ = e.objeto(e.malla(move m), mat, math.Transform.IDENTITY)
+    let cerca = motor.Malla.vacia()
+    for i in 0..27 {
+        let x = (azar(mut s) - 0.5) * 0.715
+        let z = 0.056 - 0.213 * azar(mut s)
+        let alto = (0.293 + 0.314 * azar(mut s)) * (0.43 + 0.63 * std.f32.smoothstep(0.062, 0.23, std.f32.abs(x)))
+        let p = v(x, 0.0, z)
+        let c = v(0.046, 0.149, 0.011).lerp(v(0.336, 0.331, 0.056), azar(mut s))
+        lamina(mut cerca, p, v(0.0, alto, 0.0), v(0.038, -0.006, 0.0), v(0.00129, 0.0, 0.0), c, false, 13)
+        for j in 0..5 {
+            let t = 0.37 + 0.47 * azar(mut s)
+            let q = p.add(v(0.038 * t * t, alto * t - 0.006 * t * t, 0.0))
+            let d = circular(VUELTA * azar(mut s))
+            let eje = d.scale(0.054).add(v(0.0, 0.13, 0.0))
+            lamina(mut cerca, q, eje, d.scale(0.055).sub(v(0.0, 0.121, 0.0)), d.cross(math.Vec3.Y).scale(0.0078), c, false, 12)
+        }
+    }
+    for (x, y, z, r) in [(-0.082f32, 0.393f32, 0.012f32, 0.064f32), (0.11, 0.336, -0.022, 0.042), (0.234, 0.446, -0.204, 0.05)] {
+        let p = v(x, y, z)
+        lamina(mut cerca, v(x - 0.05, 0.0, z), v(0.09, y, 0.0), v(-0.04, 0.0, 0.0), v(0.00164, 0.0, 0.0), v(0.07, 0.24, 0.017), false, 9)
+        amapola(mut cerca, p, r, 4.7 * x, mut s)
+    }
+    let movil = e.objeto(e.malla(move cerca), mat, math.Transform.IDENTITY)
+    let ojo = v(0.038, 0.282, 0.696)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.002, 0.367, 0.0), fov: 21.3, lente: 0.0092, foco: ojo.distance(v(-0.081, 0.389, 0.014)) },
+        viaje: v(0.021, 0.002, -0.004), movil
+    }
+}

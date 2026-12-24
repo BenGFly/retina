@@ -1,0 +1,248 @@
+// Traducción al modelo metálico de glTF. Los factores se expresan en luz
+// lineal. La imagen se guarda una sola vez, aunque cambie el muestreo.
+namespace motor
+
+priv fn borde_glb(b: Borde) -> u64 {
+    match b { .Repite => 10497, .Sujeta => 33071, .Espejo => 33648 }
+}
+
+priv fn mapa_glb(mut w: std.json.Writer, nombre: str, t: Textura, escala: f32, mut mapas: Vec<Textura>) {
+    if t.imagen == 0 { return }
+    let i: u64 = 0
+    while i < mapas.len() && (mapas[i].imagen != t.imagen || mapas[i].u != t.u || mapas[i].v != t.v) { i += 1 }
+    if i == mapas.len() { mapas.push(t) }
+    w.key(nombre)
+    w.begin_object()
+    w.field_u64("index", i)
+    if nombre == "normalTexture" { w.field_f32("scale", escala) }
+    w.end_object()
+}
+
+priv fn imagenes_glb(mut w: std.json.Writer, mut b: BinGlb, e: Escena, mapas: Vec<Textura>) fails { ErrorGlb, image.Error } {
+    if mapas.len() == 0 { return }
+    let fotos: Vec<u64> = []
+    let bordes: Vec<u64> = []
+    w.key("textures")
+    w.begin_array()
+    for t in mapas {
+        let k = t.imagen.to_u64()
+        if k == 0 || k > e.imagenes.len() { fail ErrorGlb { que: "se usa una imagen $k que no existe" } }
+        let par = borde_glb(t.u) * 65536 + borde_glb(t.v)
+        w.begin_object()
+        w.field_u64("sampler", alta_glb(mut bordes, par))
+        w.field_u64("source", alta_glb(mut fotos, k - 1))
+        w.end_object()
+    }
+    w.end_array()
+    w.key("samplers")
+    w.begin_array()
+    for par in bordes {
+        w.begin_object()
+        w.field_u64("wrapS", par / 65536)
+        w.field_u64("wrapT", par % 65536)
+        w.field_u64("magFilter", 9729)
+        w.field_u64("minFilter", 9987)
+        w.end_object()
+    }
+    w.end_array()
+    w.key("images")
+    w.begin_array()
+    for i in fotos {
+        let inicio = b.datos.len()
+        let png = image.png.encode(e.imagenes[i])?
+        b.datos.push_bytes(png)
+        w.begin_object()
+        w.field_str("mimeType", "image/png")
+        w.field_u64("bufferView", vista_glb(mut b, inicio, 0))
+        w.end_object()
+    }
+    w.end_array()
+}
+
+priv fn extension_glb(mut w: std.json.Writer, mut usadas: Vec<str>, nombre: str) {
+    let clave = "KHR_materials_$nombre"
+    avisa_glb(mut usadas, clave)
+    w.key(clave)
+    w.begin_object()
+}
+
+priv fn maximo_glb(v: math.Vec3) -> f32 { std.f32.max(v.x, std.f32.max(v.y, v.z)) }
+
+// Longitud media de una cuerda (4V/A), en coordenadas locales de la malla.
+// Orientativa para motores de pantalla. Un trazador puede medir la salida real.
+priv fn grosor_glb(e: Escena, material: u64, metros: f32) -> f32 {
+    for o in e.objetos {
+        if !o.visible { continue }
+        let m = e.mallas[o.malla]
+        if m.curvas || (m.mats.len() == 0 && o.material.to_u64() != material) { continue }
+        let area: f64 = 0.0
+        let volumen: f64 = 0.0
+        for i in 0..m.n_triangulos() {
+            if m.mats.len() > 0 && m.mats[i].to_u64() != material { continue }
+            let p = m.punto(m.indices[3 * i].to_u64())
+            let q = m.punto(m.indices[3 * i + 1].to_u64())
+            let r = m.punto(m.indices[3 * i + 2].to_u64())
+            let normal = q.sub(p).cross(r.sub(p))
+            area += normal.length().to_f64() * 0.5
+            volumen += p.dot(normal).to_f64() / 6.0
+        }
+        if area > 0.0 { return std.f32.max(1.0e-6, std.f32.abs((4.0 * volumen / area).to_f32()) * metros) }
+    }
+    1.0e-6
+}
+
+priv fn emision_glb(m: Material) -> math.Vec3 {
+    if m.patron != .Llama { return m.emision }
+    // Media en altura y ángulo proyectado de emision_fuente en patrones.glsl.
+    let suma = math.Vec3.ZERO
+    for i in 0..64 {
+        let v = (i.to_f32() + 0.5) / 64.0
+        let k = math.Vec3.new(1.0, 0.42, 0.09).lerp(math.Vec3.new(1.0, 0.78, 0.42), std.f32.smoothstep(0.95, 0.3, v))
+        let c = math.Vec3.new(0.042, 0.07, 0.35).lerp(k, std.f32.smoothstep(0.02, 0.3, v))
+        suma = suma.add(c.scale(0.95 * std.f32.smoothstep(1.02, 0.6, v) / 64.0))
+    }
+    math.Vec3.new(suma.x * m.emision.x, suma.y * m.emision.y, suma.z * m.emision.z)
+}
+
+priv fn pintura_glb(m: Material, mut avisos: Vec<str>) -> Material {
+    let x = m
+    if m.pelo is .Some(p) {
+        x = datos_de_pelo(p)
+        x.rugosidad = p.rugosidad
+        avisa_glb(mut avisos, "Hair uses mean linear pigment colour and longitudinal roughness. Generic viewers lack fibre scattering, cuticle tilt and strand variation. The LINES file keeps the original parameters in retinaHair extras.")
+    }
+    if m.translucido > 0.0 { avisa_glb(mut avisos, "Subsurface scattering in wax and skin is replaced by surface shading. The original weights and radii are in material extras.") }
+    if m.relieve > 0.0 { avisa_glb(mut avisos, "Procedural bump and varying roughness are omitted. Image normal and metallic-roughness maps remain embedded.") }
+    if m.a_la_vista != 1.0 || m.farol || m.adorno { avisa_glb(mut avisos, "glTF uses one emission for all rays. Camera gain, decorative light sampling and the special out-of-focus bulb treatment are recorded as metadata only.") }
+    if m.sin_sombra { avisa_glb(mut avisos, "Ray-specific shadow visibility is unavailable in glTF.") }
+    if m.patron == .Madera || m.patron == .Manchas || m.patron == .Cera || m.patron == .MetalUsado {
+        x.base = m.base.lerp(m.base2, 0.5)
+        avisa_glb(mut avisos, "Wood grain, mottled covers, wax and worn brass use the mean of their two palette colours.")
+    } else if hornea_glb(m.patron) && m.patron != .Vertices && m.patron != .OjoMosca {
+        x.base = math.Vec3.ONE
+        avisa_glb(mut avisos, "Eye patterns, gradients, checks and broad scale colours are sampled at vertices. Interpolation softens hard boundaries and omits fine scales and view-dependent detail.")
+    } else if m.patron == .Suelo || m.patron == .Iris || m.patron == .Mosca || m.patron == .OjoMosca {
+        avisa_glb(mut avisos, "Special ground, iris and fly shaders retain only their base colour, vertex tint or image maps.")
+    }
+    if m.llama || m.patron == .Llama {
+        x.emision = emision_glb(m)
+        x.fino = true
+        x.ior = 1.0
+        x.base = math.Vec3.ONE
+        avisa_glb(mut avisos, "The flame uses mean emission on a thin transmitting surface. Its colour and transparency no longer depend on height or viewing angle.")
+    }
+    if m.fino {
+        x.rugosidad = 0.0
+        avisa_glb(mut avisos, "Thin films use smooth transmission without volume. The original straight-through shadow and reflection rules are renderer-specific.")
+    }
+    x
+}
+
+priv fn materiales_glb(mut w: std.json.Writer, mut b: BinGlb, e: Escena, a: AjustesGlb, materiales: Vec<u64>, mut avisos: Vec<str>) fails { ErrorGlb, image.Error } {
+    let mapas: Vec<Textura> = []
+    let usadas: Vec<str> = []
+    w.key("materials")
+    w.begin_array()
+    for k in materiales {
+        let m = pintura_glb(e.materiales[k], mut avisos)
+        let base = m.base.max(math.Vec3.ZERO).min(math.Vec3.ONE)
+        if !base.is_finite() || !m.emision.is_finite() || !std.f32.is_finite(m.rugosidad) || !std.f32.is_finite(m.metal) {
+            fail ErrorGlb { que: "el material $k contiene valores no finitos" }
+        }
+        if base.distance(m.base) > 0.0 { avisa_glb(mut avisos, "Base colours outside the glTF range are clamped to [0, 1].") }
+        w.begin_object()
+        w.field_str("name", "material_$k")
+        w.field_bool("doubleSided", m.cristal <= 0.0 || m.fino)
+        if m.alfa == .Recorte {
+            w.field_str("alphaMode", "MASK")
+            w.field_f32("alphaCutoff", m.corte)
+        } else if m.usa_alfa() { w.field_str("alphaMode", "BLEND") }
+        w.key("pbrMetallicRoughness")
+        w.begin_object()
+        w.key("baseColorFactor")
+        w.begin_array()
+        w.f32(base.x); w.f32(base.y); w.f32(base.z); w.f32(std.f32.clamp(m.opacidad, 0.0, 1.0))
+        w.end_array()
+        w.field_f32("metallicFactor", std.f32.clamp(m.metal, 0.0, 1.0))
+        w.field_f32("roughnessFactor", std.f32.clamp(m.rugosidad, 0.0, 1.0))
+        mapa_glb(mut w, "baseColorTexture", m.mapa_base, 1.0, mut mapas)
+        mapa_glb(mut w, "metallicRoughnessTexture", m.mapa_metal_rugosidad, 1.0, mut mapas)
+        w.end_object()
+        mapa_glb(mut w, "normalTexture", m.mapa_normal, m.escala_normal, mut mapas)
+        mapa_glb(mut w, "emissiveTexture", m.mapa_emision, 1.0, mut mapas)
+        let brillo = std.f32.max(maximo_glb(m.emision), 1.0)
+        campo3_glb(mut w, "emissiveFactor", m.emision.scale(1.0 / brillo).max(math.Vec3.ZERO).min(math.Vec3.ONE))
+        w.key("extensions")
+        w.begin_object()
+        extension_glb(mut w, mut usadas, "ior")
+        w.field_f32("ior", std.f32.max(1.0, m.ior))
+        w.end_object()
+        // Fresnel neutro. Retina ya controla el reflejo dieléctrico con el IOR.
+        extension_glb(mut w, mut usadas, "specular")
+        w.field_f32("specularFactor", 1.0)
+        campo3_glb(mut w, "specularColorFactor", math.Vec3.ONE)
+        w.end_object()
+        if m.cristal > 0.0 || m.fino {
+            extension_glb(mut w, mut usadas, "transmission")
+            w.field_f32("transmissionFactor", if m.fino { 1.0 } else { std.f32.min(1.0, m.cristal) })
+            w.end_object()
+            if !m.fino {
+                extension_glb(mut w, mut usadas, "volume")
+                w.field_f32("thicknessFactor", grosor_glb(e, k, a.metros))
+                w.end_object()
+                avisa_glb(mut avisos, "Solid glass keeps transmission and IOR. Volume thickness is the first mesh's estimated mean chord (4V/A) in local metres. Prefer actual exit intersections when tracing rays.")
+            }
+        }
+        if m.barniz > 0.0 {
+            extension_glb(mut w, mut usadas, "clearcoat")
+            w.field_f32("clearcoatFactor", std.f32.min(1.0, m.barniz))
+            w.field_f32("clearcoatRoughnessFactor", std.f32.clamp(m.barniz_rugosidad, 0.0, 1.0))
+            w.end_object()
+        }
+        if maximo_glb(m.tela) > 0.0 {
+            extension_glb(mut w, mut usadas, "sheen")
+            campo3_glb(mut w, "sheenColorFactor", m.tela.max(math.Vec3.ZERO).min(math.Vec3.ONE))
+            w.field_f32("sheenRoughnessFactor", std.f32.clamp(m.tela_rugosidad, 0.0, 1.0))
+            w.end_object()
+        }
+        if brillo > 1.0 {
+            extension_glb(mut w, mut usadas, "emissive_strength")
+            w.field_f32("emissiveStrength", brillo)
+            w.end_object()
+        }
+        w.end_object()
+        w.key("extras")
+        w.begin_object()
+        w.field_f32("cameraGain", m.a_la_vista)
+        w.field_bool("decorative", m.adorno || m.farol)
+        w.field_bool("shadowPassthrough", m.sin_sombra)
+        if m.translucido > 0.0 {
+            w.field_f32("subsurfaceWeight", m.translucido)
+            campo3_glb(mut w, "subsurfaceRadiusM", m.alcance.scale(a.metros))
+        }
+        // La fibra real solo se restaura en LINES. Un tubo es una superficie.
+        if !a.tubos {
+            if e.materiales[k].pelo is .Some(p) {
+                w.key("retinaHair")
+                w.begin_object()
+                campo3_glb(mut w, "color", p.color)
+                w.field_f32("melanin", p.melanina)
+                w.field_f32("redness", p.rojizo)
+                w.field_f32("roughness", p.rugosidad)
+                w.field_f32("azimuthalRoughness", p.rugosidad_transversal)
+                w.field_f32("cuticleTiltDegrees", p.inclinacion)
+                w.field_f32("ior", p.ior)
+                w.field_f32("variation", p.variacion)
+                w.end_object()
+            }
+        }
+        w.end_object()
+        w.end_object()
+    }
+    w.end_array()
+    w.key("extensionsUsed")
+    w.begin_array()
+    for s in usadas { w.str(s) }
+    w.end_array()
+    imagenes_glb(mut w, mut b, e, mapas)?
+}

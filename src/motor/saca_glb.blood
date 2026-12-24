@@ -1,0 +1,166 @@
+// Una instantánea glTF 2.0 autónoma. Los nodos guardan la transformación local,
+// las mallas la postura ya doblada y las imágenes sus píxeles RGBA sin rutas.
+namespace motor
+
+@derive(Copy)
+pub struct AjustesGlb {
+    pub tubos: bool = false
+    /// Metros por unidad en la escena de origen. Se aplica también a la cámara y las luces.
+    pub metros: f32 = 1.0
+    pub ancho: u32 = 1920
+    pub alto: u32 = 1080
+    pub fotograma: u32 = 0
+    pub fps: f32 = 24.0
+    pub obturador: f32 = 0.5
+}
+
+pub struct ErrorGlb { pub que: str }
+
+pub struct ArchivoGlb {
+    pub bytes: Vec<u8>
+    /// El mismo objeto que scenes[0].extras, como JSON independiente.
+    pub escena: Vec<u8>
+    /// En inglés para acompañar al archivo que se entrega.
+    pub perdidas: Vec<str>
+}
+
+@derive(Copy)
+priv struct CajaGlb {
+    menor: math.Vec3 = math.Vec3 { x: 1.0e38, y: 1.0e38, z: 1.0e38 }
+    mayor: math.Vec3 = math.Vec3 { x: -1.0e38, y: -1.0e38, z: -1.0e38 }
+}
+
+priv fn incluye_glb(mut c: CajaGlb, p: math.Vec3) {
+    c.menor = c.menor.min(p)
+    c.mayor = c.mayor.max(p)
+}
+
+@derive(Copy)
+priv struct VistaGlb { inicio: u64, largo: u64, destino: u64 }
+
+priv struct AccesoGlb {
+    vista: u64
+    cantidad: u64
+    tipo: str
+    componente: u64
+    caja: Option<CajaGlb>
+}
+
+priv struct BinGlb {
+    datos: Vec<u8> = []
+    vistas: Vec<VistaGlb> = []
+    accesos: Vec<AccesoGlb> = []
+}
+
+priv fn vista_glb(mut b: BinGlb, inicio: u64, destino: u64) -> u64 {
+    b.vistas.push(VistaGlb { inicio, destino, largo: b.datos.len() - inicio })
+    while b.datos.len() % 4 != 0 { b.datos.push(0) }
+    b.vistas.len() - 1
+}
+
+// Cada atributo y cada lista de índices ocupa una vista alineada a cuatro bytes.
+priv fn acceso_glb(mut b: BinGlb, inicio: u64, cantidad: u64, tipo: str, indices: bool, caja: Option<CajaGlb>) -> u64 {
+    let vista = vista_glb(mut b, inicio, if indices { 34963 } else { 34962 })
+    b.accesos.push(AccesoGlb { vista, cantidad, tipo: tipo.clone(), componente: if indices { 5125 } else { 5126 }, caja })
+    b.accesos.len() - 1
+}
+
+priv fn punto_glb(mut b: BinGlb, p: math.Vec3) {
+    b.datos.push_u32_le(std.f32.to_bits(p.x))
+    b.datos.push_u32_le(std.f32.to_bits(p.y))
+    b.datos.push_u32_le(std.f32.to_bits(p.z))
+}
+
+priv fn campo3_glb(mut w: std.json.Writer, nombre: str, v: math.Vec3) {
+    w.key(nombre)
+    w.begin_array()
+    w.f32(v.x); w.f32(v.y); w.f32(v.z)
+    w.end_array()
+}
+
+priv fn avisa_glb(mut avisos: Vec<str>, mensaje: str) {
+    for s in avisos { if s == mensaje { return } }
+    avisos.push(mensaje.clone())
+}
+
+priv fn directorio_glb(mut w: std.json.Writer, b: BinGlb) {
+    w.key("buffers")
+    w.begin_array()
+    w.begin_object()
+    w.field_u64("byteLength", b.datos.len())
+    w.end_object()
+    w.end_array()
+    w.key("bufferViews")
+    w.begin_array()
+    for v in b.vistas {
+        w.begin_object()
+        w.field_u64("buffer", 0)
+        w.field_u64("byteOffset", v.inicio)
+        w.field_u64("byteLength", v.largo)
+        if v.destino != 0 { w.field_u64("target", v.destino) }
+        w.end_object()
+    }
+    w.end_array()
+    w.key("accessors")
+    w.begin_array()
+    for a in b.accesos {
+        w.begin_object()
+        w.field_u64("bufferView", a.vista)
+        w.field_u64("componentType", a.componente)
+        w.field_u64("count", a.cantidad)
+        w.field_str("type", a.tipo)
+        if a.caja is .Some(c) {
+            campo3_glb(mut w, "min", c.menor)
+            campo3_glb(mut w, "max", c.mayor)
+        }
+        w.end_object()
+    }
+    w.end_array()
+}
+
+priv fn monta_glb(json: [u8], bin: [u8]) -> Vec<u8> fails { ErrorGlb } {
+    let relleno = (4 - json.len() % 4) % 4
+    let n = 28 + json.len() + relleno + bin.len()
+    if n > 0xFFFF_FFFF { fail ErrorGlb { que: "el GLB supera los 4 GiB. Prueba a guardar las hebras como líneas" } }
+    let b: Vec<u8> = Vec.with_capacity_u8(n)
+    b.push_u32_le(0x4654_6C67)
+    b.push_u32_le(2)
+    b.push_u32_le(n.to_u32())
+    b.push_u32_le((json.len() + relleno).to_u32())
+    b.push_u32_le(0x4E4F_534A)
+    b.push_bytes(json)
+    for _ in 0..relleno { b.push(32) }
+    b.push_u32_le(bin.len().to_u32())
+    b.push_u32_le(0x004E_4942)
+    b.push_bytes(bin)
+    b
+}
+
+/// La escena ya debe estar colocada en el instante elegido. No abre la gráfica.
+pub fn Escena.glb(e: Escena, a: AjustesGlb) -> ArchivoGlb fails { ErrorGlb, image.Error } {
+    if !std.f32.is_finite(a.metros) || a.metros <= 0.0 || a.ancho == 0 || a.alto == 0 ||
+       !std.f32.is_finite(a.fps) || a.fps <= 0.0 || !std.f32.is_finite(a.obturador) || a.obturador < 0.0 {
+        fail ErrorGlb { que: "revisa la escala, el tamaño, los fotogramas por segundo y el obturador del GLB" }
+    }
+    let perdidas: Vec<str> = []
+    let b = BinGlb {}
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("asset")
+    w.begin_object()
+    w.field_str("version", "2.0")
+    w.field_str("generator", "Retina")
+    w.end_object()
+    let plano = mallas_glb(mut w, mut b, e, a, mut perdidas)?
+    materiales_glb(mut w, mut b, e, a, plano.materiales, mut perdidas)?
+    let info = std.json.Writer.new()
+    extras_glb(mut info, e, a, plano)
+    let ficha = info.finish()
+    escena_glb(mut w, e, a, plano, ficha, mut perdidas)?
+    directorio_glb(mut w, b)
+    w.end_object()
+    let bytes = monta_glb(w.view_of(), b.datos.view_of())?
+    let escena: Vec<u8> = Vec.with_capacity_u8(ficha.len())
+    escena.push_str(ficha)
+    ArchivoGlb { bytes, escena, perdidas }
+}

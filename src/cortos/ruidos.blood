@@ -1,0 +1,180 @@
+// Escenas pequeñas para separar los fallos que se confunden en un corto.
+// ./c.ps1 cortos.ruidos.main
+// ./gpu.ps1 './salida/cortos.ruidos.exe ventana 0-6 960 8 2 salida/ventana'
+// Cada escena dura siete fotogramas a 24 por segundo. Unidades en metros.
+namespace cortos.ruidos
+
+pub const VERSION: u32 = 1
+priv const ESCENAS: [str; 13] = [
+    "ventana", "cielo_sol", "hojas", "luces", "metal", "pelo", "cristal",
+    "humo", "piel", "rapido", "oscuro", "gotas", "fino"
+]
+
+priv struct Plano {
+    inicio: motor.Camara
+    viaje: math.Vec3
+    mira: math.Vec3 = math.Vec3.ZERO
+    movil: u64 = 0
+}
+
+priv fn monta(nombre: str, mut e: motor.Escena) -> Plano {
+    e.revelado = motor.Revelado { contraste: 1.17, saturacion: 1.097, resplandor: 0.036, vineta: 0.26, grano: 0.0 }
+    if nombre == "ventana" { ventana(mut e) }
+    else if nombre == "cielo_sol" { terraza(mut e) }
+    else if nombre == "hojas" { ribera(mut e) }
+    else if nombre == "luces" { guirnaldas(mut e) }
+    else if nombre == "pelo" { barberia(mut e) }
+    else if nombre == "cristal" { sobremesa(mut e) }
+    else if nombre == "humo" { incienso(mut e) }
+    else if nombre == "piel" { sello(mut e) }
+    else if nombre == "rapido" { carrera(mut e) }
+    else if nombre == "oscuro" { hornacina(mut e) }
+    else if nombre == "gotas" { estanque(mut e) }
+    else if nombre == "fino" { pista(mut e) }
+    else { metales(mut e) }
+}
+
+priv fn pose(nombre: str, p: Plano, t: f32, mut e: motor.Escena) {
+    // Si hay estabilización, las muestras que caen después del corte
+    // se distinguen con el número de toma.
+    let u = (24.0 * t - 3.25) / 6.0
+    e.camara = motor.Camara {
+        ojo: p.inicio.ojo.add(p.viaje.scale(u)), mira: p.inicio.mira.add(p.mira.scale(u)),
+        toma: if 24.0 * t < 7.0 { 1u32 } else { 2 }, ..p.inicio
+    }
+    if nombre == "hojas" {
+        e.objetos[p.movil].t = math.Transform.from_rotation_z(0.034 * std.f32.sin(6.7 * t - 0.7))
+    }
+    if nombre == "humo" { humo_en(t, mut e) }
+    if nombre == "rapido" { carrera_en(t, p.movil, mut e) }
+    if nombre == "oscuro" { vela_en(t, p.movil, mut e) }
+}
+
+priv fn fotogramas(tramos: str) -> Vec<u32> {
+    let lista: Vec<u32> = []
+    for tramo in tramos.split(",") {
+        let lados: Vec<str> = [x.clone() for x in tramo.split("-")]
+        if lados.len() == 0 || lados.len() > 2 { return [] }
+        let a = std.num.parse_u64(lados[0]) ?? 7
+        let b = std.num.parse_u64(lados[lados.len() - 1]) ?? 7
+        if a > b || b >= 7 || (lista.len() > 0 && lista[lista.len() - 1] >= a.to_u32()) { return [] }
+        for f in a..=b { lista.push(f.to_u32()) }
+    }
+    lista
+}
+
+// Para comparar maneras de trazar sin recompilar: RUIDOS_REBOTES, RUIDOS_TOPE, RUIDOS_CACHE, RUIDOS_PREVIOS, RUIDOS_CAUSTICAS, RUIDOS_RULETA y RUIDOS_GUIA.
+priv fn del_entorno(nombre: str, defecto: u32) -> u32 needs { std.sys.Env } {
+    (std.num.parse_u64(std.sys.Env.var(nombre) ?? "") ?? defecto.to_u64()).to_u32()
+}
+
+priv fn numero(args: [str], i: u64, defecto: u64) -> u64 {
+    if i < args.len() { std.num.parse_u64(args[i]) ?? 0xFFFF_FFFF } else { defecto }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    let t0 = std.perf.now_ns()
+    let args = std.os.args()
+    if args.len() > 0 && args[0] == "lista" {
+        for nombre in ESCENAS { std.sys.Stdio.write_out("{\"escena\":\"$nombre\",\"fotogramas\":7,\"version\":$VERSION}\n")? }
+        return 0
+    }
+    let conocida = false
+    for nombre in ESCENAS {
+        if args.len() > 0 && args[0] == nombre { conocida = true }
+    }
+    if args.len() < 6 || args.len() > 10 || !conocida {
+        std.sys.Stdio.eprintln("Uso: cortos.ruidos <escena|lista> <tramos> <ancho> <instantes> <muestras> <carpeta> [vecinos] [detalle] [reparto] [fallo]")
+        return 2
+    }
+    let nombre = args[0].clone()
+    let fotos = fotogramas(args[1])
+    let carpeta = args[5].clone()
+    let ancho = numero(args, 2, 960)
+    let instantes = numero(args, 3, 8)
+    let muestras = numero(args, 4, 2)
+    let vecinos = numero(args, 6, 0)
+    let detalle = numero(args, 7, 1)
+    let reparto = numero(args, 8, 1)
+    let fallo = if args.len() > 9 { std.num.parse_f32(args[9]) ?? -1.0 } else { 0.03 }
+    let semilla = std.num.parse_u64(std.sys.Env.var("RUIDOS_SEMILLA") ?? "0") ?? 65536
+    let crudo = (std.sys.Env.var("RUIDOS_CRUDO") ?? "0") != "0"
+    let sin_tope = (std.sys.Env.var("RUIDOS_SIN_TOPE") ?? "0") != "0"
+    if fotos.len() == 0 || ancho < 32 || ancho > 8192 || instantes < 1 || instantes > 4096 ||
+        muestras < 1 || muestras > 65536 || vecinos > 4 || detalle < 1 || detalle > 4 || reparto < 1 ||
+        reparto > 16 || !(fallo > 0.0 && fallo <= 1.0) || semilla > 65535 {
+        std.sys.Stdio.eprintln("Tramos de 0 a 6, ancho 32–8192, instantes 1–4096, muestras 1–65536, vecinos 0–4, detalle 1–4, reparto 1–16, fallo entre 0 y 1, semilla 0–65535.")
+        return 2
+    }
+    let serie = motor.Ajustes {}
+    let a = motor.Ajustes {
+        rebotes: del_entorno("RUIDOS_REBOTES", serie.rebotes),
+        cache: del_entorno("RUIDOS_CACHE", serie.cache),
+        previos: del_entorno("RUIDOS_PREVIOS", serie.previos),
+        causticas: del_entorno("RUIDOS_CAUSTICAS", serie.causticas),
+        ruleta: del_entorno("RUIDOS_RULETA", 0) != 0,
+        guia: del_entorno("RUIDOS_GUIA", 0) != 0,
+        ancho: ancho.to_u32(), alto: (ancho.to_f32() / 4.78).to_u32() * 2, trozos: instantes.to_u32(),
+        muestras: muestras.to_u32(), estabiliza: if crudo { 0u32 } else { vecinos.to_u32() }, detalle: detalle.to_u32(),
+        reparto: reparto.to_u32(), fallo, semilla: semilla.to_u32(), limpiar: !crudo,
+        tope: if sin_tope { 1.0e30f32 } else { del_entorno("RUIDOS_TOPE", serie.tope.to_u32()).to_f32() }, validar: (std.sys.Env.var("RUIDOS_VALIDAR") ?? "0") == "1"
+    }
+    let e = motor.Escena.nueva()
+    let p = monta(nombre, mut e)
+    pose(nombre, p, 0.0, mut e)
+    std.sys.Fs.make_dir_all(carpeta)?
+    let montaje = (std.perf.now_ns() - t0) / 1000000
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                let carga = (std.perf.now_ns() - t0) / 1000000
+                for n in fotos {
+                    let t = r.fotograma(mut e, n, { s, mut x => pose(nombre, p, s, mut x) })?
+                    let hecho = std.perf.now_ns()
+                    std.sys.Fs.write("$carpeta/${10000 + n}.png", r.png()?)?
+                    let png = (std.perf.now_ns() - hecho).to_f32() / 1000000.0
+                    std.sys.Stdio.write_out("{\"version\":$VERSION,\"escena\":\"$nombre\",\"n\":$n,\"grafica\":\"${r.g.nombre}\",\"camino\":\"${r.g.camino.nombre()}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":$instantes,\"muestras\":$muestras,\"vecinos\":${a.estabiliza},\"detalle\":$detalle,\"reparto\":$reparto,\"fallo\":$fallo,\"semilla\":$semilla,\"crudo\":$crudo,\"sin_tope\":$sin_tope,\"montaje_ms\":$montaje,\"carga_ms\":$carga,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"revelado\":${t.revelado},\"todo\":${t.total},\"png\":$png,\"mb\":${r.g.pico_local / 1048576}}\n")?
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}
+
+test "los tramos aceptan una lista y rechazan fotogramas de otra escena" {
+    let f = fotogramas("0-2,4,6")
+    assert f.len() == 5 && f[3] == 4 && f[4] == 6
+    assert fotogramas("0-7").len() == 0 && fotogramas("4-2").len() == 0
+    assert fotogramas("1,a").len() == 0
+    assert fotogramas("1-2,2").len() == 0 && fotogramas("3,1").len() == 0
+}
+
+test "las trece escenas se pueden mover siete fotogramas sin cambiar las reservas" {
+    for nombre in ESCENAS {
+        let e = motor.Escena.nueva()
+        let p = monta(nombre, mut e)
+        let objetos = e.objetos.len()
+        let humos = e.humos.len()
+        assert objetos > 0
+        let anterior = p.inicio.ojo
+        for n in 0..7 {
+            pose(nombre, p, (n.to_f32() + 0.25) / 24.0, mut e)
+            assert e.objetos.len() == objetos && e.humos.len() == humos
+            assert e.camara.ojo.distance(e.camara.mira) > 0.0 && e.camara.toma == 1
+            if n > 0 { assert e.camara.ojo.distance(anterior) > 0.0 }
+            anterior = e.camara.ojo
+            for o in e.objetos {
+                assert o.malla < e.mallas.len() && o.material.to_u64() < e.materiales.len()
+            }
+        }
+        pose(nombre, p, 7.25 / 24.0, mut e)
+        assert e.camara.toma == 2
+    }
+}

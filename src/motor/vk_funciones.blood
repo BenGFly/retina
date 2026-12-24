@@ -31,6 +31,8 @@ pub struct Funciones {
     usa_tuberia: u64
     empuja: u64
     despacha: u64
+    despacha_ind: u64
+    rellena: u64
     barrera: u64
     copia: u64
     crea_as: u64

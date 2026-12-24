@@ -1,0 +1,67 @@
+// Tres botes de cocina. El mismo acero en los tres, con distinto pulido.
+// Los listones y las frutas se reconocen en el reflejo del primero.
+namespace cortos.ruidos
+
+priv fn bote(mut e: motor.Escena, p: math.Vec3, alto: f32, acero: u32, pomo: u32) {
+    let pie = p.add(v(0.0, 0.007, 0.0))
+    torno(mut e, pie, [
+        xy(0.0, -0.007), xy(0.141, -0.007), xy(0.17, 0.0), xy(0.179, 0.017),
+        xy(0.18, 0.056), xy(0.18, alto - 0.043), xy(0.177, alto - 0.021),
+        xy(0.163, alto - 0.012), xy(0.162, alto), xy(0.149, alto + 0.003), xy(0.0, alto)
+    ], acero)
+    let tapa = pie.add(v(0.0, alto, 0.0))
+    torno(mut e, tapa, [
+        xy(0.0, -0.006), xy(0.146, -0.006), xy(0.177, -0.012), xy(0.186, -0.007),
+        xy(0.185, 0.007), xy(0.161, 0.021), xy(0.095, 0.04), xy(0.041, 0.046), xy(0.0, 0.048)
+    ], acero)
+    torno(mut e, tapa, [
+        xy(0.0, 0.046), xy(0.029, 0.046), xy(0.021, 0.061), xy(0.041, 0.087),
+        xy(0.039, 0.098), xy(0.024, 0.104), xy(0.0, 0.104)
+    ], pomo)
+    aro(mut e, pie.add(v(0.0, 0.026, 0.0)), 0.178, 0.0031, acero)
+    aro(mut e, pie.add(v(0.0, alto - 0.036, 0.0)), 0.178, 0.0031, acero)
+    aro(mut e, tapa.add(v(0.0, -0.013, 0.0)), 0.172, 0.0026, pomo)
+}
+
+priv fn metales(mut e: motor.Escena) -> Plano {
+    fondo(mut e, v(0.008, 0.012, 0.024))
+    let fondo_azul = color(mut e, v(0.039, 0.104, 0.142), 0.741)
+    let tapa = color(mut e, v(0.024, 0.013, 0.008), 0.298)
+    let rojo = barniz(mut e, v(0.518, 0.019, 0.007), 0.285)
+    let cobre = metal(mut e, v(0.769, 0.375, 0.184), 0.223)
+    let marfil = color(mut e, v(0.824, 0.761, 0.579), 0.62)
+    let nogal = tabla(mut e)
+    let fria = luz(mut e, v(19.0, 26.0, 37.0))
+    let calida = luz(mut e, v(68.0, 44.6, 25.31))
+    let punto = luz(mut e, v(179.0, 144.0, 106.0))
+    plano(mut e, math.Vec3.ZERO, 5.0, 4.0, nogal)
+    caja(mut e, v(0.0, 0.574, -0.76), v(5.0, 1.17, 0.025), 0.003, fondo_azul)
+    for i in 0..15 {
+        let x = (i.to_f32() - 7.0) * 0.177
+        caja(mut e, v(x, 0.58, -0.734), v(0.072, 1.17, 0.035), 0.007, fondo_azul)
+    }
+    let acero = v(0.661, 0.696, 0.708)
+    let r1 = metal(mut e, acero, 0.05)
+    let r2 = metal(mut e, acero, 0.2)
+    let r3 = metal(mut e, acero, 0.5)
+    bote(mut e, v(-0.438, 0.0, -0.023), 0.316, r1, tapa)
+    bote(mut e, v(-0.022, 0.0, -0.104), 0.439, r2, tapa)
+    bote(mut e, v(0.374, 0.0, -0.007), 0.252, r3, tapa)
+    let fruta = e.malla(motor.formas.esfera(48, 24))
+    for (x, z, r) in [(0.131f32, 0.197f32, 0.065f32), (0.214, 0.264, 0.045), (-0.284, 0.298, 0.056)] {
+        bola(mut e, fruta, v(x, r, z), r, rojo)
+        tubo(mut e, [v(x, 1.97 * r, z), v(x + 0.014, 2.32 * r, z + 0.006)], 0.0039, tapa)
+    }
+    cuenco(mut e, v(-0.935, 0.0, 0.021), 0.218, cobre)
+    caja(mut e, v(1.02, 0.52, 0.63), v(0.061, 1.055, 0.399), 0.002, marfil)
+    caja(mut e, v(-0.827, 0.319, 0.952), v(0.286, 0.652, 0.009), 0.002, rojo)
+    panel(mut e, v(-0.798, 0.539, 0.689), v(0.0, 0.241, 0.0), 0.137, 0.687, calida)
+    panel(mut e, v(1.134, 0.483, -0.392), v(0.0, 0.211, 0.0), 0.286, 0.874, fria)
+    panel(mut e, v(-0.21, 0.949, -0.337), v(0.0, 0.132, 0.0), 0.416, 0.037, punto)
+    panel(mut e, v(0.501, 0.602, 1.02), v(0.0, 0.172, 0.0), 0.062, 0.162, punto)
+    let ojo = v(0.193, 0.536, 1.965)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.0, 0.239, 0.0), fov: 19.96, lente: 0.006, foco: ojo.distance(v(0.0, 0.163, 0.18)) },
+        viaje: v(0.162, -0.016, 0.011), mira: v(0.017, 0.0, 0.0)
+    }
+}

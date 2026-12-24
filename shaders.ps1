@@ -2,7 +2,7 @@
 #   ./shaders.ps1              todos
 #   ./shaders.ps1 trazador     cálculo, rayos y rayos con reordenación
 #   ./shaders.ps1 estabiliza   solo ese
-param([Parameter(ValueFromRemainingArguments)][string[]]$solo = @('trazador', 'piel', 'revelado', 'movimiento', 'estabiliza'))
+param([Parameter(ValueFromRemainingArguments)][string[]]$solo = @('trazador', 'piel', 'revelado', 'movimiento', 'estabiliza', 'reparte', 'ruleta', 'guia', 'cache', 'fotones'))
 . "$PSScriptRoot\entorno.ps1"
 $mal = 0
 $programas = foreach ($s in $solo) {

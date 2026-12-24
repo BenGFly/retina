@@ -1,0 +1,40 @@
+// Integración del píxel. Las ventanas y el significado del ancho siguen a
+// Blender 5.3.1, intern/cycles/scene/film.cpp:26-83 y blender/sync.cpp:631-637
+// (Apache-2.0). Integramos cada mitad por trapecios e invertimos por cuantiles.
+// Así los dos números que ya usa el trazador bastan para situar cada muestra.
+namespace motor
+
+@derive(Copy, Eq)
+pub enum FiltroPixel { Original, Caja, Gaussiano, Harris }
+
+priv fn peso_pixel(tipo: FiltroPixel, x: f32) -> f32 {
+    if tipo == .Caja { return 1.0 }
+    if tipo == .Gaussiano { return std.f32.exp(-18.0 * x * x) }
+    let a = 3.14159265359f32 * x
+    0.35875 + 0.48829 * std.f32.cos(a) + 0.14128 * std.f32.cos(2.0 * a) + 0.01168 * std.f32.cos(3.0 * a)
+}
+
+priv fn filtro_de_pixel(tipo: FiltroPixel, ancho: f32) -> Vec<f32> {
+    if tipo == .Original { return [] }
+    let radio = if tipo == .Caja { 0.5f32 } else if tipo == .Gaussiano { 1.5 * ancho } else { ancho }
+    let suma: Vec<f32> = [0.0]
+    let w = peso_pixel(tipo, 0.0)
+    for i in 1..2049u64 {
+        let q = peso_pixel(tipo, i.to_f32() / 2048.0)
+        suma.push(suma[i - 1] + w + q)
+        w = q
+    }
+    let tabla: Vec<f32> = Vec.filled(1025, 0.0)
+    let k: u64 = 1
+    for i in 1..512u64 {
+        let p = suma[2048] * i.to_f32() / 512.0
+        while k < 2048 && suma[k] < p { k += 1 }
+        let f = (p - suma[k - 1]) / (suma[k] - suma[k - 1])
+        let d = ((k - 1).to_f32() + f) * (radio / 2048.0)
+        tabla[512 + i] = d
+        tabla[512 - i] = -d
+    }
+    tabla[0] = -radio
+    tabla[1024] = radio
+    tabla
+}

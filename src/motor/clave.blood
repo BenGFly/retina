@@ -46,6 +46,7 @@ priv fn claves_de(e: Escena, spv: Shaders, opciones: u32) -> Claves {
     h.dato((opciones & (0xFFFF_FFFF ^ ADAPTABLES)).to_u64())
     h.bytes(spv.trazador.view_of())
     h.bytes(spv.piel.view_of())
+    if (opciones & FOTONES) != 0 { h.bytes(spv.fotones.view_of()) }
     h.par(e.panorama.ancho, e.panorama.alto)
     h.enteros(e.panorama.pixeles.view_of())
     h.dato(e.imagenes.len())
@@ -81,6 +82,9 @@ priv fn clave_para(c: Claves, a: Ajustes, n: u32, pasos: bool) -> Clave {
     h.par(a.rebotes, a.rebotes_humo)
     h.par(a.cristal, std.f32.to_bits(a.tope))
     h.par(a.reparto, std.f32.to_bits(a.fallo))
+    h.dato(if a.ruleta { 1 } else { 0 })
+    h.par(a.cache, if a.guia { 1 } else { 0 })
+    if a.causticas > 0 { h.dato(a.causticas.to_u64()) }
     h.par(std.f32.to_bits(a.fps), std.f32.to_bits(a.obturador))
     h.par(n, if a.semilla_fija { 1 } else { 0 })
     h.dato(a.semilla.to_u64())
@@ -101,9 +105,17 @@ priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, 
     h.tramo(p + 64, 192)
     h.tramo(p + 264, 24)
     h.tramo(p + 296, 12)
+    h.dato(motor.nativo.lee_u32(p + 328).to_u64())
+    if motor.nativo.lee_u64(p + 320) != 0 && r.cam_mov != 0 {
+        h.dato(1)
+        h.tramo(p + r.cam_mov, 80)
+    } else {
+        h.dato(0)
+    }
     let faroles = motor.nativo.lee_u32(p + 296).to_u64()
-    assert TAM_TOMA + 32 * faroles <= r.vk
-    h.tramo(p + TAM_TOMA, 32 * faroles)
+    let tam = 32 * faroles + TAM_LAMPARA * e.lamparas.len()
+    assert TAM_TOMA + tam <= r.vk
+    h.tramo(p + TAM_TOMA, tam)
     h.dato(e.camara.toma.to_u64())
     for i in 0..e.objetos.len() {
         h.tramo(p + r.vk + 64 * i, 56)   // transformación, máscara y marcas, sin la dirección de la aceleración

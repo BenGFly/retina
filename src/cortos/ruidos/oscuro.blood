@@ -1,0 +1,68 @@
+// Una sola llama alumbra la hornacina. Las estrías de la pared del
+// fondo y el papel de los libros permiten comprobar qué se pierde en negro.
+namespace cortos.ruidos
+
+priv fn vela_en(t: f32, o: u64, mut e: motor.Escena) {
+    let a = 0.057 * std.f32.sin(14.1 * t + 0.32) + 0.081 * std.f32.sin(5.1 * t)
+    let alto = 1.0 + 0.06 * std.f32.sin(19.2 * t)
+    e.objetos[o].t = tras(v(-0.094, 0.168, 0.043)).mul(math.Transform.from_rotation_z(a)).mul(tam(v(1.0, alto, 1.0)))
+}
+
+priv fn hornacina(mut e: motor.Escena) -> Plano {
+    fondo(mut e, math.Vec3.ZERO)
+    e.revelado.exposicion = 0.73
+    e.revelado.contraste = 1.102
+    e.revelado.resplandor = 0.091
+    let nogal = tabla(mut e)
+    let laton = metal(mut e, v(0.691, 0.347, 0.106), 0.331)
+    let cera = e.material(motor.Material {
+        base: v(0.807, 0.635, 0.382), rugosidad: 0.432, translucido: 0.587, alcance: v(0.0061, 0.0039, 0.00176)
+    })
+    let yeso = color(mut e, v(0.234, 0.257, 0.219), 0.891)
+    let papel = color(mut e, v(0.773, 0.586, 0.349), 0.783)
+    let verde = color(mut e, v(0.021, 0.074, 0.057), 0.536)
+    let rojo = color(mut e, v(0.267, 0.048, 0.024), 0.637)
+    let carbon = color(mut e, v(0.012, 0.006, 0.003), 0.884)
+    let fuego = e.material(motor.Material { base: math.Vec3.ZERO, emision: v(186.0, 88.0, 28.5), a_la_vista: 0.088, patron: .Llama, llama: true })
+    caja(mut e, v(0.0, -0.037, 0.054), v(1.43, 0.074, 0.94), 0.004, nogal)
+    caja(mut e, v(0.0, 0.371, -0.35), v(1.36, 0.743, 0.046), 0.003, yeso)
+    for i in 0..15 {
+        let x = -0.532 + 0.076 * i.to_f32()
+        caja(mut e, v(x, 0.329, -0.318), v(0.034, 0.672, 0.029), 0.009, nogal)
+    }
+    for x in [-0.454f32, 0.423] {
+        caja(mut e, v(x, 0.308, -0.137), v(0.044, 0.621, 0.526), 0.006, nogal)
+    }
+    libro(mut e, v(0.206, 0.0, -0.153), -0.238, 0.059, papel, verde)
+    libro(mut e, v(0.217, 0.059, -0.148), -0.349, 0.038, papel, rojo)
+    let base = v(-0.094, 0.0, 0.043)
+    torno(mut e, base, [
+        xy(0.0, 0.003), xy(0.044, 0.001), xy(0.083, 0.009), xy(0.099, 0.027),
+        xy(0.098, 0.031), xy(0.089, 0.026), xy(0.063, 0.017), xy(0.0, 0.012)
+    ], laton)
+    aro(mut e, base.add(v(0.0, 0.029, 0.0)), 0.099, 0.00134, laton)
+    torno(mut e, base, [
+        xy(0.0, 0.012), xy(0.036, 0.013), xy(0.038, 0.016), xy(0.038, 0.133),
+        xy(0.037, 0.16), xy(0.034, 0.166), xy(0.028, 0.165), xy(0.023, 0.157), xy(0.0, 0.151)
+    ], cera)
+    let s = 776151u32
+    let lagrima = e.malla(motor.formas.esfera(24, 16))
+    for i in 0..17 {
+        let d = circular(VUELTA * azar(mut s))
+        let h = 0.009 + 0.027 * azar(mut s)
+        let sitio = base.add(d.scale(0.0366)).add(v(0.0, 0.161 - h, 0.0))
+        let _ = e.objeto(lagrima, cera, tras(sitio).mul(tam(v(0.005, h, 0.004))))
+    }
+    tubo(mut e, [v(-0.094, 0.149, 0.043), v(-0.094, 0.17, 0.043), v(-0.092, 0.175, 0.043)], 0.00139, carbon)
+    let perfil: Vec<math.Vec2> = [
+        xy(0.0, 0.0), xy(0.0057, 0.005), xy(0.0058, 0.012), xy(0.0037, 0.021), xy(0.0001, 0.037)
+    ]
+    let m = e.malla(motor.formas.torno(motor.formas.curva(perfil, 4), 17))
+    let movil = e.objeto(m, fuego, math.Transform.IDENTITY)
+    vela_en(0.0, movil, mut e)
+    let ojo = v(0.076, 0.198, 0.718)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.007, 0.102, -0.027), fov: 23.604, lente: 0.004, foco: ojo.distance(base.add(v(0.0, 0.17, 0.0))) },
+        viaje: v(0.031, -0.003, 0.0), movil
+    }
+}

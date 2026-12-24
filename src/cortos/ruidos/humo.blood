@@ -1,0 +1,56 @@
+// Humo de incienso. Los primeros centímetros apenas se ensanchan.
+// La corriente quiebra el hilo, que se abre en una voluta al enfriarse.
+namespace cortos.ruidos
+
+priv fn humo_en(t: f32, mut e: motor.Escena) {
+    for i in 0..e.humos.len() {
+        let s = i.to_f32() / (e.humos.len() - 1).to_f32()
+        let a = 9.2 * s - 2.67 * t
+        let x = -0.084 + s * (0.092 + 0.069 * std.f32.sin(a)) + 0.03 * s * s
+        let z = -0.013 + 0.037 * s * std.f32.cos(1.47 * a)
+        let r = 0.0044 + 0.014 * s + 0.057 * s * s
+        let medio = v(r, 0.012 + 0.022 * s, r * 0.83)
+        e.humos[i] = motor.Humo {
+            centro: v(x, 0.062 + 0.292 * s, z), medio,
+            densidad: 0.299 * (1.0 - 0.662 * s) / r, forma: .Bola, adelante: 0.32,
+            color: v(0.797, 0.824, 0.861), tiempo: t * 0.0071,
+            deriva: v(-0.027 * t, -0.143 * t, 0.0), escala: 44.6,
+            umbral: math.Vec2.new(0.32 + 0.064 * s, 0.669)
+        }
+    }
+}
+
+priv fn incienso(mut e: motor.Escena) -> Plano {
+    fondo(mut e, v(0.0045, 0.007, 0.014))
+    e.revelado.exposicion = 0.392
+    let mesa = e.material(motor.Material {
+        base: v(0.102, 0.039, 0.015), base2: v(0.253, 0.112, 0.044), patron: .Madera,
+        rugosidad: 0.534, relieve: 0.031, escala: 0.79, barniz: 0.141, barniz_rugosidad: 0.448
+    })
+    let pared = color(mut e, v(0.018, 0.023, 0.029), 0.919)
+    let barro = color(mut e, v(0.153, 0.055, 0.016), 0.684)
+    let cuenco_negro = barniz(mut e, v(0.015, 0.029, 0.033), 0.367)
+    let cobre = metal(mut e, v(0.746, 0.373, 0.125), 0.253)
+    let llama = luz(mut e, v(26.0, 3.64, 0.62))
+    let ventana = luz(mut e, v(113.8, 153.2, 194.5))
+    plano(mut e, math.Vec3.ZERO, 3.8, 3.8, mesa)
+    caja(mut e, v(0.0, 0.35, -0.441), v(1.83, 0.74, 0.036), 0.003, pared)
+    panel(mut e, v(-0.798, 0.367, -0.234), v(-0.019, 0.175, 0.0), 0.134, 0.51, ventana)
+    let p = v(-0.084, 0.0, -0.013)
+    cuenco(mut e, p, 0.066, cuenco_negro)
+    aro(mut e, p.add(v(0.0, 0.041, 0.0)), 0.065, 0.00142, cobre)
+    torno(mut e, p, [xy(0.0, 0.012), xy(0.022, 0.014), xy(0.019, 0.023), xy(0.004, 0.055), xy(0.002, 0.061), xy(0.0, 0.062)], barro)
+    let punto = e.malla(motor.formas.esfera(13, 7))
+    bola(mut e, punto, p.add(v(0.0, 0.061, 0.0)), 0.0023, llama)
+    for i in 0..34 {
+        e.humos.push(motor.Humo {
+            centro: math.Vec3.ZERO, medio: math.Vec3.ONE, densidad: 0.0, color: math.Vec3.ONE, adelante: 0.32
+        })
+    }
+    humo_en(0.0, mut e)
+    let ojo = v(0.164, 0.174, 0.836)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(0.004, 0.164, 0.0), fov: 25.57, lente: 0.0036 },
+        viaje: v(0.022, 0.0, -0.012)
+    }
+}

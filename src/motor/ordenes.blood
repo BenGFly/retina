@@ -1,7 +1,7 @@
 // Lectura de los cambios y consultas de nombres y valores desde JSON.
 namespace motor
 
-priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, rugosidad, metal, translucido, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, fino, llama, sin_sombra"
+priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, hoja_color, rugosidad, metal, translucido, hoja, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, fino, llama, sin_sombra"
 priv const CAMPOS_OBJETO: str = "visible, material, mueve [x,y,z] en metros, gira [x,y,z] en grados, escala"
 priv const CAMPOS_CAMARA: str = "ojo, mira, giro, fov, lente, foco"
 priv const CAMPOS_REVELADO: str = "exposicion, contraste, saturacion, resplandor, vineta, grano, tinte, fundido"
@@ -95,7 +95,7 @@ priv fn cita(s: str) -> str { std.json.encode(s) }
 priv fn tres(v: math.Vec3) -> str { "[${v.x},${v.y},${v.z}]" }
 
 priv fn cuenta_material(m: Material) -> str {
-    "{\"base\":${tres(m.base)},\"base2\":${tres(m.base2)},\"emision\":${tres(m.emision)},\"rugosidad\":${m.rugosidad},\"metal\":${m.metal},\"translucido\":${m.translucido},\"alcance\":${tres(m.alcance)},\"cristal\":${m.cristal},\"ior\":${m.ior},\"barniz\":${m.barniz},\"barniz_rugosidad\":${m.barniz_rugosidad},\"tela\":${tres(m.tela)},\"tela_rugosidad\":${m.tela_rugosidad},\"relieve\":${m.relieve},\"escala\":${m.escala},\"opacidad\":${m.opacidad},\"a_la_vista\":${m.a_la_vista},\"patron\":${m.patron.numero()},\"fino\":${m.fino},\"llama\":${m.llama},\"sin_sombra\":${m.sin_sombra}}"
+    "{\"base\":${tres(m.base)},\"base2\":${tres(m.base2)},\"emision\":${tres(m.emision)},\"rugosidad\":${m.rugosidad},\"metal\":${m.metal},\"translucido\":${m.translucido},\"alcance\":${tres(m.alcance)},\"hoja\":${m.hoja},\"hoja_color\":${tres(m.hoja_color)},\"cristal\":${m.cristal},\"ior\":${m.ior},\"barniz\":${m.barniz},\"barniz_rugosidad\":${m.barniz_rugosidad},\"tela\":${tres(m.tela)},\"tela_rugosidad\":${m.tela_rugosidad},\"relieve\":${m.relieve},\"escala\":${m.escala},\"opacidad\":${m.opacidad},\"a_la_vista\":${m.a_la_vista},\"patron\":${m.patron.numero()},\"fino\":${m.fino},\"llama\":${m.llama},\"sin_sombra\":${m.sin_sombra}}"
 }
 
 priv fn nombre_de(nombres: Vec<Nombre>, que: u64) -> str {

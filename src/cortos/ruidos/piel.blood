@@ -1,0 +1,130 @@
+// Las yemas sujetan un sello de lacre al trasluz. La luz roza la
+// cutícula, los pliegues y el canto fino de la cera.
+namespace cortos.ruidos
+
+@derive(Copy)
+priv struct SeccionDedo {
+    y: f32
+    radio: f32
+    pliegue: f32
+}
+
+// La uña y la piel se apoyan en la misma superficie.
+priv fn yema(largo: f32, sentido: f32, r: f32) -> SeccionDedo {
+    let punta = std.num.max(0.0, largo)
+    let extremo = std.f32.sqrt(std.num.max(0.0, 1.0 - punta * punta / 0.578))
+    let pliegue = 0.0f32
+    for centro in [-1.34f32, -1.56, -3.49] {
+        let d = 13.1 * (largo - centro)
+        pliegue += 0.052 * std.f32.exp(-d * d)
+    }
+    SeccionDedo {
+        y: sentido * r * (0.102 * std.f32.cos(1.43 * largo) + 0.037 * largo),
+        radio: (0.982 - 0.054 * std.f32.sin(2.84 * largo + 0.75) - pliegue) * extremo, pliegue
+    }
+}
+
+priv fn dedo(mut e: motor.Escena, p: math.Vec3, giro: f32, r: f32, pulgar: bool, piel: u32, placa: u32) {
+    let n: u32 = 96
+    let m = motor.Malla.vacia()
+    let sentido = if pulgar { 1.0f32 } else { -1.0 }
+    for j in 0u32..=124 {
+        let t = j.to_f32() / 124.0
+        // La mano sigue fuera del plano. Se reservan los anillos más
+        // juntos para las yemas y los pliegues que reciben la luz.
+        let base = std.num.max(0.0, 1.0 - 4.0 * t)
+        let largo = 6.6 * t - 5.84 - 6.4 * base * base
+        let forma = yema(largo, sentido, r)
+        for i in 0u32..n {
+            let b = VUELTA * i.to_f32() / n.to_f32()
+            let u = std.f32.cos(b)
+            let z = std.f32.sin(b)
+            let q = v(largo * r, forma.y + 0.837 * r * forma.radio * u, 0.872 * r * forma.radio * z)
+            let tono = v(0.546, 0.258, 0.158).lerp(v(0.741, 0.271, 0.198), std.f32.smoothstep(-1.3, 0.54, largo))
+            let huella = 1.0 + 0.053 * std.f32.sin(121.0 * largo + 4.7 * u + 2.71 * z)
+            motor.formas.vertice(mut m, q, v(0.0, u, z), tinte(tono.scale(huella * (1.0 - 1.86 * forma.pliegue))), -1.0)
+            if j == 124 { continue }
+            let k = j * n + i
+            let l = j * n + (i + 1) % n
+            cara(mut m, k, l, k + n)
+            cara(mut m, k + n, l, l + n)
+        }
+    }
+    motor.formas.suaviza(mut m)
+    let t = tras(p).mul(math.Transform.from_rotation_z(giro))
+    let _ = e.objeto(e.malla(move m), piel, t)
+    // La uña sigue el contorno de la yema. Se hunde junto a la cutícula
+    // y asoma unas décimas de milímetro en el borde libre.
+    let m_una = motor.Malla.vacia()
+    for j in 0u32..=32 {
+        let s = j.to_f32() / 32.0
+        for i in 0u32..=40 {
+            let w = i.to_f32() / 20.0 - 1.0
+            let cuadrado = w * w
+            let inicio = -0.871 + 0.175 * cuadrado + 0.19 * cuadrado * cuadrado
+            let final = 0.534 - 0.063 * cuadrado - 0.124 * cuadrado * cuadrado
+            let largo = inicio + (final - inicio) * s
+            let a = 0.25 * VUELTA + sentido * 0.569 + w * (0.599 + 0.031 * s)
+            let forma = yema(largo, sentido, r)
+            let margen = std.f32.smoothstep(0.0, 0.091, s) * std.f32.smoothstep(0.0, 0.224, 1.0 - cuadrado)
+            let libre = std.f32.smoothstep(0.884, 0.979, s)
+            let abombado = 0.995 + margen * (0.031 + 0.018 * (1.0 - cuadrado) - 0.028 * libre)
+            let u = std.f32.cos(a)
+            let z = std.f32.sin(a)
+            let q = v(largo * r, forma.y + 0.837 * r * forma.radio * u * abombado, 0.872 * r * forma.radio * z * abombado)
+            let luna = 1.0 - std.f32.smoothstep(0.142, 0.18, s + 0.226 * cuadrado)
+            let c = v(0.781, 0.399, 0.299).lerp(v(0.887, 0.674, 0.457), 0.504 * libre + 0.247 * luna)
+            motor.formas.vertice(mut m_una, q, v(0.0, u, z), tinte(c), -1.0)
+            if j < 32 && i < 40 {
+                let k = j * 41 + i
+                cara(mut m_una, k, k + 1, k + 41)
+                cara(mut m_una, k + 41, k + 1, k + 42)
+            }
+        }
+    }
+    motor.formas.suaviza(mut m_una)
+    let _ = e.objeto(e.malla(move m_una), placa, t)
+}
+
+priv fn sello(mut e: motor.Escena) -> Plano {
+    e.cielo = motor.Cielo {
+        sol: v(0.941, 0.26, -0.307).normalize_or_zero(), luz_sol: v(6.67, 5.195, 3.823), radio_sol: 0.872,
+        cenit: v(0.089, 0.163, 0.281), horizonte: v(0.409, 0.481, 0.586), suelo: v(0.127, 0.072, 0.037)
+    }
+    let piel = e.material(motor.Material {
+        base: math.Vec3.ONE, patron: .Vertices, rugosidad: 0.492, translucido: 0.67,
+        alcance: v(0.00261, 0.00122, 0.000667), relieve: 0.067, escala: 1270.0
+    })
+    let placa = e.material(motor.Material {
+        base: math.Vec3.ONE, patron: .Vertices, rugosidad: 0.304, barniz: 0.246, barniz_rugosidad: 0.234
+    })
+    let lacre = e.material(motor.Material {
+        base: v(0.487, 0.016, 0.01), rugosidad: 0.293, translucido: 0.771, alcance: v(0.00381, 0.00163, 0.00076)
+    })
+    let fondo_azul = color(mut e, v(0.024, 0.065, 0.084), 0.761)
+    let oro = metal(mut e, v(0.734, 0.422, 0.167), 0.34)
+    caja(mut e, v(0.0, 0.0, -0.111), v(0.363, 0.27, 0.012), 0.002, fondo_azul)
+    for i in 0..5 {
+        caja(mut e, v(0.046 + i.to_f32() * 0.006, 0.0, -0.101), v(0.0018, 0.27, 0.002), 0.0004, oro)
+    }
+    dedo(mut e, v(-0.003, -0.0229, 0.0024), 0.323, 0.0114, true, piel, placa)
+    dedo(mut e, v(-0.002, 0.02155, -0.0017), -0.226, 0.00893, false, piel, placa)
+    let p = v(0.0007, 0.0, 0.0)
+    let t = tras(p).mul(math.Transform.from_rotation_y(-0.281)).mul(math.Transform.from_rotation_x(0.25 * VUELTA))
+    let perfil: Vec<math.Vec2> = [xy(0.0, -0.002), xy(0.012, -0.0023), xy(0.0137, -0.0017),
+        xy(0.0145, 0.0012), xy(0.0137, 0.0029), xy(0.0121, 0.0036), xy(0.0105, 0.002), xy(0.0, 0.002)]
+    let cera = e.malla(motor.formas.torno(motor.formas.curva(perfil, 7), 98))
+    let _ = e.objeto(cera, lacre, t)
+    let relieve = e.malla(motor.formas.esfera(41, 22))
+    for j in 0..8 {
+        let a = VUELTA * j.to_f32() / 8.0
+        let hoja = t.mul(giro(a)).mul(tras(v(0.00575, 0.00202, 0.0))).mul(tam(v(0.0039, 0.00065, 0.00136)))
+        let _ = e.objeto(relieve, lacre, hoja)
+    }
+    let _ = e.objeto(relieve, lacre, t.mul(tras(v(0.0, 0.00226, 0.0))).mul(tam(v(0.00194, 0.00052, 0.00194))))
+    let ojo = v(0.024, -0.006, 0.168)
+    Plano {
+        inicio: motor.Camara { ojo, mira: v(-0.0043, 0.0, 0.0), fov: 23.238, lente: 0.00274, foco: ojo.distance(v(0.0, 0.0, 0.0036)) },
+        viaje: v(0.0087, 0.0008, 0.0), mira: v(0.0008, 0.0, 0.0)
+    }
+}

@@ -76,5 +76,6 @@ void main() {
     paso[l] = h > 1e-6 ? clamp((vec2(dot(v, m.x), dot(v, m.y)) / (h * m.tan_fov) / forma + 1.) * .5 * r - c, -3e4, 3e4) : vec2(3e4);
     lejos[l] = hay ? clamp(h, 0., 5e4) : 6e4;
   }
-  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]), packHalf2x16(lejos), (packHalf2x16(vec2(z, 0.)) & 0xFFFFu) | (quien << 16), packHalf2x16(giro));
+  uint g0 = uint(clamp(giro.x * (255. / .5) + .5, 0., 255.)), g1 = uint(clamp(giro.y * (255. / .5) + .5, 0., 255.));
+  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]), packHalf2x16(lejos), (packHalf2x16(vec2(z, 0.)) & 0xFFFFu) | (quien << 16), g0 | (g1 << 8u));
 }

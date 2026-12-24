@@ -156,7 +156,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         z.u32(1)
         z.u32(0)
         z.u32(0)
-        z.u32(0)
+        z.u32(if equipo.indirecto { 1u32 } else { 0 })
         z.u32(0)
     }
     let rq = z.st(motor.vk.ST_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, previo)
@@ -234,6 +234,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         usa_tuberia: coge(g, disp, "vkCmdBindPipeline", mut z)?
         empuja: coge(g, disp, "vkCmdPushConstants", mut z)?
         despacha: coge(g, disp, "vkCmdDispatch", mut z)?
+        despacha_ind: coge(g, disp, "vkCmdDispatchIndirect", mut z)?
+        rellena: coge(g, disp, "vkCmdFillBuffer", mut z)?
         barrera: coge(g, disp, "vkCmdPipelineBarrier", mut z)?
         copia: coge(g, disp, "vkCmdCopyBuffer", mut z)?
         crea_as: coge(g, disp, "vkCreateAccelerationStructureKHR", mut z)?
@@ -297,6 +299,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
             crea: coge(g, disp, "vkCreateRayTracingPipelinesKHR", mut z)?
             asas: coge(g, disp, "vkGetRayTracingShaderGroupHandlesKHR", mut z)?
             lanza: coge(g, disp, "vkCmdTraceRaysKHR", mut z)?
+            lanza_ind: if equipo.indirecto { coge(g, disp, "vkCmdTraceRaysIndirectKHR", mut z)? } else { 0 }
         }
     } else { FuncionesRayos {} }
     z.vacia()

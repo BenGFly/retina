@@ -31,12 +31,14 @@ priv fn pon_material(mut m: Material, c: str, v: Valor) -> bool {
         if c == "emision" { m.emision = un(v); return true }
         if c == "alcance" { m.alcance = un(v); return true }
         if c == "tela" { m.tela = un(v); return true }
+        if c == "hoja_color" { m.hoja_color = un(v); return true }
         return false
     }
     if v.n != 1 { return false }
     if c == "rugosidad" { m.rugosidad = v.x; return true }
     if c == "metal" { m.metal = v.x; return true }
     if c == "translucido" { m.translucido = v.x; return true }
+    if c == "hoja" { m.hoja = v.x; return true }
     if c == "cristal" { m.cristal = v.x; return true }
     if c == "opacidad" { m.opacidad = v.x; return true }
     if c == "corte" { m.corte = v.x; return true }

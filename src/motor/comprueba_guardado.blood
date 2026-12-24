@@ -173,7 +173,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.St
 fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     let spv = motor.Shaders.lee("shaders")?
     let e = escena()
-    let a = motor.Ajustes { ancho: 259, alto: 109, trozos: 3, muestras: 2, rebotes: 1, archivar: true, estabiliza: radio, validar: true }
+    // Lo que no funciona con `archivar` se apaga también en la referencia: así las dos tienen que salir iguales
+    let a = motor.Ajustes { ancho: 259, alto: 109, trozos: 3, muestras: 2, rebotes: 1, archivar: true, cache: 0, previos: 0, estabiliza: radio, validar: true }
     let r = motor.Render.nuevo(a, e, spv)?
     let ruta = "$carpeta/r$radio"
     if modo == "escribe" {
