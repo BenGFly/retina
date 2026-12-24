@@ -29,7 +29,10 @@ const igual = lee('igual_ruido.txt')?.trim().split(' ');   // muestras con las q
 const P = { original: { ...dos(k => cycles('original', k)), mem: memc('original') }, simple: { ...dos(k => cycles('simple', k)), mem: memc('simple') }, retina: dos(k => retina(`retina_${k}.txt`, k)), liso: dos(k => retina(`retina_liso_${k}.txt`, k)), igual: igual ? { muestras: +igual[0], retina: +igual[1], cycles: +igual[2], cara: retina('retina_igual_cara.txt', 'cara', +igual[0]) } : null };
 const C = 'ESCENA/', O = '.tools/oidn/bin/';
 const pesos = { motor_blender: mb(peso(C + '.tools/baku')), motor_retina: mb(peso('salida/cortos.camaleon.exe') + ['trazador', 'piel', 'revelado'].reduce((a, x) => a + peso(`shaders/${x}.spv`), 0) + ['OpenImageDenoise.dll', 'OpenImageDenoise_core.dll', 'OpenImageDenoise_device_cuda.dll'].reduce((a, x) => a + peso(O + x), 0)), escena_blender: mb(peso(C + 'solo-ante-la-mosca.blend')), escena_retina: mb(peso('escenas/planos.glb') + peso('escenas/cielo.pan')), png_cycles: mediana([...P.original.plano.png, ...P.original.cara.png]), png_retina: mediana(Object.values(TANDAS).flatMap(([i]) => Array.from({ length: N }, (_, k) => mb(peso(`salida/bench/${10000 + i + k}.png`))))) };
-writeFileSync('benchmark/resultados.json', JSON.stringify({ ...P, pesos }, null, 1));
+// Los ocho fotogramas contra Cycles se vuelven a calcular con shots.py.
+const archivo = 'benchmark/resultados.json';
+const { shots } = existsSync(archivo) ? JSON.parse(readFileSync(archivo, 'utf8')) : {};
+writeFileSync(archivo, JSON.stringify({ ...P, pesos, shots }, null, 1));
 const s = x => x === null || x === undefined ? '—' : x.toFixed(2).replace('.', ',') + ' s', e = x => x === null || x === undefined ? '—' : Math.round(x).toLocaleString('es-ES') + ' MB', veces = (a, b) => a && b ? '×' + (a / b).toFixed(1).replace('.', ',') : '—';
 const ruido = f => lee(f)?.trim().split('\n').map(l => +l.split(' ').pop()), rc = ruido('ruido_cycles.txt'), rk = ruido('ruido_retina.txt'), c2 = x => x.toFixed(2).replace('.', ',');
 const falta = Object.entries({ 'Cycles corto': P.original, 'Cycles simple': P.simple, Retina: P.retina, 'Retina sin texturas': P.liso }).filter(([, x]) => !x.plano || !x.cara || !x.mem).map(x => x[0]);

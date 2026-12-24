@@ -1,0 +1,95 @@
+// Dos mechones pasan por delante del borde de una lámina de latón.
+// ./c.ps1 motor.comprueba_reflejos.main
+// ./gpu.ps1 './salida/motor.comprueba_reflejos.exe'
+namespace motor.comprueba_reflejos
+
+priv fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn escena() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    e.camara = motor.Camara { ojo: v(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: 90.0, lente: 0.18, foco: 1.0 }
+    let m = motor.Malla.vacia()
+    for lado in [-1.0f32, 1.0] {
+        for j in 0..10 {
+            let x = lado * (0.56 + j.to_f32() * 0.044)
+            let _ = m.hebra([v(x, -1.8, 2.0), v(x, 1.8, 2.0)], 0.017, 0.017)
+        }
+    }
+    let hebras = e.malla(m)
+    let fibra = e.pelo(motor.Pelo { melanina: 0.92 })
+    let _ = e.objeto(hebras, fibra, math.Transform.IDENTITY)
+    let chapa = motor.Malla.vacia()
+    for i in 0..4 {
+        let u = (i % 2).to_f32()
+        let w = (i / 2).to_f32()
+        motor.formas.vertice(mut chapa, v(12.0 * (u - 1.0), 12.0 * (w - 0.5), 0.0), math.Vec3.Z, u, w)
+    }
+    chapa.indices = [0, 1, 2, 2, 1, 3]
+    let panel = e.malla(chapa)
+    let laton = e.material(motor.Material { base: v(0.71, 0.38, 0.13), metal: 1.0, rugosidad: 0.21 })
+    let _ = e.objeto(panel, laton, math.Transform.IDENTITY)
+    e
+}
+
+priv fn mueve(s: f32, mut e: motor.Escena) {
+    let t = 24.0 * s - 5.25
+    e.objetos[0].t = math.Transform.from_translation(v(3.0 * t, 0.0, 0.0))
+    e.objetos[1].t = math.Transform.from_translation(v(0.15 * t, 0.0, 0.0))
+}
+
+// Se comprueban las palabras que ha escrito la gráfica, sin duplicar la regla
+// que decide cuándo usar vecinos. La marca va en el signo de la profundidad actual y solo en exacto.
+priv fn prueba(exacto: bool) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena()
+    let a = motor.Ajustes {
+        ancho: 192, alto: 96, detalle: 2, trozos: 8, muestras: 2, rebotes: 2, obturador: 0.5,
+        estabiliza: 2, previos: 0, exacto, limpiar: true, validar: std.os.args().len() > 0
+    }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    let _ = r.fotograma(mut e, 5, mueve)?
+    let pasos = r.vuelca_pasos(5)?
+    let d = pasos.view_of()
+    let hebras = 0u64
+    let metal = 0u64
+    let marcas = 0u64
+    let errores = 0u64
+    for i in 0..d.len() / 20 {
+        let espera = std.bytes.load_u32_le(d, 20 * i + 8)
+        let sitio = std.bytes.load_u32_le(d, 20 * i + 12)
+        let reflejo = (sitio & 0x8000u32) != 0
+        // Solo la lámina refleja. El cielo no tiene color y la fibra lleva su propio identificador.
+        let quien = sitio >> 16
+        if quien == 0x7FFF { hebras += 1 }
+        if reflejo != (exacto && quien == 2) || (espera & 0x8000u32) != 0 { errores += 1 }
+        if quien == 2 { metal += 1 }
+        if reflejo { marcas += 1 }
+        // El signo pertenece a REFLEJO. La magnitud es una profundidad FP16 positiva y finita.
+        let z = sitio & 0x7FFFu32
+        if z == 0 || z >= 0x7C00 { errores += 1 }
+    }
+    let bien = hebras > 0 && metal > 0 && errores == 0
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} exacto=$exacto, fibra $hebras, metal $metal, reflejos $marcas, errores $errores\n")?
+    if bien { 0 } else { 1 }
+}
+
+priv fn pruebas() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
+    let exacto = prueba(true)?
+    let normal = prueba(false)?
+    if exacto == 0 && normal == 0 { 0 } else { 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            pruebas() catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}

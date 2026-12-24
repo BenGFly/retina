@@ -1,0 +1,477 @@
+{
+  "caso": "ventana",
+  "glb": "e2041ec3acafea53e924ec5792b14bbd687f8e8a80cb7fc0206da7907ad8b980",
+  "blender": "5.3.1",
+  "optix_referencia": [
+    "Tesla T4"
+  ],
+  "validar": true,
+  "ajustes": {
+    "ancho": 512,
+    "alto": 288,
+    "fps": 24.0,
+    "inicio": 0,
+    "obturador": 0.5,
+    "instantes": 32,
+    "muestras": 16,
+    "rebotes": 16,
+    "filtro": "BLACKMAN_HARRIS",
+    "ancho_filtro": 1.5,
+    "exacto": true,
+    "limpiar": true,
+    "semilla": 7757,
+    "ruleta": false,
+    "exposicion": 0.0,
+    "agx": false,
+    "camara": "Galería",
+    "luces": [],
+    "mundo": {
+      "color": [
+        0.8299999833106995,
+        0.9100000262260437,
+        1.0
+      ],
+      "intensidad": 3.5999999046325684
+    },
+    "materiales": [
+      {
+        "nombre": "Caliza",
+        "base": [
+          0.5,
+          0.46000000834465027,
+          0.38999998569488525
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      },
+      {
+        "nombre": "Escayola",
+        "base": [
+          0.7400000095367432,
+          0.699999988079071,
+          0.6399999856948853
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      },
+      {
+        "nombre": "Verde petróleo",
+        "base": [
+          0.04800000041723251,
+          0.23000000417232513,
+          0.25
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      },
+      {
+        "nombre": "Roble",
+        "base": [
+          0.25,
+          0.11500000208616257,
+          0.04500000178813934
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      },
+      {
+        "nombre": "Azul ultramar",
+        "base": [
+          0.04699999839067459,
+          0.11100000143051147,
+          0.4099999964237213
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      },
+      {
+        "nombre": "Terracota",
+        "base": [
+          0.6200000047683716,
+          0.11900000274181366,
+          0.052000001072883606
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      },
+      {
+        "nombre": "Ocre",
+        "base": [
+          0.8399999737739563,
+          0.46000000834465027,
+          0.05000000074505806
+        ],
+        "hoja": 0.0,
+        "hoja_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "hoja_independiente": true,
+        "metal": 0.0,
+        "ior": 1.0,
+        "cristal": 0.0,
+        "rugosidad": 1.0
+      }
+    ],
+    "tope": 1e+30,
+    "cache": 16,
+    "vecinos": 2
+  },
+  "tomas": [
+    {
+      "pixeles": 1179648,
+      "maximo": 3.7373437881469727,
+      "maximo_ref": 3.6000657081604004,
+      "peor": {
+        "fotograma": 5,
+        "x": 0,
+        "y_desde_arriba": 0,
+        "rgb": [
+          0.46171414852142334,
+          0.40236327052116394,
+          0.3924618363380432
+        ],
+        "ref": [
+          0.5990287661552429,
+          0.5953018069267273,
+          0.5770562291145325
+        ]
+      },
+      "luz": {
+        "pixeles": 3487,
+        "fraccion_error2": 0.07635234186942942,
+        "rmse": 0.018777891562993133
+      },
+      "entorno": {
+        "pixeles": 1693,
+        "fraccion_error2": 0.010231512377012007,
+        "rmse": 0.009865135557539635
+      },
+      "resto": {
+        "pixeles": 1174468,
+        "fraccion_error2": 0.9134161457535587,
+        "rmse": 0.003538957663683442
+      },
+      "exceso": {
+        "pixeles": 0,
+        "fraccion_error2": 0.0,
+        "rmse": 0.0
+      },
+      "muestras": 512,
+      "vecinos": 2,
+      "previos": -1,
+      "filas": [
+        {
+          "n": 1,
+          "fotograma_ms": 1281.963444,
+          "trazado": 1190.6708,
+          "todo": 1259.9221,
+          "limpieza": 62.74794
+        },
+        {
+          "n": 2,
+          "fotograma_ms": 332.162946,
+          "trazado": 292.49026,
+          "todo": 310.14307,
+          "limpieza": 16.014912
+        },
+        {
+          "n": 3,
+          "fotograma_ms": 331.620789,
+          "trazado": 291.78592,
+          "todo": 309.2191,
+          "limpieza": 15.819576
+        },
+        {
+          "n": 4,
+          "fotograma_ms": 332.288113,
+          "trazado": 291.06696,
+          "todo": 308.6176,
+          "limpieza": 15.968099
+        },
+        {
+          "n": 5,
+          "fotograma_ms": 327.551355,
+          "trazado": 288.33676,
+          "todo": 306.0353,
+          "limpieza": 16.151686
+        },
+        {
+          "n": 6,
+          "fotograma_ms": 330.789966,
+          "trazado": 289.36847,
+          "todo": 307.23108,
+          "limpieza": 16.247604
+        },
+        {
+          "n": 7,
+          "fotograma_ms": 329.061888,
+          "trazado": 288.61035,
+          "todo": 306.36288,
+          "limpieza": 16.105633
+        },
+        {
+          "n": 8,
+          "fotograma_ms": 334.065528,
+          "trazado": 289.5817,
+          "todo": 307.4264,
+          "limpieza": 16.225737
+        }
+      ],
+      "ms": 449.93800362499996,
+      "pfm": [
+        "f3fb3d06f8c3bc4902f850e7322a5776457090f57c8cc8a10aa8d6d438490bf5",
+        "a34ec784f9284d9afbb821b8bea0077895048afd777f74598738148574a280e9",
+        "157d5b1bf8998913ecf22d1a258e4ce6b90b139e490ac824a0fed9a3e3b08f7a",
+        "e2d25c4e51365645796f6a6d7f8a896752647bb1f2e0c56c4200d7cf15f4b7d7",
+        "5d5df6d7a36dd7dfa5b758a9ba0aa230735fe263e6cacff5b485c9055156f5a4",
+        "5eecf585c44499d042e84ec52bf9e5bce359436cbf1481066990a7b94bd8bc8d",
+        "7a696eae2c8135c00e7a4c3a9a40f656e044957200fd75a404e78f79707126e6",
+        "304c3d8f878ec9fff0e24e9e1b147c7d3fdb9b284ee86767099048dff8ef561d"
+      ],
+      "lineal": {
+        "rmse": 0.0036947529241010647,
+        "cambio": 0.005098066565316531,
+        "temblor": 0.0036048774392757298,
+        "fotogramas": [
+          {
+            "n": 1,
+            "rmse": 0.003452554335024476,
+            "media": 3.8766416213768963e-05
+          },
+          {
+            "n": 2,
+            "rmse": 0.003477380833268198,
+            "media": 9.616530061976458e-05,
+            "cambio": 0.004815930566704585
+          },
+          {
+            "n": 3,
+            "rmse": 0.003516708947365218,
+            "media": 0.00011019969927429909,
+            "cambio": 0.004874062269490559
+          },
+          {
+            "n": 4,
+            "rmse": 0.0035362013905109644,
+            "media": 0.00011808811169149221,
+            "cambio": 0.0049195766012727115
+          },
+          {
+            "n": 5,
+            "rmse": 0.003643559581170669,
+            "media": 0.00010177749652310289,
+            "cambio": 0.0050013847385264
+          },
+          {
+            "n": 6,
+            "rmse": 0.00371120807144019,
+            "media": 9.430518380893647e-05,
+            "cambio": 0.005114722207212338
+          },
+          {
+            "n": 7,
+            "rmse": 0.003980311558237488,
+            "media": 0.00013388528717961522,
+            "cambio": 0.005414693080608667
+          },
+          {
+            "n": 8,
+            "rmse": 0.004175386269426699,
+            "media": 0.00014049953284041758,
+            "cambio": 0.005503357252432358
+          }
+        ]
+      },
+      "srgb": {
+        "rmse": 0.007292210431878111,
+        "cambio": 0.010167723898818174,
+        "temblor": 0.007189666518086852,
+        "fotogramas": [
+          {
+            "n": 1,
+            "rmse": 0.0074801298787267245,
+            "media": 0.0002567002052485178
+          },
+          {
+            "n": 2,
+            "rmse": 0.007385495183702605,
+            "media": 0.00040330613631542306,
+            "cambio": 0.010353832881618974
+          },
+          {
+            "n": 3,
+            "rmse": 0.007329717109002046,
+            "media": 0.0004717493481883249,
+            "cambio": 0.010260244983626913
+          },
+          {
+            "n": 4,
+            "rmse": 0.00728121211787918,
+            "media": 0.0004741602954295375,
+            "cambio": 0.010191636566285217
+          },
+          {
+            "n": 5,
+            "rmse": 0.0072462885227153745,
+            "media": 0.000440298651258315,
+            "cambio": 0.010133175577457654
+          },
+          {
+            "n": 6,
+            "rmse": 0.007225988956213399,
+            "media": 0.0004121934380963376,
+            "cambio": 0.01008434506442518
+          },
+          {
+            "n": 7,
+            "rmse": 0.0072343663842990204,
+            "media": 0.00042740572319070085,
+            "cambio": 0.010087877306594445
+          },
+          {
+            "n": 8,
+            "rmse": 0.007149287252282052,
+            "media": 0.0004081548386623815,
+            "cambio": 0.010059512682010321
+          }
+        ]
+      },
+      "revelado": {
+        "rmse": 0.007551426079107372,
+        "cambio": 0.010538973726314207,
+        "temblor": 0.007452179788623632,
+        "fotogramas": [
+          {
+            "n": 1,
+            "rmse": 0.007733964140320492,
+            "media": 0.0002554024342654671
+          },
+          {
+            "n": 2,
+            "rmse": 0.0076495781512242,
+            "media": 0.00040829532521840546,
+            "cambio": 0.01072122808651795
+          },
+          {
+            "n": 3,
+            "rmse": 0.007583778798757508,
+            "media": 0.00046818962128017383,
+            "cambio": 0.010632887692850073
+          },
+          {
+            "n": 4,
+            "rmse": 0.007540336017622195,
+            "media": 0.00046704239785730155,
+            "cambio": 0.01055813647090861
+          },
+          {
+            "n": 5,
+            "rmse": 0.007505882947557018,
+            "media": 0.00043840629469150396,
+            "cambio": 0.010508226099290351
+          },
+          {
+            "n": 6,
+            "rmse": 0.007487539423889549,
+            "media": 0.0004098582636152841,
+            "cambio": 0.01045855996133797
+          },
+          {
+            "n": 7,
+            "rmse": 0.007492418856268048,
+            "media": 0.0004302177324095971,
+            "cambio": 0.010462170815210153
+          },
+          {
+            "n": 8,
+            "rmse": 0.0074130834015752566,
+            "media": 0.0004135380295547703,
+            "cambio": 0.010428383476455501
+          }
+        ]
+      },
+      "png": [
+        "eff13f7d407a652adf68a2f28bbaaaa125e973c06ba6d7d9573a0fde1ff17210",
+        "292a0e9e61bef2b0bc88c8951f1075939536f04016f51b503bc46eb4026a7596",
+        "b6967bf0c1975ebdd8d386d0da5dd1762f4dd841dbf61d692081db626dbabe5f",
+        "0c35d0e1e586566cf2b05551f3a90a9080acd5d0ce23bf6ad5108d5188ffeb15",
+        "bb0d749bd2a222968e7be6fb38fac99f7d697bf50660100f9f2d1e872a7b3e78",
+        "d21952c0e30648099264d8f5a1b5ec924254cd708896482c0eaf2f3459891df4",
+        "927a0ebd469a1f4d96ccfb65fd9f9f79f8abaabdf641b336232b72b456756698",
+        "2433e380ad6bd1ad6638ab345a08ef7754be2da2c3b5f074bb976cd1b149cebb"
+      ]
+    }
+  ],
+  "motor": "e7448078f9e26ac6ec201c72e1cac711eef36a5b6044d9648bea1823c06dc9fd",
+  "fuentes": "d9879ea06253acfad1016e886418ad383939598fe964199ffaabf98d9872417b",
+  "programas": {
+    "movimiento.spv": "edf858cb57de42fcd23732d7ae0e41bd778c58eb29fa8bfb0b60b069022001c9",
+    "cache.spv": "973f577f1b4b68c9746fdc8c109cfdaab325b70f2c741466f9354e56b33bf082",
+    "revelado.spv": "4c808812b44a99d0ae3440e8f7e8864205a05b061ea29b75be8d7fcceb936105",
+    "reparte.spv": "eddcdf657e8f79b75e298c02bb2b24943e921c5c0b6362fa06ed7bbdccb746b7",
+    "trazador.spv": "d32cc6e28f98346883c4e59767d91a729d8ca97151341e3569a078c4a0f0cd7f",
+    "estabiliza.spv": "5594b6e7babe0ae59cc2bbe26a0eee8ca446bef5d374f92b5be431769b9eb639",
+    "trazador_ser.spv": "527fede12510db4a63ef08ba5ed1eff516b4d4286975e5bd7c85f3e80daad3ec",
+    "ruleta.spv": "37888bd3feebc9431572b63afe452d6561630268d444c824b831567eb4653301",
+    "piel.spv": "48520362090dfdc78ba0c3bc3217765e89185e999861d34b919a945a7aefbf2b",
+    "trazador_rayos.spv": "f0a9c5d8b0c2943ecf963c5a78c0eb9d422879a6059fd4d35e110228682fd3df",
+    "guia.spv": "2876c0cf4b7445b3651ead6ed0d33213947ac630e8b8f33128c6b76010bcae70"
+  },
+  "gpu": "Tesla T4, 580.82.07"
+}

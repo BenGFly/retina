@@ -1,0 +1,1035 @@
+{
+  "blender": "5.3.1",
+  "gpu": "Tesla T4",
+  "mode": "shared",
+  "smoke": false,
+  "original_references": true,
+  "shots": {
+    "corridor": {
+      "devices": [
+        "Tesla T4"
+      ],
+      "reference": [
+        {
+          "frame": 1,
+          "samples": 2048,
+          "seed": 30020,
+          "exr": "dc68fb9427ef9dd4a4278e69e760a0841d2b91c94574d56bdee33d6c43d058b2"
+        },
+        {
+          "frame": 1,
+          "samples": 2048,
+          "seed": 50031,
+          "exr": "1c39128cd6b53f1004d8e14b224272c87ec4ea85c3984dec8897b84b48113a8a"
+        },
+        {
+          "frame": 2,
+          "samples": 2048,
+          "seed": 31029,
+          "exr": "551aaea567894baac4b52f0c78659d5d671ca5e629e60d281fd2df2f3d988533"
+        },
+        {
+          "frame": 2,
+          "samples": 2048,
+          "seed": 51040,
+          "exr": "4763bbc8e15c2505c817a64f3415a22b0a592e7ae5f02b1eb8cafbf3d55ca90f"
+        },
+        {
+          "frame": 3,
+          "samples": 2048,
+          "seed": 32038,
+          "exr": "41a1bf42ea54a1c90c8922227ddca17330a3728f7cea4c4c7f631fa1d6773ba1"
+        },
+        {
+          "frame": 3,
+          "samples": 2048,
+          "seed": 52049,
+          "exr": "cc5d20864ad5d18650b80feaa77c415f457a42ae473b5ca372ba4d1daf8bdf3b"
+        },
+        {
+          "frame": 4,
+          "samples": 2048,
+          "seed": 33047,
+          "exr": "222d0fce8bfb6f2b8831dafda19f1ba92a6788390c5e5a585fc1098984c40389"
+        },
+        {
+          "frame": 4,
+          "samples": 2048,
+          "seed": 53058,
+          "exr": "7741bad2ebe0d61706c2d9a4c0b4eecf232c6af89969ac3747f4a47528b03821"
+        },
+        {
+          "frame": 5,
+          "samples": 2048,
+          "seed": 34056,
+          "exr": "59200986c7fff223a15dc4e1819fa521bf7118ba4afc683967104f0b116de59d"
+        },
+        {
+          "frame": 5,
+          "samples": 2048,
+          "seed": 54067,
+          "exr": "8a42b4e3389f89d2a7c270718fee17805e0b1e5769ee3cdce3aeee7ba9444bf9"
+        },
+        {
+          "frame": 6,
+          "samples": 2048,
+          "seed": 35065,
+          "exr": "d9cde755c898ab1a6bd323d66113b0e7badd240926a7ca54b718ad96fe50a16a"
+        },
+        {
+          "frame": 6,
+          "samples": 2048,
+          "seed": 55076,
+          "exr": "6da301101799de279729472dce390463ec6a6598c4fc2f1e613372e657119603"
+        },
+        {
+          "frame": 7,
+          "samples": 2048,
+          "seed": 36074,
+          "exr": "bb6a1024eab4709c91fdf0583d7d8d27ffd95ddb8b7361fb2193e01e90ee08b0"
+        },
+        {
+          "frame": 7,
+          "samples": 2048,
+          "seed": 56085,
+          "exr": "a28202180ab01f5041db9afcdc101ea518bd797b57bd0d80d798052280ec8a10"
+        },
+        {
+          "frame": 8,
+          "samples": 2048,
+          "seed": 37083,
+          "exr": "12ce85cd5ad83962f2a7b6107fb1f532dbec8fe7ec43387b2d10b2a8daf11ca5"
+        },
+        {
+          "frame": 8,
+          "samples": 2048,
+          "seed": 57094,
+          "exr": "b209a3e7016a8a5127c8444819c6c96580fa1b12431fb126a49797700c2a369b"
+        }
+      ],
+      "rows": [
+        {
+          "engine": "Retina",
+          "seed": 3319,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 777.942452625,
+          "frame_ms": [
+            2257.909443,
+            565.376696,
+            564.954018,
+            573.253158,
+            566.984732,
+            561.954725,
+            574.905346,
+            558.201503
+          ],
+          "hashes": [
+            "c71b533442b810a48478d382ad60874649a8aaf79577aa31af5ada4d75031243",
+            "eefbb5a10a7b2814696da04ba226a2524da777bbc92cfcd7eaf3ac16767fbdfc",
+            "ec504ba5d2f1462a1c74029f6cdf559970e276fcfc4a451640a589a17f05c07c",
+            "b97bdf05a2b6827cc9e9a1d79fa11fea99eba8899243b30a0a9f7a6c1cb2808f",
+            "bf9c7eb11d2dffaaa0d84a4bb04bf0fd2f40f117cfbe0ad24a30a96dc1b91d89",
+            "271b3a789477cd110a544e48843751eeb99aeccc1b937ddee4576521c5b1809f",
+            "738c545679aab4ea8c477cd83757543f49a7c1c7319c7530128f1dc2c72645a9",
+            "b3fc5506b27b95a6d138b30efcec1a9fb76c2e3dfe1f8fc0a53ab25052fe69a1"
+          ],
+          "error": 0.02031665533470429,
+          "flicker": 0.020666632657067672,
+          "ms_with_archived_export": 807.9586402500513
+        },
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 783.26047625,
+          "frame_ms": [
+            2210.352866,
+            579.654456,
+            587.131141,
+            587.757127,
+            594.048642,
+            568.110895,
+            567.39305,
+            571.635633
+          ],
+          "hashes": [
+            "f72d09630c7da68d03eaea1dec0839e69af8099ae8d96640e193e1462741f15f",
+            "20853497b8d13a069776e682bec8a2107895f51e2719b4bd3112ad8a2bbfc355",
+            "7dbe9717041b1c7046227f8bd493468848b27207a8f415da23ab15251775f814",
+            "486b8e9ac92e8eaa8c4c19f71c1719867c5e42b52c65a0cdee459f35ea419ebe",
+            "cfed0437a7f1bc0c710c354dd6947b6e1ad47cac432fc20e84c925d5406e3c9a",
+            "ec19ec669bab44026004864c48adaa66ff7e4cfcf5bf9d0bfe39f721a4539da5",
+            "03e758ada7f38f661db82664173a0ae8cc126e6c73e73c408be5d8b0747b195a",
+            "70d4ad08fea75f9f4d34ae613f12022183a8202282f5f8aafd8cfd5b54a9ab8e"
+          ],
+          "error": 0.020243721742837003,
+          "flicker": 0.020522070382846064,
+          "ms_with_archived_export": 813.2766638750513
+        },
+        {
+          "engine": "Cycles",
+          "mode": "fixed",
+          "seed": 353,
+          "samples": 79,
+          "ms": 777.2539445000461,
+          "frame_ms": [
+            778.8268390004305,
+            803.2898710002883,
+            783.2987510000748,
+            758.7893929999154,
+            777.581705999637,
+            775.9118349999881,
+            770.0363059998381,
+            770.296855000197
+          ],
+          "hashes": [
+            "a867d6d6394cfb9ab1479631d6f455a64a24a14371a49d24ea5be06405006970",
+            "946711e3ed210780db7b0b815e0e23ac63474a5c76cb2d75fb5681eb51e965c9",
+            "970938395dc154f1730562e8200459673fe87ad9643cb3d44c53cd46ac4e92b6",
+            "206ead06443b8f05166fdae18409575bf041a73db187e01d714cb2ee772de61f",
+            "55d98c2c530fa3f2a5c566e6062e3b1ac83409caed7af214c3436903b2c73198",
+            "0e8aa076533e4dff90a0b448e250afe54344e0382ea966ce97dadbb62f04d2a6",
+            "662dbc6206d9b19fda6a307d5fcf7bdf30ba626da169483d388fd03ac925979f",
+            "e55eb3c90f8fb39d54ed42ebf8aca0efd334ce29ae7399198b2ae65bc4e4b1f1"
+          ],
+          "error": 0.029245393211591295,
+          "flicker": 0.02915503478808954
+        },
+        {
+          "engine": "Cycles",
+          "mode": "fixed",
+          "seed": 5741,
+          "samples": 71,
+          "ms": 825.7247681249282,
+          "frame_ms": [
+            810.3429929997219,
+            850.2632029999404,
+            820.8825960000468,
+            815.9386590000395,
+            790.2793480002401,
+            795.2593330001037,
+            905.5501489997368,
+            817.2818639995967
+          ],
+          "hashes": [
+            "a42974f9b0c13626ad56f36af281f20429f5935b67dc6d07820d2b653ba64074",
+            "11e69396f4710681c4fa4eff6b7e7f89135d00236f215099438b0d4ef8da16d5",
+            "5223622fd003ece0b3be66155a507b39afb39cc75498fc45f77596b893c71a51",
+            "1712f9f4810e4a27894309fd3129198f41915f9e29857199e354e5f5aba0a14a",
+            "c614de8958b6146010b4e1425d27d5afe1c7f54f658021d16c2a48ef6be64584",
+            "3f5e309f44e3d75ae2228caf8c02db53b73ce5a8adfe826827a605b31a0ad47f",
+            "250bc82111658c2434e880762b3b95cf76e65dc4f1e6660f0b11c38bfe260fbc",
+            "a9a8f6fb1dee13da0e83b11592a31e5d087400d9e826de16282f69d1544e12ac"
+          ],
+          "error": 0.030051995479678593,
+          "flicker": 0.030252956684825107
+        },
+        {
+          "engine": "Cycles",
+          "mode": "adaptive",
+          "seed": 353,
+          "samples": 77,
+          "ms": 803.2669275000899,
+          "frame_ms": [
+            788.3481880003274,
+            780.0765410001986,
+            777.9513140003473,
+            770.4058669996812,
+            792.7150680002342,
+            815.7113990000653,
+            877.9742239998996,
+            822.9528189999655
+          ],
+          "hashes": [
+            "5239c934d77b7ac1dcf06a9c2b863e32a61445b632859c67befb379058740d32",
+            "0534c72db7fdfddad47b7b75c3c82a7adaa40ac959abcf3fa0ce100cab34f552",
+            "4b371b914e6b8ab48c3879cf1ec30eabe34224b8277ddc1c9e8676e8d204ed09",
+            "24e8e671ecf260fe8cd297ba96c8ddb74f60bf2cc351562d0a750c11943b95ee",
+            "a2bcd00a8c6d69c4753b42b112c2c92f3ac73610b87394c42b2da93764ad266d",
+            "c954ce74830642ed55fd77c055e4b3d94f0dbbb2fa69e9bbe2c78f8246c3bb89",
+            "a199cdd3f5e6c69126d7a20bfb832d0cc6728818d69b3993d65b37497c582bc3",
+            "e2cd6fced6762384fc81290cc3e39b2adafc1ba88fb04454296c091cf7fffe48"
+          ],
+          "error": 0.029604267454007963,
+          "flicker": 0.029495733491016952
+        },
+        {
+          "engine": "Cycles",
+          "mode": "adaptive",
+          "seed": 5741,
+          "samples": 74,
+          "ms": 1020.5114799999251,
+          "frame_ms": [
+            1156.6743910002515,
+            1026.888143999713,
+            1038.033035999888,
+            940.6816470000194,
+            1062.960417999875,
+            1045.8840119999877,
+            1040.9677359998568,
+            852.0024559998092
+          ],
+          "hashes": [
+            "546c1a2d5c48276b0e3906e681e5f1d3528f086a30f72bb5d5367f21e7ef4f8e",
+            "55b465ff83443ed7a179f2a502167a7abe7558bef2b09f09de30c34a03f3e850",
+            "a2df4bf41f4610a347af38d85cbeaa0ba78ae7b1e49c5860d8fa246c4e7c71cb",
+            "df94bc931f0e897807d604bd372bbda44451ce6e6b89317d77901c37de0d9c99",
+            "bb7e04fd3ab433d11ad9aca4fe6d591fcdbacc7f29cd870eb672e47f51142335",
+            "2df02c8b67be699a7e1d2a6f6b61e4423978066db27f575f0efe63aabcf74434",
+            "7e764890258a6fe85f1668f02c6499e4407706d4c3f2cce07e31123ffd929c1f",
+            "6036e3fb7616dac509c66d88e35a1aac6c228ca44ad5a7c9623758ba4a8b088a"
+          ],
+          "error": 0.029639069755304805,
+          "flicker": 0.02981996271337703
+        }
+      ]
+    },
+    "gallery": {
+      "devices": [
+        "Tesla T4"
+      ],
+      "reference": [
+        {
+          "frame": 1,
+          "samples": 2048,
+          "seed": 30020,
+          "exr": "d4672ea1231089866f374574cd34becff525fb2e3839374a4a1e31800e87b6e3"
+        },
+        {
+          "frame": 1,
+          "samples": 2048,
+          "seed": 50031,
+          "exr": "97cf93e09be4a5d086b4234bcf50a95cff388e7dec0ccf5f4d8cb35e71016366"
+        },
+        {
+          "frame": 2,
+          "samples": 2048,
+          "seed": 31029,
+          "exr": "5665d3359066ba77ec45449a077b3a5ce390be7760a743d5f890be32eb550745"
+        },
+        {
+          "frame": 2,
+          "samples": 2048,
+          "seed": 51040,
+          "exr": "8c22f8a187d46ac400e73a1527b915696e994d926af2efc6b1c32c24f36b2e2b"
+        },
+        {
+          "frame": 3,
+          "samples": 2048,
+          "seed": 32038,
+          "exr": "c39e1bad5e6b780760aa63fc860e01b781805d2a2c238b15dc507b0260e84d75"
+        },
+        {
+          "frame": 3,
+          "samples": 2048,
+          "seed": 52049,
+          "exr": "697dccf2d47d66ff721894e202742780da24b1171bfea40bb0d5e53190882b8c"
+        },
+        {
+          "frame": 4,
+          "samples": 2048,
+          "seed": 33047,
+          "exr": "20b85bde576cf92934a19ce2ae291b1390212b5bcb6891d3f028157013d91fe8"
+        },
+        {
+          "frame": 4,
+          "samples": 2048,
+          "seed": 53058,
+          "exr": "9776f014e14f77e1e2e75aa30513672400d6549988b6414988f058dfb80ffccd"
+        },
+        {
+          "frame": 5,
+          "samples": 2048,
+          "seed": 34056,
+          "exr": "66691ddd6ffa50a147ca9291c0a6f6b6ba021acd3c9a50ba7995d6f2beace64f"
+        },
+        {
+          "frame": 5,
+          "samples": 2048,
+          "seed": 54067,
+          "exr": "0e5bc0f37df924db70ae5f3eba79838a52d0dbc457fa847a66915978c32a8c25"
+        },
+        {
+          "frame": 6,
+          "samples": 2048,
+          "seed": 35065,
+          "exr": "91f121734e176d65911de99efaac7110b11de50a471f1bd4f500138f87261a86"
+        },
+        {
+          "frame": 6,
+          "samples": 2048,
+          "seed": 55076,
+          "exr": "f71d3110511ff77c3971c0a8a95b73b3573deb8ad0a5d9d9373f4ebc65fa2da8"
+        },
+        {
+          "frame": 7,
+          "samples": 2048,
+          "seed": 36074,
+          "exr": "77d0a6fe9bd2df8d1f3f3b0e6c2e39a61fc4c85a2e189e07c81cde7abd9c020d"
+        },
+        {
+          "frame": 7,
+          "samples": 2048,
+          "seed": 56085,
+          "exr": "8e12acc0b9531630a228fadbb86d65b73958fa2eeb59182b9cf1cd852be4cc0e"
+        },
+        {
+          "frame": 8,
+          "samples": 2048,
+          "seed": 37083,
+          "exr": "96ebc15d69d9677373da69f7c1da19095c8ba8af23eb2103922200635acc3515"
+        },
+        {
+          "frame": 8,
+          "samples": 2048,
+          "seed": 57094,
+          "exr": "b641796a15e1aacea0d0edfec0e4796815a0e3bcc3baf96b612af873e46a7696"
+        }
+      ],
+      "rows": [
+        {
+          "engine": "Retina",
+          "seed": 3319,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 443.8187555,
+          "frame_ms": [
+            1228.227165,
+            340.903297,
+            337.930477,
+            324.018759,
+            354.993362,
+            331.954494,
+            325.377129,
+            307.145361
+          ],
+          "hashes": [
+            "3961019972260383bcc0016481fb3607615ea8bc028ee2e48df8b5ae89a12726",
+            "d264dfcaea58d2da5445f9b1b4e727e67eeb78217ea589ac02e11ff985cacef3",
+            "0935e9edae1c1ea594d68d899abc0c65bdfe30f742c1cc425d451cdf28b10fee",
+            "8fc49dab9b7fcbe1861af3587d44165da53543ac7e653fd9b39d607093d0bfb2",
+            "2c50f500709c8bda5b36bde690c168b66b8e4fc17dc60d9eca0f38e67cf48147",
+            "74deca2e6d8428e0e41243b67798b583b1d429b2da4cc14f9d1d4e07532de526",
+            "246438710308ed0353594cc1bd59ee61a5a5a4929dfecc3fdf0c24422b82951e",
+            "f741639f09b641c8b3d0b5865ba347cdbfb384e0f14213d43ba33023871fadf8"
+          ],
+          "error": 0.003713827953551708,
+          "flicker": 0.0036130925536525214,
+          "ms_with_archived_export": 463.6929436249589
+        },
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 523.842930625,
+          "frame_ms": [
+            1322.502747,
+            308.434866,
+            305.088928,
+            306.925725,
+            306.897278,
+            1046.474651,
+            295.444092,
+            298.975158
+          ],
+          "hashes": [
+            "f3fb3d06f8c3bc4902f850e7322a5776457090f57c8cc8a10aa8d6d438490bf5",
+            "a34ec784f9284d9afbb821b8bea0077895048afd777f74598738148574a280e9",
+            "157d5b1bf8998913ecf22d1a258e4ce6b90b139e490ac824a0fed9a3e3b08f7a",
+            "e2d25c4e51365645796f6a6d7f8a896752647bb1f2e0c56c4200d7cf15f4b7d7",
+            "5d5df6d7a36dd7dfa5b758a9ba0aa230735fe263e6cacff5b485c9055156f5a4",
+            "5eecf585c44499d042e84ec52bf9e5bce359436cbf1481066990a7b94bd8bc8d",
+            "7a696eae2c8135c00e7a4c3a9a40f656e044957200fd75a404e78f79707126e6",
+            "304c3d8f878ec9fff0e24e9e1b147c7d3fdb9b284ee86767099048dff8ef561d"
+          ],
+          "error": 0.0036947529241010643,
+          "flicker": 0.00360487743927573,
+          "ms_with_archived_export": 543.7171187499589
+        },
+        {
+          "engine": "Cycles",
+          "mode": "fixed",
+          "seed": 353,
+          "samples": 77,
+          "ms": 604.7192443750191,
+          "frame_ms": [
+            623.5788789999788,
+            589.1290610002216,
+            622.9977000002691,
+            629.0555790001235,
+            573.4383449998859,
+            537.9384919997392,
+            646.4088369998535,
+            615.2070620000814
+          ],
+          "hashes": [
+            "d888732a89bf72a4536f12bb4d624d89f3526f7f6432333aec44e7d69836d607",
+            "db877298b604cd5ce23ebe1029d99ca3c085ff2717d8f21626b4621ea4425069",
+            "3ecfb2264a88c7896eb5a3d8af189a64f695a28e0078546cb91dea9bc2dd46dd",
+            "4101cc4de1af0ce279dcb6b2c03fb3897b9080f5db2d3ea026b65375b01b34da",
+            "d2c2027207c39e1d8cc4a0c2196b901c58efb4153269f3c7095ce52423a06e75",
+            "6a7581a20e2581f0d2cc949582a238b130a6ef89be439c7bdae39fd79e5f1ed9",
+            "cef8172f6ede5a5ae73c71f254cd3cbc16786208a57c0a626f4271837ada044a",
+            "d4674a613e0d3bd54d054f9dc25d1518f85b657e7b4136235ea52726f08a7682"
+          ],
+          "error": 0.0049143972876262735,
+          "flicker": 0.004777380514280468
+        },
+        {
+          "engine": "Cycles",
+          "mode": "fixed",
+          "seed": 5741,
+          "samples": 71,
+          "ms": 675.0186333749184,
+          "frame_ms": [
+            979.6451890001663,
+            863.8839529999132,
+            705.1821389995894,
+            657.1604839996326,
+            573.5327239999606,
+            560.197120000339,
+            520.2842459998465,
+            540.2632119998998
+          ],
+          "hashes": [
+            "28bf820881d7aa3e8403abfe9c669796ea4cab2ec6f5c79715b67d74a6b67770",
+            "2a9c84988e4b2bba51a45b7bdc1904c7a22406b69352ddd71ddf11a52484ebb2",
+            "376604a1a7b221f85462a99e5e31be38b05ba469c4cb693fb0fd9462fc195bca",
+            "d8351bba1b6cdbd5fbe8d139da0ba158b73468c6e94fe17c5ec4ccf86acb9409",
+            "9a9c8cfb3bbfd87f29aafa8a08c741dce7475244b58940d9532ddcec56e233d7",
+            "50cbf6c8db1e77e8adc6ffa314de2fb69c4c1863399855505dc44dbd6474dbb1",
+            "933bcee34655ff39b9f0035c0b64fe38cf8b8de99a132db7dc2aead813cd54c8",
+            "dcd6bbb48a526d4664563a0a30dc9e8d48581aa9fc5de966fc67c2aa8602458e"
+          ],
+          "error": 0.0050313623959580825,
+          "flicker": 0.00488212284539339
+        },
+        {
+          "engine": "Cycles",
+          "mode": "adaptive",
+          "seed": 353,
+          "samples": 68,
+          "ms": 425.61819025002023,
+          "frame_ms": [
+            415.0513479999063,
+            453.15786999981356,
+            417.3921120000159,
+            424.8813650001466,
+            427.9187719998845,
+            412.2569390001445,
+            429.5238550002978,
+            424.76326099995276
+          ],
+          "hashes": [
+            "66c06744be9e6e1c34146772d966a8832a32fda109faa2c4319baad444b6c688",
+            "eeb8cefc2f42f9c53a1ab7d92a22c4f5fd00705819c42407ee96f78407e22dac",
+            "a0b777202bd496131b3b05e36ed80b3d36065a1f44607ef4cab70e4d85593bd1",
+            "7af6da084a20a11286815fafc17a086a446281ccfc44501aaad8513a43541b58",
+            "930bd1658fe9eeb7fb7b35c730eac2f203ce53d04e1602b8ffa2ec07fcf359a4",
+            "f927f13835622d5cac519a7c7caa7d404781ed47e2b64865ec638e02b771d47f",
+            "44fc2c1073999bcd7aa40d38139ec983b5af0ec4921612a19e4cffac9eaac6e9",
+            "e0cdc4c98fb99fe4230d5a9b1dc804a6f4b45608dc5192ecdb38c4617e34480b"
+          ],
+          "error": 0.005074836815937629,
+          "flicker": 0.004931355363235217
+        },
+        {
+          "engine": "Cycles",
+          "mode": "adaptive",
+          "seed": 5741,
+          "samples": 71,
+          "ms": 573.1849280001029,
+          "frame_ms": [
+            625.5910460004088,
+            565.0935350004147,
+            563.831664999725,
+            550.9057490003215,
+            526.5010819998679,
+            598.4819000000243,
+            597.2732640002505,
+            557.8011829998104
+          ],
+          "hashes": [
+            "7e81f4f54af9b766ee753616132a31c428d9227829cb7bc258ce9b6e4eb49063",
+            "5b9efaa7e933d25a752af4f7fda16a2ab8fe89199c1edcbc9d8b971a619080e6",
+            "565a6c2dfb904b56641217e82531bc7fdb1c54d1f3e281908280a45f499b1024",
+            "a37c9869cf19b8d1cf18194fbbc892683d7af72eb616441a0d1502f21f1afd71",
+            "1e7d3e4b3ebfaf8993bc5e769dfd5dbbb435d301e791cd3ec98a37b733e7f89d",
+            "91480b029be5a78bc865bcefab05abd9350ca2cbad857205a6929a9825811094",
+            "fb4bf8c6e50bf288de7e1231039a8d80358f4a141635c2df7a3d9552ab86c012",
+            "ef34a36ce9073c0d9978c61375c80829e0f2881bb72f12a4bc6a5900ff48bbf0"
+          ],
+          "error": 0.005123850573624378,
+          "flicker": 0.004958986570802172
+        }
+      ]
+    },
+    "spheres": {
+      "devices": [
+        "Tesla T4"
+      ],
+      "reference": [
+        {
+          "frame": 1,
+          "samples": 4096,
+          "seed": 1187,
+          "exr": "ed1d9f847f41cb4d64559e103f605ca18da17e2cf8a2f729c18723830d28c4cc"
+        },
+        {
+          "frame": 2,
+          "samples": 4096,
+          "seed": 1284,
+          "exr": "2ba41fa4f7aebc78ceddfcb53cbc6663d3bb35386607fdb36fbbdb1c0d491b99"
+        },
+        {
+          "frame": 3,
+          "samples": 4096,
+          "seed": 1381,
+          "exr": "8e8b6ec1e81daf6408e0c80e877e2bef443028a39221ce4c07b604f13d3295c8"
+        },
+        {
+          "frame": 4,
+          "samples": 4096,
+          "seed": 1478,
+          "exr": "0e7f2aadd7125775691c5b9bb459633f74a63991e27a9de2d282dc176bd3357e"
+        },
+        {
+          "frame": 5,
+          "samples": 4096,
+          "seed": 1575,
+          "exr": "92dee3e6e935b165ed1c110901849c3f814ebc1c31cff5482cf2c71f89020375"
+        },
+        {
+          "frame": 6,
+          "samples": 4096,
+          "seed": 1672,
+          "exr": "d9baa1ac1763aad9543d6d878afa3b5813b88fc495795999e82c5aa8f7a89faf"
+        },
+        {
+          "frame": 7,
+          "samples": 4096,
+          "seed": 1769,
+          "exr": "e2ee34e2f23b0e605a9e4392bd4f1c0388ddf141429f5f22cb20fb439b3f1435"
+        },
+        {
+          "frame": 8,
+          "samples": 4096,
+          "seed": 1866,
+          "exr": "4045c81f3a9d0a4e122796e4c043d35f0de7df1bee7857810c4b11b84a3fc21e"
+        }
+      ],
+      "rows": [
+        {
+          "engine": "Retina",
+          "seed": 3319,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 87.784892875,
+          "frame_ms": [
+            257.865428,
+            61.711343,
+            66.136396,
+            63.990855,
+            59.663041,
+            63.309567,
+            66.791843,
+            62.81067
+          ],
+          "hashes": [
+            "614e2d32d94f7a80f309ac40610135113e5b2da6d7a51e9b41f52d23a1a1c37c",
+            "dbd7b4eae6b0d82643ca83f86b373ee974a7143ea45fb95701048de0c2808da8",
+            "1d94922970372b1c99a5177b4bf42442064bf048441a54014ee46957b62b18dd",
+            "36d0bf47fd686645bcf56074f484594761a22a3347acb41029931533d9ec7281",
+            "eabf366a1ae8000a14eabd22be88e786808f7774ef50a64689aade44410d3036",
+            "8748df92b44607daa679856726ab33181bcbc455632c5d2d8bbbd8201d7e83db",
+            "c58cb44d847c3857200667e332b95840a5224802c10a3c0ce6fd1e93123c3a02",
+            "586f5a1750d0ea6523ab04f8dc88d3620622fa65aebea34a3bab05445ae70aeb"
+          ],
+          "error": 0.0007914202662264408,
+          "flicker": 0.0006452309358837161,
+          "ms_with_archived_export": 99.83507762502362
+        },
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 85.671772875,
+          "frame_ms": [
+            200.165041,
+            68.966027,
+            69.043097,
+            66.797718,
+            72.1169,
+            65.673549,
+            75.228981,
+            67.38287
+          ],
+          "hashes": [
+            "33e5c4541b6da11b6650a6ac7f08f25daf50a4a945d00866aa31656d57925a68",
+            "dcd26b4729ff3cd5fd43cf4aa88ddfd6c1bcbf30692907662bc4d8b8a1504680",
+            "199e617ae758f1f779e7c4ca68346accb7d67217817bc708c33520882f3f2bcf",
+            "2142bbf078e1975869e25e0627c7d88533a46d4cdd009e8beffa3d23f5fe0876",
+            "3761fe233b8f60000522f21d76184791dd20f89754723d3733c96fecf5ff7680",
+            "5df42d3f8fa9f3fb4b219523cabf3559591bd3d46d8a9ea88da2b1902e2c4dd5",
+            "55e81bc028a2e0fb13ec822d06d92bf41f027de53c50fc67d764a96b49b558db",
+            "5ca22e2288ac3bab65033b61b01203b78146a0616e3347217d2b53fe530be347"
+          ],
+          "error": 0.0007917447551705645,
+          "flicker": 0.0006480836429929725,
+          "ms_with_archived_export": 97.72195762502362
+        },
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 768,
+          "neighbours": 0,
+          "ms": 78.526673625,
+          "frame_ms": [
+            84.311074,
+            73.778735,
+            77.77792,
+            88.475675,
+            78.576852,
+            75.730521,
+            74.557885,
+            75.004727
+          ],
+          "hashes": [
+            "6f087f02dec45e55562bcae5745075d02191edd1a9f3f57ffd611ac58df1818b",
+            "7ac2f3b3b60719a32d2acf73bc53f0d8d6126de69e3b3d35a6339686baa7b2f4",
+            "b63cf9fdcc1e1bafa564a2d619f41e1987fd6ff9a4d8182da000bc706783dae4",
+            "6f9aeb6cf23553b769882b38dd803e2899e448c46edf4d173fd7a6dfb41eb81c",
+            "724d84daf41e9802388e11627a3d743f5144f51a6218a9bf8434ccb8a5752544",
+            "fd6888db535da73b0fe2c4c476d8df6257a2ed9aca8841405d7fc842a8f97c02",
+            "e33df1d62f62e6dab9a078635badbdf9f49569c429e321b3950b811ae82b9d23",
+            "af8325f260efd4638aecfd8f9099ee570250a6248c7c5105ef7015c796df7b46"
+          ],
+          "error": 0.000815951033539789,
+          "flicker": 0.0006545940011119675,
+          "ms_with_archived_export": 90.57685837502362
+        },
+        {
+          "engine": "Cycles",
+          "mode": "fixed",
+          "seed": 353,
+          "samples": 168,
+          "ms": 98.88767637494311,
+          "frame_ms": [
+            101.8469109999387,
+            103.10607999963395,
+            92.7866060001179,
+            101.5452629999345,
+            98.68796899991139,
+            100.18732699973043,
+            96.29623499995432,
+            96.64502000032371
+          ],
+          "hashes": [
+            "e85c29e289315651ee3e901286f712091fadbee6d3aa5735283890b22e441168",
+            "6417afc534ca0bf6f57e019153797a93e50710a2e368e30cc1df9851f779c151",
+            "200ba2c52ce9d56a501573bdbd1377abf47b54da102d0b14d2369047acba8dd7",
+            "8735950cf8f77d536ad5cf60712c3faf0b838f5f4dc5541aa46017cfbf7d40eb",
+            "1b0b034a1a7b8e990eb0835733d7244e8f055dab2d1076b62d55d5c70db1918e",
+            "a425fd9e4ccb51b7bc8b573d2a52a1d48e642688537560f27101a391dc57f8bb",
+            "e54e255f01f92e7026603c97709b1fed063dc7eea31f0606021588c59abc95d3",
+            "d3a47df86d1adbbef3239e2ce5f96af5da1917eda60a9eaf3e8f3737f0a81332"
+          ],
+          "error": 0.0010188891350599988,
+          "flicker": 0.0008213117460733307
+        },
+        {
+          "engine": "Cycles",
+          "mode": "fixed",
+          "seed": 5741,
+          "samples": 165,
+          "ms": 109.05113700005131,
+          "frame_ms": [
+            105.38476900001115,
+            132.42703400010214,
+            98.17481300024156,
+            99.25071599991497,
+            125.85284900023908,
+            113.77417799985778,
+            99.94756300011431,
+            97.59717399992951
+          ],
+          "hashes": [
+            "8b14f2aa1b7aed3b60f81206497e73dfcb4762bb41e7b5da0df61785a0798aea",
+            "c6fa0c4fc790ccab9335de5df5bcd91bdf0985ba4f1703d86a79a5ce314a2f2a",
+            "7d3b12bc49f60769b470ae79d03d870c24c94b9f9403d5f5c73f64837045ee14",
+            "50d801c7b0355911554deb81212a095cf411c4b4a9e0a4a493143d5eaebb118b",
+            "004ee8e8def6bde6eb82b1f1b3ce203f0aa7d600a6c2db3aaaffa36724b1da1a",
+            "e62a37ab952fdf52bbdd39056b684d6bce08088203d46d518af0e4212bddb13e",
+            "c5707ead702778413903c282e8a3e6ace21cb667729f6dc21f66fa43e9e44aab",
+            "c5aa31866324a88b7c395059a48a008a79a632c64b46b974b96ce4d73f8ebc4b"
+          ],
+          "error": 0.0010200279023348951,
+          "flicker": 0.000824525264174384
+        },
+        {
+          "engine": "Cycles",
+          "mode": "adaptive",
+          "seed": 353,
+          "samples": 128,
+          "ms": 112.44588900001418,
+          "frame_ms": [
+            108.45500100003846,
+            101.52763599990067,
+            108.09899800005951,
+            109.69316399996387,
+            106.77051599986953,
+            105.53568800014546,
+            119.3956080001044,
+            140.0905010000315
+          ],
+          "hashes": [
+            "f6a4fe3723c886b5a30c65b95382ad746feaffe553db74ce391f29aad9f24720",
+            "652d31aaed9c8dd5412980a9cf30685525f2d61a8429a611e5e79a2cda70c2d2",
+            "53db36a73066b3394ccbf666fd36075247d1da2cc6071f3fadba107dced2a997",
+            "e106aca4f0be3b0a1f3078fe9c9efb14e89cd2aecfb1f266ac6c845fc4d471b0",
+            "fd627ff494cdb7c2df6cdca0dfa39c6ad1c80814971a451fb19aa831e1fa7d96",
+            "bac105ead4cb8340b4e1ebbbaf7a199441e33f0f575e6e33f49e503d1265a91d",
+            "4ee59a37ed624c4f0d869034b4de168d51001026f40d0109db093380e5ccb8d7",
+            "08a7ada3c1d2d557193305ee64c2545647d409e27868156731e3281a8c8bdcba"
+          ],
+          "error": 0.0011831812868908814,
+          "flicker": 0.0010037832938255375
+        },
+        {
+          "engine": "Cycles",
+          "mode": "adaptive",
+          "seed": 5741,
+          "samples": 146,
+          "ms": 136.27439537486907,
+          "frame_ms": [
+            129.28719399997135,
+            125.87988299992503,
+            120.70962999996482,
+            184.80691900003876,
+            181.64669599991612,
+            111.76010399958614,
+            114.96521299977758,
+            121.13952399977279
+          ],
+          "hashes": [
+            "4d3449977a6342ef9523dfd565ef61fd62338b26f549d33864b53d04425a9d82",
+            "9eca0a74626713723be448ae434753bc56582f90c79dbef92534cc038a7add21",
+            "2d249098ae83ae0791570d8f4d2cc18e52846d9c171071e21f9745219d7bd936",
+            "8ae3d090d54ddaab7d86b924cfafecbeb8ee0adb9456ddd83f309e9ae17c3e40",
+            "0f4e4691f56b0677cc7048c37b32c798984d1875dabd89237160e8c78281e6b6",
+            "b052c3489c2d44528bf3dcba9f66812b3f57ccc257966fe68658a5d1be7cba5a",
+            "c82ec414e0e78fab55f878fb349c94ca4d3b58cedde6dc704ac7dc03e06e7837",
+            "226fa160950ec19188c7cf21279c7c1d56bb71a3c7bc3d0851be480ff8ddf0a7"
+          ],
+          "error": 0.0011661648897796201,
+          "flicker": 0.0009885243621366418
+        }
+      ]
+    },
+    "moving": {
+      "devices": [
+        "Tesla T4"
+      ],
+      "reference": [
+        {
+          "frame": 1,
+          "samples": 4096,
+          "seed": 28022,
+          "exr": "bdbd8c465bd36649634bf645ac36f8c9cfc69fa593c76515ce5850ebb482c367"
+        },
+        {
+          "frame": 2,
+          "samples": 4096,
+          "seed": 29031,
+          "exr": "d8303cce1bb98a464da1dc62ba42558c5daee6989cee123afe7e160755704675"
+        },
+        {
+          "frame": 3,
+          "samples": 4096,
+          "seed": 30040,
+          "exr": "e5677054950e78a42689eaad21e7666a0e02a822a9d3e690cd2d2148c7cfb37c"
+        },
+        {
+          "frame": 4,
+          "samples": 4096,
+          "seed": 31049,
+          "exr": "61cdf73a6658dc242743614692604c63f1c63961d7edac1cc4da6cdd25290385"
+        },
+        {
+          "frame": 5,
+          "samples": 4096,
+          "seed": 32058,
+          "exr": "c04c4e0edc1cd9ddecf77726fe87994242490934bbbd6a9851041f723484010b"
+        },
+        {
+          "frame": 6,
+          "samples": 4096,
+          "seed": 33067,
+          "exr": "6558b1e08c0488501ebf989846b3f2b6b29a9b2b5162ab1cc576efb5c02f3442"
+        },
+        {
+          "frame": 7,
+          "samples": 4096,
+          "seed": 34076,
+          "exr": "43494adc9e5e9cf60166fd4d54a5070d39b4c49cb6b52f1c3e6236e41fab76c6"
+        },
+        {
+          "frame": 8,
+          "samples": 4096,
+          "seed": 35085,
+          "exr": "f42ca7bf072907df1fb6d934a8a11477c33f5a61dd1c171d316c8cd23d4916c1"
+        }
+      ],
+      "rows": [
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 102.40167,
+          "frame_ms": [
+            292.792663,
+            64.143813,
+            72.793798,
+            68.888753,
+            74.027265,
+            83.864585,
+            78.813582,
+            83.888901
+          ],
+          "hashes": [
+            "3cae2fe3981edd07eba749525103ba9024a04295d04c0af11be8d9c4aa20c858",
+            "5527c7e93ee505ce4c9d4c439103df1ae624c8c97cacf8b250467ca6800787ab",
+            "c1e96eb9947a031e23e1f50b90d56534706054d91ecc4113c3ecba498dfa755b",
+            "75d73d76ccb8d9bd989d6a311e091f0ea3f65ba6a10140706d36581ec7d66671",
+            "b20f9e755ddae74c982e56bb806c7d598927e28a81e94ef3bfae6f155a419de8",
+            "ccb1fa9095fa9df1ecb05adfb706ca2f32024d9134f3c0b9b8595e3f6de207f7",
+            "a683a384a9103a68f50d274c861a39f65eb1b1b1f642372a6307c3b3c38f915c",
+            "accb3f31cc010f77aaab28b210201d0c75a6cbaf78783ac74551a8873938f8d8"
+          ],
+          "error": 0.0054367846942490914,
+          "flicker": 0.004614137021789168
+        },
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 768,
+          "neighbours": 0,
+          "ms": 92.430813625,
+          "frame_ms": [
+            95.760643,
+            93.004271,
+            106.965355,
+            91.00489,
+            91.898454,
+            87.931039,
+            82.175267,
+            90.70659
+          ],
+          "hashes": [
+            "ce9dcb8f13bece052beff8aae1fa56799c2dcfa8e751ea8a352b5c62604f7424",
+            "66a9b6fe5419d15ad21622765f23b9e2db61942c8fec110806dded946bdf3517",
+            "a8c49b8608bfeb2f1ddd4f620c83c1bc2300a9fc3824beafeea94b2ba96ca646",
+            "97a644527232e2899208c423c2e1cef0ab643708c8f8feb16d855062b1766fad",
+            "c22eb284aeda49c427708c0ac1e170752ad4c02d1dcfda3add5c26e2f270abb9",
+            "54c91fb18af1b3738b03a9e3f6902333bda5fe795aa7b695508bf6a42187fd4a",
+            "ea6e157d131a13b72b7ac33d0c4102476794b409515d988389f93c6e1a6ef807",
+            "1f8ae5b68a9f20fd7f1331c9a28c5692a61956e5d2fdefbe2cdf7f2ee958fe07"
+          ],
+          "error": 0.005143089694701697,
+          "flicker": 0.00438490663084145
+        }
+      ]
+    },
+    "static": {
+      "devices": [
+        "Tesla T4"
+      ],
+      "reference": [
+        {
+          "frame": 1,
+          "samples": 4096,
+          "seed": 28022,
+          "exr": "e764f7de5dec6abe2619108865be40ea3c5fbada45649abd8359f9c764756f8b"
+        },
+        {
+          "frame": 2,
+          "samples": 4096,
+          "seed": 29031,
+          "exr": "c5fd3ac25f33e0474f8b3fd21d72087ba28351a01988d3d05d2234f1c5992ba1"
+        },
+        {
+          "frame": 3,
+          "samples": 4096,
+          "seed": 30040,
+          "exr": "987908e6fcaa95411d023636b58f985700b850a6a5ec5e418de397c764f4f5d8"
+        },
+        {
+          "frame": 4,
+          "samples": 4096,
+          "seed": 31049,
+          "exr": "996858d8d1d570d315efcbb9e2e3f4abd2a3a124d59e49d8c77a7c3042ca4929"
+        },
+        {
+          "frame": 5,
+          "samples": 4096,
+          "seed": 32058,
+          "exr": "b7b873486fc89e4f38e2ccea54b7dd9e6a2e583b582ca8e9c0ba02adb8dd9c33"
+        },
+        {
+          "frame": 6,
+          "samples": 4096,
+          "seed": 33067,
+          "exr": "11211d676f765080f12171d260d3fa17e153af78c87e7020fe0309c516942279"
+        },
+        {
+          "frame": 7,
+          "samples": 4096,
+          "seed": 34076,
+          "exr": "22b5277c2d2efea319118c85a905cebebb8cd0867f96d4c56505aa97be19daab"
+        },
+        {
+          "frame": 8,
+          "samples": 4096,
+          "seed": 35085,
+          "exr": "b031fd7a3721356353c2b3279cfbc68b28c39ed20b91db126684557fdaffe6a3"
+        }
+      ],
+      "rows": [
+        {
+          "engine": "Retina",
+          "seed": 7757,
+          "samples": 512,
+          "neighbours": 2,
+          "ms": 86.439162125,
+          "frame_ms": [
+            209.757561,
+            71.99024,
+            73.981661,
+            70.021259,
+            62.748545,
+            62.248822,
+            72.869336,
+            67.895873
+          ],
+          "hashes": [
+            "e078acff69a071feaefb8a9f5e5d7ccbf8ba642b4919cbb8c88b66e6e8014d37",
+            "81cda81c6aee81424d7494da0d5f3feafbc8db747aa5b082ec84097e49ae0d96",
+            "0f836a4f9f437ccb443e6244c0bb92794b13385209155004963196885ad71a5c",
+            "b21243198ae6258aad417dee66c95fd6c1001d12ef3a84cf6db6b8367a467711",
+            "8bf8bdcd3847b26a3e1fe89e796c142a1db57860b499b569b5a5fadc945f3cd2",
+            "b02beb901299d32f9f797a1c504d143526160f925a410b3e334f1a4454b989b5",
+            "afb09dabbc5fb0753aabd0852dfb13c3dea9b129ea70d9c81cd52d77becd8cb8",
+            "af1b47a415f578fe1d2d24e13532366eef2b0fc357d773e1f842f873f7bd2375"
+          ],
+          "error": 0.005519639122969675,
+          "flicker": 0.0009379772145764105
+        }
+      ]
+    }
+  }
+}

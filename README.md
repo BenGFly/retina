@@ -117,28 +117,33 @@ Point your agent at [AGENTS.md](AGENTS.md) and ask for a film.
 
 ## Against Cycles
 
-There used to be a speed table here. We took it down: each engine had been measured against its own reference, on simplified materials, so it said nothing about whether both reach the same picture.
+We rendered three eight-frame shots on a Tesla T4. Both engines used the same scene and the same reference for each frame, a 4,096-sample Cycles render without denoising. We set the reflection thresholds on the **first** Spheres seed. This table uses the **second** seed for all three shots, Retina 7757 and Cycles 5741.
 
-This is the honest version. Same `.blend`, same Tesla T4, both cleaned with Open Image Denoise, and both measured against the same Cycles render (4,096 samples, not denoised). Eight frames with the camera moving; the Cycles setting is the one that takes closest to the same time. Lower is better:
+Retina used `exacto: true`, 512 samples and two neighbours on each side in all three shots. Both engines used Open Image Denoise on the GPU. Retina combined frames after denoising. Blender 5.3.1 ran Cycles with OptiX and denoised each frame separately. We chose the Cycles sample counts by time alone. Each Cycles run below had between 0.01% and 4.53% more time per frame than Retina. Adaptive counts are limits. Lower error and flicker are better.
 
-| Shot | Engine | Time per frame | Error | Flicker |
-|---|---|---|---|---|
-| Corridor, 40 light bulbs | Retina | 870 ms | **0.0203** | **0.0207** |
-| | Cycles, adaptive | 839 ms | 0.0299 | 0.0299 |
-| Gallery, side window | Retina | 501 ms | **0.0037** | **0.0036** |
-| | Cycles, fixed | 506 ms | 0.0049 | 0.0047 |
-| Glossy spheres | Retina | 106 ms | 0.0016 | 0.0013 |
-| | Cycles, fixed | 103 ms | **0.0010** | **0.0008** |
+<!-- held-out -->
+| Shot | Engine | Samples | ms/frame | Error | Flicker |
+|---|---|---:|---:|---:|---:|
+| Corridor 512 × 288 | Retina | 512 | 947.14 | 0.02024372 | 0.02052207 |
+|  | Cycles fixed | 71 | 989.96 | 0.03003800 | 0.03024906 |
+|  | Cycles adaptive | 74 | 953.87 | 0.02963248 | 0.02982289 |
+| Gallery 512 × 288 | Retina | 512 | 478.03 | 0.00369475 | 0.00360488 |
+|  | Cycles fixed | 71 | 496.08 | 0.00502980 | 0.00488171 |
+|  | Cycles adaptive | 71 | 496.30 | 0.00512453 | 0.00495821 |
+| Spheres 160 × 100 | Retina | 512 | 93.20 | 0.00079174 | 0.00064808 |
+|  | Cycles fixed | 165 | 93.84 | 0.00102099 | 0.00082536 |
+|  | Cycles adaptive | 146 | 93.21 | 0.00116566 | 0.00098823 |
+<!-- /held-out -->
 
-Retina uses the same settings in the three shots: `exacto: true`, 512 samples and two neighbour frames on each side. So: in those two diffuse interiors it gives a cleaner, steadier video in the same time. On the spheres it loses, because merging neighbour frames smears reflections that move. Without neighbours, and with the time they cost spent on rays, it wins there too (103 ms, 0.0008 and 0.0006), but you would have to know that beforehand. Other things to know before quoting this:
+The previous table had Retina behind on Spheres. Tracking a surface across frames can smear a reflection that moves across it. Retina now gives those neighbours less weight in exact mode. On this seed the error fell from 0.00159881 to 0.00079174 and flicker from 0.00126807 to 0.00064808. Both interiors kept the same pixels.
 
-- It is three short shots on one card. **It does not make Retina a faster Cycles.**
-- Without denoising and with the same number of samples, Cycles has less error in all 19 of our test scenes. Retina traces more samples in the same time and merges neighbour frames; Cycles denoises each frame on its own.
-- Loading is not counted, and Retina needed 30 seconds for the corridor.
-- Materials are limited: in Blender's Classroom, 70 of the 78 lose something on the way.
-- The Blender side of this test is not in the repo yet, so for now you have to take our word for it.
+- In a separate shot with moving clearcoat and metal reflections, **768 samples without neighbours still gave less error and flicker**. The static version stayed identical.
+- A separate [test without denoising](benchmark/datos/shots/unfiltered.json) gave Cycles lower error in all 19 scenes at the same 4,096 samples per pixel. The median Retina-to-Cycles error ratio was 1.97. The table above measures denoised video at similar time budgets.
+- The timings include one GLB export spread over eight frames. Startup and loading are excluded. In an earlier Corridor run, loading and shutdown took about 30 seconds. Three shots on one card cannot establish a general speed ranking. Complex materials can lose features on export.
 
-The older measurements stay in [`benchmark/RESULTADOS.md`](benchmark/RESULTADOS.md) (in Spanish).
+[Method, both seeds, controls and GPU timings](benchmark/SHOTS.md) · [Per-frame data](benchmark/datos/shots) · [Earlier tests in Spanish](benchmark/RESULTADOS.md)
+
+Run `python benchmark/shots.py` to check the records and rebuild the tables in memory. The [Blender script](benchmark/render_shots.py) can regenerate the scenes, render Cycles and measure its results today. The Retina CLI and Blender add-on are awaiting release. The Retina side can be rerun when the CLI ships with 0.1.
 
 The [Fair benchmark](benchmark/feria.py) measures time, error, flicker, memory and size for seven hard cases, so nobody has to trust a claim about an improvement:
 

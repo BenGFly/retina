@@ -1,0 +1,191 @@
+{
+  "escena": "piel",
+  "referencia": "e0a35746e355177388d671ae14b89bc7ee9c1a4c209dc3e6db6bfaa9031c1dfe",
+  "alto": 400,
+  "vecinos": 2,
+  "instantes": 8,
+  "muestras": 2,
+  "base": {
+    "revision": "7935a7ce86c7b8e36510c70e23927d817c515351",
+    "motor": "fc8b960545530830420a6ddeb896c5c40ebe7fd165a1c43a0a81df72e97d2f77",
+    "escena": "77e87adb607d31f384ec39d7cbc39abee67d108c8b94dade4c12a5f510dabc93",
+    "programas": {
+      "movimiento.spv": "576d74a7e9da1d383c59bd04ea0c52a0ef6da4b09e103952b9a99ec1ad469b11",
+      "cache.spv": "973f577f1b4b68c9746fdc8c109cfdaab325b70f2c741466f9354e56b33bf082",
+      "revelado.spv": "4c808812b44a99d0ae3440e8f7e8864205a05b061ea29b75be8d7fcceb936105",
+      "reparte.spv": "eddcdf657e8f79b75e298c02bb2b24943e921c5c0b6362fa06ed7bbdccb746b7",
+      "trazador.spv": "d32cc6e28f98346883c4e59767d91a729d8ca97151341e3569a078c4a0f0cd7f",
+      "estabiliza.spv": "8a107612cdb8645716a55a71dce221861779827a1972d6e3b31f8c0a6f6271a5",
+      "trazador_ser.spv": "527fede12510db4a63ef08ba5ed1eff516b4d4286975e5bd7c85f3e80daad3ec",
+      "ruleta.spv": "37888bd3feebc9431572b63afe452d6561630268d444c824b831567eb4653301",
+      "piel.spv": "48520362090dfdc78ba0c3bc3217765e89185e999861d34b919a945a7aefbf2b",
+      "trazador_rayos.spv": "f0a9c5d8b0c2943ecf963c5a78c0eb9d422879a6059fd4d35e110228682fd3df",
+      "guia.spv": "2876c0cf4b7445b3651ead6ed0d33213947ac630e8b8f33128c6b76010bcae70"
+    },
+    "previos": 1,
+    "tomas": [
+      {
+        "muestras": 2,
+        "ms": 74.980965,
+        "semillas": [
+          {
+            "semilla": 1,
+            "ms": 74.980965,
+            "trazado": 57.640675,
+            "limpieza": 17.34029,
+            "carga": 549,
+            "grafica": "Tesla T4",
+            "camino": "rayos",
+            "png": [
+              "7bb2465b6e2c3ce31adff9ea58ba6c9edb64de07dfe5ffe219afa4aed6d46872",
+              "09cd031111f9c7a810215345775b0941a84161d2d4dc02c6f3487076e88d28bf"
+            ]
+          },
+          {
+            "semilla": 2,
+            "ms": 76.387971,
+            "trazado": 59.00723,
+            "limpieza": 17.380741,
+            "carga": 626,
+            "grafica": "Tesla T4",
+            "camino": "rayos",
+            "png": [
+              "7b482612ec00cb1ca71771cd96a7cbe99a0b3567f6d4ea787ed85316bfa12fee",
+              "75d89f7562fb5c647934397fd20312df8fd7db43fc068d0f91d19b8f34ce1ef2"
+            ]
+          }
+        ],
+        "trazado": 57.640675,
+        "error": 1.0988057255744934,
+        "ruido": 0.8257212470066357,
+        "temblor": 1.2553799748420715,
+        "azar": 0.9474073751461979,
+        "sesgo": -0.007122396025806665
+      }
+    ]
+  },
+  "cambio": {
+    "revision": "4e286fd258b2ed01c0d1d46c34bbae6ad8219117",
+    "motor": "fc8b960545530830420a6ddeb896c5c40ebe7fd165a1c43a0a81df72e97d2f77",
+    "escena": "77e87adb607d31f384ec39d7cbc39abee67d108c8b94dade4c12a5f510dabc93",
+    "programas": {
+      "movimiento.spv": "6cf24bb251b59611fcf15f70e1e86c0305a0a0b6b79c1092068724533a3d483b",
+      "cache.spv": "973f577f1b4b68c9746fdc8c109cfdaab325b70f2c741466f9354e56b33bf082",
+      "revelado.spv": "4c808812b44a99d0ae3440e8f7e8864205a05b061ea29b75be8d7fcceb936105",
+      "reparte.spv": "eddcdf657e8f79b75e298c02bb2b24943e921c5c0b6362fa06ed7bbdccb746b7",
+      "trazador.spv": "d32cc6e28f98346883c4e59767d91a729d8ca97151341e3569a078c4a0f0cd7f",
+      "estabiliza.spv": "5594b6e7babe0ae59cc2bbe26a0eee8ca446bef5d374f92b5be431769b9eb639",
+      "trazador_ser.spv": "527fede12510db4a63ef08ba5ed1eff516b4d4286975e5bd7c85f3e80daad3ec",
+      "ruleta.spv": "37888bd3feebc9431572b63afe452d6561630268d444c824b831567eb4653301",
+      "piel.spv": "48520362090dfdc78ba0c3bc3217765e89185e999861d34b919a945a7aefbf2b",
+      "trazador_rayos.spv": "f0a9c5d8b0c2943ecf963c5a78c0eb9d422879a6059fd4d35e110228682fd3df",
+      "guia.spv": "2876c0cf4b7445b3651ead6ed0d33213947ac630e8b8f33128c6b76010bcae70"
+    },
+    "previos": 1,
+    "tomas": [
+      {
+        "muestras": 2,
+        "ms": 76.97856399999999,
+        "semillas": [
+          {
+            "semilla": 1,
+            "ms": 78.565328,
+            "trazado": 61.628063,
+            "limpieza": 16.937265,
+            "carga": 858,
+            "grafica": "Tesla T4",
+            "camino": "rayos",
+            "png": [
+              "428afde92d41a02b22bc2b945b9815b94644b5e08b143c86ea4372675eea5980",
+              "36e13b17ccffb76a01a89b40f281760ab5cbe2cc409cb66984563dd0255ac859"
+            ]
+          },
+          {
+            "semilla": 2,
+            "ms": 76.97856399999999,
+            "trazado": 60.142464,
+            "limpieza": 16.8361,
+            "carga": 539,
+            "grafica": "Tesla T4",
+            "camino": "rayos",
+            "png": [
+              "7fb9df54c8b920cdcd65a64d18a5e934b21d181fe6a1b346eac3bac8b94a517c",
+              "b3cdd7be0b7f8dcda3dc7c120b75f1d4bfe160a2c62e47979f02864a8e850719"
+            ]
+          }
+        ],
+        "trazado": 60.142464,
+        "error": 1.1829659938812256,
+        "ruido": 0.9341019522460967,
+        "temblor": 1.379909336566925,
+        "azar": 1.1140906588677488,
+        "sesgo": -0.009259548736736178
+      }
+    ]
+  },
+  "identicas": 0,
+  "cocientes": {
+    "error": 1.0765924916005787,
+    "ruido": 1.1312558028903306,
+    "temblor": 1.0991965494276101,
+    "azar": 1.1759362319676152
+  },
+  "final": {
+    "revision": "f72fde1ab847dc56672dc316a5b268ccb7f07c6c",
+    "motor": "fc8b960545530830420a6ddeb896c5c40ebe7fd165a1c43a0a81df72e97d2f77",
+    "escena": "77e87adb607d31f384ec39d7cbc39abee67d108c8b94dade4c12a5f510dabc93",
+    "programas": {
+      "movimiento.spv": "edf858cb57de42fcd23732d7ae0e41bd778c58eb29fa8bfb0b60b069022001c9",
+      "cache.spv": "973f577f1b4b68c9746fdc8c109cfdaab325b70f2c741466f9354e56b33bf082",
+      "revelado.spv": "4c808812b44a99d0ae3440e8f7e8864205a05b061ea29b75be8d7fcceb936105",
+      "reparte.spv": "eddcdf657e8f79b75e298c02bb2b24943e921c5c0b6362fa06ed7bbdccb746b7",
+      "trazador.spv": "d32cc6e28f98346883c4e59767d91a729d8ca97151341e3569a078c4a0f0cd7f",
+      "estabiliza.spv": "5594b6e7babe0ae59cc2bbe26a0eee8ca446bef5d374f92b5be431769b9eb639",
+      "trazador_ser.spv": "527fede12510db4a63ef08ba5ed1eff516b4d4286975e5bd7c85f3e80daad3ec",
+      "ruleta.spv": "37888bd3feebc9431572b63afe452d6561630268d444c824b831567eb4653301",
+      "piel.spv": "48520362090dfdc78ba0c3bc3217765e89185e999861d34b919a945a7aefbf2b",
+      "trazador_rayos.spv": "f0a9c5d8b0c2943ecf963c5a78c0eb9d422879a6059fd4d35e110228682fd3df",
+      "guia.spv": "2876c0cf4b7445b3651ead6ed0d33213947ac630e8b8f33128c6b76010bcae70"
+    },
+    "previos": 1,
+    "tomas": [
+      {
+        "muestras": 2,
+        "semillas": [
+          {
+            "semilla": 1,
+            "ms": 78.519622,
+            "trazado": 60.71539,
+            "limpieza": 17.804232,
+            "carga": 638,
+            "grafica": "Tesla T4",
+            "camino": "rayos",
+            "png": [
+              "7bb2465b6e2c3ce31adff9ea58ba6c9edb64de07dfe5ffe219afa4aed6d46872",
+              "09cd031111f9c7a810215345775b0941a84161d2d4dc02c6f3487076e88d28bf"
+            ]
+          },
+          {
+            "semilla": 2,
+            "ms": 79.919486,
+            "trazado": 61.458466,
+            "limpieza": 18.46102,
+            "carga": 1000,
+            "grafica": "Tesla T4",
+            "camino": "rayos",
+            "png": [
+              "7b482612ec00cb1ca71771cd96a7cbe99a0b3567f6d4ea787ed85316bfa12fee",
+              "75d89f7562fb5c647934397fd20312df8fd7db43fc068d0f91d19b8f34ce1ef2"
+            ]
+          }
+        ],
+        "error": 1.0988057255744934,
+        "ruido": 0.8257212470066357,
+        "temblor": 1.2553799748420715,
+        "azar": 0.9474073751461979,
+        "sesgo": -0.007122396025806665
+      }
+    ]
+  },
+  "iguales_final": 4
+}

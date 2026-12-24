@@ -1,11 +1,19 @@
-// Lo que se guarda de cada fotograma para juntarlo con sus vecinos. Lo comparten movimiento.comp y estabiliza.comp.
-// Dónde estaba y dónde estará el punto (en píxeles), a qué profundidad, profundidad y objeto de ahora, y giro (0..15) + deslizamiento (16..30).
+// Paso ocupa cinco palabras por píxel. Las distancias nunca son negativas:
+// usamos su signo y el del deslizamiento para guardar marcas.
+//   antes, despues: desplazamientos X e Y con signo (dos FP16 por palabra).
+//   espera: 0..14 profundidad anterior, 15 EMISOR, 16..30 siguiente, 31 libre.
+//   sitio:  0..14 profundidad actual, 15 REFLEJO, 16..30 objeto, 31 BRILLA.
+//   giro:   0..7 giro anterior, 8..15 siguiente, 16..30 deslizamiento, 31 SE_MUEVE.
+// BRILLA y PELO se consultan tras desplazar sitio 16 bits.
 struct Paso { uint antes, despues, espera, sitio, giro; };
-// La primera distancia de espera siempre es positiva. Su signo marca una fuente visible.
 const uint EMISOR = 0x8000u;
-const uint SE_MUEVE = 0x80000000u;   // el deslizamiento es positivo, así que el bit del signo queda para el movimiento propio
-const uint BRILLA = 0x8000u;   // marca que acompaña al número de objeto
-const uint PELO = 0x7FFFu;     // todas las hebras son el mismo objeto: un rayo por píxel cae en una distinta cada vez, a menudo de otro tono y otra malla
+const uint REFLEJO = 0x8000u;
+const uint BRILLA = 0x8000u;
+const uint PELO = 0x7FFFu;   // una misma hebra rara vez recibe el rayo de dos fotogramas seguidos
+const uint SE_MUEVE = 0x80000000u;
+const uint DISTANCIA = 0x7FFFu;
+float profundidad_de(uint sitio) { return unpackHalf2x16(sitio & DISTANCIA).x; }
+vec2 profundidades_de(uint espera) { return unpackHalf2x16(espera & ~EMISOR); }
 layout(buffer_reference, scalar) buffer Pasos { Paso d[]; };
 // Cada hueco guarda tres planos seguidos de 4 B por píxel: luz (RGB9E5), color (RGB9E5) y pasos (20 B) = 28 B por píxel.
 uint64_t en_pasos(uint64_t hueco, uvec2 res) { return hueco + 8ul * uint64_t(res.x) * uint64_t(res.y); }

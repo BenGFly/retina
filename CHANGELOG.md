@@ -10,6 +10,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Added
 
+- You can now [recreate the three shots in Blender, run Cycles and check both seed tables](benchmark/SHOTS.md). The Retina run will be reproducible when the CLI ships with 0.1.
 - Fine fur: `detalle: 2` keeps strands thinner than a pixel. It more than doubles the memory. Off by default.
 - Tracing through the Vulkan ray tracing pipeline, with shader execution reordering, on cards that have it.
 - Neighbour frames are merged before denoising too (`previos`).
@@ -23,6 +24,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Changed
 
+- With `exacto: true`, moving reflections smear less when Retina combines neighbouring frames. Normal mode keeps the previous weights.
 - Fast objects no longer look like a row of copies: each step inside the shutter fills its own stretch of the path. Their outer edges and shadows are clean too. Fur that moves very fast still shows copies.
 - The limit for bright bounced light goes from 12 to 100, and bounces from 6 to 12. Reflections and light through glass are brighter, with some more grain of their own.
 - Better choice of lamps when there are many.

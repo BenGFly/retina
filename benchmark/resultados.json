@@ -243,5 +243,461 @@
   "escena_retina": 500.7917785644531,
   "png_cycles": 3.4886131286621094,
   "png_retina": 2.5422048568725586
+ },
+ "shots": {
+  "blender": "5.3.1",
+  "gpu": "Tesla T4",
+  "frames": 8,
+  "reference_samples": 4096,
+  "replay": {
+   "identical_pfm": 80,
+   "cycles_max_relative_change": {
+    "353": {
+     "error": 0.001177129499928431,
+     "flicker": 0.000897855035152717
+    },
+    "5741": {
+     "error": 0.00093794462167196,
+     "flicker": 0.0010070878945701578
+    }
+   }
+  },
+  "unfiltered_median_error_ratio": 1.9734840624787502,
+  "unfiltered_scenes": 19,
+  "lower_cycles_error": 19,
+  "development_seeds": [
+   3319,
+   353
+  ],
+  "held_out_seeds": [
+   7757,
+   5741
+  ],
+  "builds": {
+   "retina": "860a924a91001689ecb6fa828561b484e9a7bdea66970cbbf422b4407cbe76e0",
+   "exact": "e7448078f9e26ac6ec201c72e1cac711eef36a5b6044d9648bea1823c06dc9fd",
+   "before": "8bd81c2f5e64e88477ff5ea8c2d9e77b962114e5ca891496a0e88dddc453b501"
+  },
+  "shots": {
+   "corridor": {
+    "export_ms": 240.12950100041053,
+    "seeds": [
+     {
+      "retina_seed": 3319,
+      "cycles_seed": 353,
+      "retina": {
+       "ms": 970.8990432500514,
+       "error": 0.020316655334704288,
+       "flicker": 0.020666632657067672,
+       "samples": 512,
+       "neighbours": 2
+      },
+      "fixed": {
+       "ms": 990.0077904999307,
+       "error": 0.02927985939784225,
+       "flicker": 0.029181235307142034,
+       "samples": 79,
+       "relative_time": 0.019681497662118907,
+       "trials": 1
+      },
+      "adaptive": {
+       "ms": 985.8779113749279,
+       "error": 0.029603790935769987,
+       "flicker": 0.02950875152276022,
+       "samples": 77,
+       "relative_time": 0.015427832820532172,
+       "trials": 1
+      }
+     },
+     {
+      "retina_seed": 7757,
+      "cycles_seed": 5741,
+      "retina": {
+       "ms": 947.1353293750512,
+       "error": 0.020243721742837003,
+       "flicker": 0.020522070382846064,
+       "samples": 512,
+       "neighbours": 2
+      },
+      "fixed": {
+       "ms": 989.9645286251371,
+       "error": 0.03003800497565011,
+       "flicker": 0.030249061542877893,
+       "samples": 71,
+       "relative_time": 0.04521972512454564,
+       "trials": 2
+      },
+      "adaptive": {
+       "ms": 953.8725896252345,
+       "error": 0.029632478617970436,
+       "flicker": 0.029822886142717907,
+       "samples": 74,
+       "relative_time": 0.007113302651933218,
+       "trials": 4
+      }
+     }
+    ],
+    "size": [
+     512,
+     288
+    ]
+   },
+   "gallery": {
+    "export_ms": 158.99350499967113,
+    "seeds": [
+     {
+      "retina_seed": 3319,
+      "cycles_seed": 353,
+      "retina": {
+       "ms": 472.5334179999589,
+       "error": 0.0037138279535517084,
+       "flicker": 0.0036130925536525214,
+       "samples": 512,
+       "neighbours": 2
+      },
+      "fixed": {
+       "ms": 476.4445526251393,
+       "error": 0.004914042691823867,
+       "flicker": 0.004776826823848905,
+       "samples": 77,
+       "relative_time": 0.008276948203440604,
+       "trials": 1
+      },
+      "adaptive": {
+       "ms": 475.975302499819,
+       "error": 0.0050753919821599205,
+       "flicker": 0.004930113946811598,
+       "samples": 68,
+       "relative_time": 0.007283896479593377,
+       "trials": 1
+      }
+     },
+     {
+      "retina_seed": 7757,
+      "cycles_seed": 5741,
+      "retina": {
+       "ms": 478.0340631249589,
+       "error": 0.0036947529241010643,
+       "flicker": 0.00360487743927573,
+       "samples": 512,
+       "neighbours": 2
+      },
+      "fixed": {
+       "ms": 496.07879075017536,
+       "error": 0.005029799122433097,
+       "flicker": 0.004881712101470053,
+       "samples": 71,
+       "relative_time": 0.03774778622940844,
+       "trials": 2
+      },
+      "adaptive": {
+       "ms": 496.29668537511407,
+       "error": 0.005124525207169698,
+       "flicker": 0.004958214639976422,
+       "samples": 71,
+       "relative_time": 0.03820360024298375,
+       "trials": 4
+      }
+     }
+    ],
+    "size": [
+     512,
+     288
+    ]
+   },
+   "spheres": {
+    "export_ms": 96.40147800018894,
+    "seeds": [
+     {
+      "retina_seed": 3319,
+      "cycles_seed": 353,
+      "retina": {
+       "ms": 95.00276087502363,
+       "error": 0.0007914202662264407,
+       "flicker": 0.0006452309358837162,
+       "samples": 512,
+       "neighbours": 2
+      },
+      "fixed": {
+       "ms": 102.29762024994216,
+       "error": 0.0010190524761639513,
+       "flicker": 0.0008217007731241638,
+       "samples": 168,
+       "relative_time": 0.07678576188448805,
+       "trials": 6
+      },
+      "adaptive": {
+       "ms": 84.00825349974639,
+       "error": 0.0011833743947044892,
+       "flicker": 0.0010039625259351671,
+       "samples": 128,
+       "relative_time": -0.11572829330444978,
+       "trials": 6
+      }
+     },
+     {
+      "retina_seed": 7757,
+      "cycles_seed": 5741,
+      "retina": {
+       "ms": 93.19881912502362,
+       "error": 0.0007917447551705645,
+       "flicker": 0.0006480836429929725,
+       "samples": 512,
+       "neighbours": 2
+      },
+      "fixed": {
+       "ms": 93.84301137492912,
+       "error": 0.0010209855302217715,
+       "flicker": 0.0008253564706847157,
+       "samples": 165,
+       "relative_time": 0.006912021589472461,
+       "trials": 2
+      },
+      "adaptive": {
+       "ms": 93.21141512498343,
+       "error": 0.0011656617780161401,
+       "flicker": 0.0009882341075455796,
+       "samples": 146,
+       "relative_time": 0.0001351519265808676,
+       "trials": 2
+      }
+     }
+    ],
+    "size": [
+     160,
+     100
+    ],
+    "development_before": {
+     "ms": 88.110218,
+     "error": 0.001588738392926067,
+     "flicker": 0.0012661789784860775,
+     "samples": 512,
+     "neighbours": 2
+    }
+   }
+  },
+  "controls": {
+   "corridor": {
+    "before": {
+     "ms": 917.747810125,
+     "error": 0.020243721742837003,
+     "flicker": 0.020522070382846064,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "after": {
+     "ms": 917.1191417499999,
+     "error": 0.020243721742837003,
+     "flicker": 0.020522070382846064,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "same_pfm": 8
+   },
+   "gallery": {
+    "before": {
+     "ms": 452.233569,
+     "error": 0.0036947529241010643,
+     "flicker": 0.00360487743927573,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "after": {
+     "ms": 458.159875,
+     "error": 0.0036947529241010643,
+     "flicker": 0.00360487743927573,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "same_pfm": 8
+   },
+   "spheres": {
+    "before": {
+     "ms": 78.78996125,
+     "error": 0.0015988122982221532,
+     "flicker": 0.001268067846734807,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "after": {
+     "ms": 81.148634375,
+     "error": 0.0007917447551705645,
+     "flicker": 0.0006480836429929725,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "same_pfm": 0,
+    "no_neighbours": {
+     "ms": 81.20670750000001,
+     "error": 0.000815951033539789,
+     "flicker": 0.0006545940011119675,
+     "samples": 768,
+     "neighbours": 0
+    }
+   },
+   "moving": {
+    "before": {
+     "ms": 91.9877415,
+     "error": 0.005596346559860102,
+     "flicker": 0.004817182126630438,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "after": {
+     "ms": 93.554734625,
+     "error": 0.0054367846942490914,
+     "flicker": 0.004614137021789168,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "same_pfm": 0,
+    "no_neighbours": {
+     "ms": 90.595543625,
+     "error": 0.005143089694701697,
+     "flicker": 0.00438490663084145,
+     "samples": 768,
+     "neighbours": 0
+    }
+   },
+   "static": {
+    "before": {
+     "ms": 87.31042475,
+     "error": 0.005519639122969675,
+     "flicker": 0.0009379772145764106,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "after": {
+     "ms": 84.54587525,
+     "error": 0.005519639122969675,
+     "flicker": 0.0009379772145764106,
+     "samples": 512,
+     "neighbours": 2
+    },
+    "same_pfm": 8
+   }
+  },
+  "gpu_ms": {
+   "corridor": {
+    "before": {
+     "motion": 0.08564654545454545,
+     "store": 0.3477905363636364,
+     "merge": 0.587544
+    },
+    "after": {
+     "motion": 0.08282181818181818,
+     "store": 0.3435927181818182,
+     "merge": 0.59578
+    }
+   },
+   "gallery": {
+    "before": {
+     "motion": 0.1000349109090909,
+     "store": 0.39282909090909096,
+     "merge": 0.6423719999999999
+    },
+    "after": {
+     "motion": 0.09639563636363636,
+     "store": 0.38292072727272725,
+     "merge": 0.636392
+    }
+   },
+   "spheres": {
+    "before": {
+     "motion": 0.017067636818181818,
+     "store": 0.06443054545454546,
+     "merge": 0.074492
+    },
+    "after": {
+     "motion": 0.017466181272727272,
+     "store": 0.06464872727272727,
+     "merge": 0.06458
+    }
+   },
+   "moving": {
+    "before": {
+     "motion": 0.021204363636363636,
+     "store": 0.07466763636363637,
+     "merge": 0.093092
+    },
+    "after": {
+     "motion": 0.020704,
+     "store": 0.07386763636363636,
+     "merge": 0.085108
+    }
+   },
+   "static": {
+    "before": {
+     "motion": 0.021422545454545455,
+     "store": 0.07336727,
+     "merge": 0.101544
+    },
+    "after": {
+     "motion": 0.021207272727272727,
+     "store": 0.07290763636363637,
+     "merge": 0.101452
+    }
+   }
+  },
+  "identical_pfm_exact": 64,
+  "identical_pfm_merge": 48,
+  "normal_bank": {
+   "scenes": 13,
+   "same_png_per_comparison": 52,
+   "rejected_change": {
+    "cielo_sol": {
+     "error": 0.0026003036661210732,
+     "flicker": 0.01217168841731664
+    },
+    "oscuro": {
+     "error": 0.052157360840945355,
+     "flicker": 0.19359908664894365
+    },
+    "cristal": {
+     "error": 0.0,
+     "flicker": 0.0
+    },
+    "metal": {
+     "error": 0.04993687764983168,
+     "flicker": 0.09237440954973808
+    },
+    "ventana": {
+     "error": 0.08534986499495179,
+     "flicker": 0.12143573400708862
+    },
+    "pelo": {
+     "error": 0.007690701575506775,
+     "flicker": 0.0079869155033363
+    },
+    "luces": {
+     "error": 0.04411566623555818,
+     "flicker": 0.1273061575524137
+    },
+    "fino": {
+     "error": -0.0036413374571726553,
+     "flicker": -0.002087511972618694
+    },
+    "hojas": {
+     "error": 0.025608800748993188,
+     "flicker": 0.03473536470875804
+    },
+    "piel": {
+     "error": 0.07659249160057868,
+     "flicker": 0.09919654942761014
+    },
+    "humo": {
+     "error": -0.038256120476537814,
+     "flicker": -0.013336250315267972
+    },
+    "gotas": {
+     "error": -6.500386018459814e-06,
+     "flicker": 0.001558667941981895
+    },
+    "rapido": {
+     "error": -0.00030618671250459695,
+     "flicker": 0.0006146440126062469
+    }
+   }
+  }
  }
 }

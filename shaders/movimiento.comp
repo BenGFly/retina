@@ -33,12 +33,14 @@ void main() {
     }
   }
   uint emisor = 0u;
+  uint reflejo = 0u;
   bool hay = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
   vec3 p[2]; vec2 giro = vec2(0.); float z = 6e4; uint quien = BRILLA;   // el cielo, como lo que solo brilla, no tiene color que separar de la luz
   if (hay) {
     int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true); uint k = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
     Inst I = Insts(T_.insts).d[i]; Uints ix = Uints(I.indices); quien = I.luz == -2 ? PELO : 1u + uint(i) % 32766u;
-    Mat mat = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[k] : I.material];
+    uint indice = I.mats != 0ul ? Uints(I.mats).d[k] : I.material;
+    Mat mat = Mats(T_.mats).d[indice];
     if (lum(mat.emision) > 0.) emisor = EMISOR;
     if (max(mat.base.x, max(mat.base.y, mat.base.z)) < 1e-3 && lum(mat.emision) > 0. && (mat.marcas & M_MAPAS) == 0u) quien |= BRILLA;
     // El color de lo que se ve a través de un cristal tiene tanto ruido como su luz: se juntan los dos a la vez
@@ -60,7 +62,32 @@ void main() {
       v = uvec3(ix.d[3u * k], ix.d[3u * k + 1u], ix.d[3u * k + 2u]);
       vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, true); w = vec3(1. - b.x - b.y, b);
       mat3 M = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true)); Verts actual = Verts(I.verts);
-      vec3 a = actual.d[v.x].p; cara = cross(M * (actual.d[v.y].p - a), M * (actual.d[v.z].p - a));
+      Vert A = actual.d[v.x], B = actual.d[v.y], C = actual.d[v.z];
+      vec3 e1 = M * (B.p - A.p), e2 = M * (C.p - A.p); cara = cross(e1, e2);
+      // Con pocas muestras pesa más el ruido y conviene juntar aunque se mueva
+      // el reflejo. Con 512 domina el emborronado. De momento limitamos la
+      // corrección a exacto. Queda comparar desplazamiento y ruido por píxel.
+      if (EXACTO && mat.patron == 10u && (!CON_ALFA || (mat.marcas & M_ALFA) == 0u)) {
+        float rug = dot(w, vec3(A.v, B.v, C.v)); if (rug >= 0.) mat.rugosidad = rug;
+      }
+      if (EXACTO && CON_TEXTURAS && (mat.marcas & M_MAPAS) != 0u) {
+        Mapas mapas = mapas_de(indice);
+        if (mapas.metal_rugosidad != 0ul) {
+          vec2 ua = vec2(A.u, A.v), ub = vec2(B.u, B.v), uc = vec2(C.u, C.v);
+          if (I.uv != 0ul) {
+            Coordenadas uv = Coordenadas(I.uv);
+            ua = uv.d[v.x]; ub = uv.d[v.y]; uc = uv.d[v.z];
+          }
+          Golpe g; g.p = T_.cam + t * d; g.e1 = e1; g.e2 = e2; g.dt1 = ub - ua; g.dt2 = uc - ua;
+          vec3 datos = muestra(mapas.metal_rugosidad, mapas.bordes >> 4, w.x * ua + w.y * ub + w.z * uc, huella_uv(g, d), false);
+          mat.rugosidad *= datos.g; mat.metal *= datos.b;
+        }
+      }
+      // El reflejo de una superficie lisa cambia con el punto de vista. También lo hace el de un dieléctrico sin barniz.
+      float f = (mat.ior - 1.) / (mat.ior + 1.);
+      if (EXACTO && quien != PELO && (quien & BRILLA) == 0u &&
+          ((mat.rugosidad < .66 && (mat.metal > .1 || f * f > .015)) ||
+           (mat.barniz > .1 && mat.barniz_rug < .55))) reflejo = REFLEJO;
     }
     for (int l = 0; l < 2; l++) {
       Postura m = Posturas(pc.posturas + 128ul).d[uint(l) * pc.n + uint(i)]; Verts vs = Verts(m.verts);
@@ -88,5 +115,8 @@ void main() {
     vec2 objeto = campo * (.5 * r.y / (z * T_.tan_fov));
     if (length(objeto) > .5 * length(paso[1] - paso[0])) propio = SE_MUEVE;
   }
-  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]), (packHalf2x16(lejos) & ~EMISOR) | emisor, (packHalf2x16(vec2(z, 0.)) & 0xFFFFu) | (quien << 16), g0 | (g1 << 8u) | propio);
+  if ((g0 | g1) == 0u && max(length(paso[0]), length(paso[1])) <= .015) reflejo = 0u;
+  Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]),
+    (packHalf2x16(lejos) & ~EMISOR) | emisor,
+    (packHalf2x16(vec2(z, 0.)) & DISTANCIA) | reflejo | (quien << 16), g0 | (g1 << 8u) | propio);
 }
