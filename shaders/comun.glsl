@@ -72,6 +72,7 @@ layout(buffer_reference, scalar) readonly buffer CamMovB { CamMov d; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer Alfas { vec2 d[]; };
 layout(buffer_reference, scalar) buffer Vec3s { vec3 d[]; };
 layout(buffer_reference, scalar) buffer Pixeles { uint d[]; };
+layout(buffer_reference, scalar) buffer Decimales { float d[]; };
 
 layout(buffer_reference, scalar) readonly buffer Toma {
   uint64_t acel, insts, mats, luces, color, albedo, normal, panorama;

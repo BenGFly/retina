@@ -43,6 +43,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Better choice of lamps when there are many.
 - Glossy, varnished and layered surfaces have less noise with the same rays. With `exacto: true`, 7 to 8 % less error after denoising in the same time.
 - With `exacto: true`, more light paths go on after two bounces. With the change above, 9 to 12 % less error in the same time, but the same samples take 12 % longer.
+- With `exacto: true`, fewer stray dots after denoising. A path that finds a lot of light by chance leaves one bright pixel, and the denoiser kept some of them as if they were detail. When such a pixel stands alone, it is lowered before denoising. Groups of them, as in a caustic, are left as they are. Pictures with `limpiar: false` do not change, and neither does normal mode. `vuelca` and `guarda_crudo` give the light after this step, so in exact mode a frame saved with `limpiar` on does not open with it off.
 - Smoke has less noise and is faster.
 - Denoiser guides take less time.
 - Textures are Vulkan images, filtered by the hardware.

@@ -42,10 +42,20 @@ test "clave del crudo: solo los programas y ajustes que afectan a los rayos" {
     assert k != clave_para(c, Ajustes { fps: 25.0, ..a }, 123, true).valor
     assert k != clave_para(c, Ajustes { obturador: 0.1, ..a }, 123, true).valor
     assert k == clave_para(c, Ajustes { validar: true, limpiar: false, estabiliza: 2, losa: 64, ..a }, 123, true).valor
+    // En modo exacto, al limpiar se rebajan antes los puntos sueltos: lo guardado ya no es lo mismo
+    let exacta = Ajustes { exacto: true, ..a }
+    let sin = Ajustes { limpiar: false, ..exacta }
+    let x = clave_para(c, exacta, 123, true).valor
+    let q = clave_para(c, sin, 123, true).valor
+    assert x != q
     assert k != clave_para(claves_de(e, spv, IMAGENES_VK), a, 123, true).valor
-    spv.revelado[0] += 1
     spv.estabiliza[0] += 1
     assert k == clave_para(claves_de(e, spv, 0), a, 123, true).valor
+    spv.revelado[0] += 1
+    assert q == clave_para(claves_de(e, spv, 0), sin, 123, true).valor
+    assert k == clave_para(claves_de(e, spv, 0), a, 123, true).valor
+    assert x != clave_para(claves_de(e, spv, 0), exacta, 123, true).valor
+    spv.revelado[0] -= 1
     spv.movimiento[0] += 1
     assert k != clave_para(claves_de(e, spv, 0), a, 123, true).valor
     assert j == clave_para(claves_de(e, spv, 0), a, 123, false).valor
