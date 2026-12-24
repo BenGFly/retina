@@ -419,8 +419,9 @@ void main() {
     if (T_.cristal > 1u && ve_cristal(px)) veces = T_.cristal;
     cuantas = T_.muestras * veces;
   }
-  // Por bloques enteros: la gráfica lleva los rayos en grupos y cada grupo tarda lo que el más largo
-  if (CON_CACHE) g_ensena = T_.trozo == 0u || (mezcla(mezcla(px.x >> 3u, px.y >> 3u), T_.trozo) % CACHE_ENSENA) == 0u;
+  // En el primer instante, con todas sus tandas, apuntan todos: la tabla aún está vacía.
+  // Luego por bloques enteros: la gráfica lleva los rayos en grupos y cada grupo tarda lo que el más largo
+  if (CON_CACHE) g_ensena = T_.trozo <= T_.tandas_mas || (mezcla(mezcla(px.x >> 3u, px.y >> 3u), T_.trozo) % CACHE_ENSENA) == 0u;
   uint k = px.y * T_.res.x + px.x; vec3 C = vec3(0.), A = vec3(0.), N = vec3(0.); vec4 mira = vec4(0.);
   uvec2 bl = (T_.res + 7u) >> 3u; uint kb = (px.y >> 3u) * bl.x + (px.x >> 3u); bool mide = CON_RULETA && pc.ronda == 0u;
   g_empeno = 1.;

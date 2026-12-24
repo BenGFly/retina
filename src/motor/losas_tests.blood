@@ -1,0 +1,263 @@
+// Reparto de un instante en losas: que no falte ni se repita ningún píxel, y cuánto dura cada envío con una gráfica de mentira.
+namespace motor
+
+/// Trocea un encuadre con un límite fijo y comprueba que cada píxel sale una vez. Devuelve cuántas losas han salido.
+priv fn trocea(w: u32, h: u32, celdas: u64, calculo: bool) -> u32 {
+    let veces: Vec<u32> = Vec.filled(w.to_u64() * h.to_u64(), 0)
+    let pila: Vec<Caja> = [Caja { x0: 0, y0: 0, x1: w, y1: h }]
+    let n = 0u32
+    let lado = if calculo || celdas >= 64 { 8u32 } else { 2u32 }
+    while siguiente_losa(mut pila, celdas, calculo) is .Some(l) {
+        n += 1
+        assert l.x1 > l.x0 && l.y1 > l.y0 && l.x1 <= w && l.y1 <= h
+        // Dentro del encuadre los cortes caen en grupos enteros: en cálculo, si no, un píxel se trazaría dos veces.
+        assert l.x0 % lado == 0 && l.y0 % lado == 0
+        assert (l.x1 == w || l.x1 % lado == 0) && (l.y1 == h || l.y1 % lado == 0)
+        let area = (l.x1 - l.x0).to_u64() * (l.y1 - l.y0).to_u64()
+        assert area <= celdas || (l.x1 - l.x0 <= lado && l.y1 - l.y0 <= lado)
+        for y in l.y0..l.y1 { for x in l.x0..l.x1 { veces[(y * w + x).to_u64()] += 1 } }
+    }
+    for v in veces { assert v == 1 }
+    n
+}
+
+test "las losas cubren el encuadre una sola vez" {
+    assert trocea(64, 40, 1 << 30, false) == 1
+    assert trocea(64, 40, 64 * 40, true) == 1
+    for calculo in [false, true] {
+        for (w, h) in [(1u32, 1u32), (7, 3), (8, 8), (9, 8), (17, 130), (333, 5), (320, 181)] {
+            for celdas in [1u64, 4, 63, 64, 100, 1000, 4096, 20000] { let _ = trocea(w, h, celdas, calculo) }
+        }
+    }
+}
+
+test "las losas salen parecidas y no más de las que hacen falta" {
+    // Un 1080p a un sexto: con un tercio por losa salen tres, no cuatro ni una tira de sobras.
+    assert trocea(320, 180, 320 * 180 / 3 + 320 * 8, false) == 3
+    assert trocea(320, 184, 320 * 184 / 2, true) == 2
+}
+
+/// Traza un fotograma con una gráfica de mentira en la que cada píxel cuesta lo que diga `coste`, en nanosegundos por muestra. Cada
+/// una de las `vueltas` es una pasada con `cada` muestras por píxel. Como en el motor, lo que tarda un envío no se sabe hasta que
+/// hay otro detrás. `seguido` dice si el fotograma sigue al anterior en el mismo plano. Devuelve el envío más largo, en milisegundos, el más largo sin contar la primera vuelta y cuántos ha habido.
+priv fn simula(mut r: Ritmo, w: u32, h: u32, cada: u64, vueltas: u32, junta: bool, coste: (u32, u32) -> f32, seguido: bool = false) -> (f32, f32, u32) {
+    empieza_ritmo(mut r, seguido)
+    let area = w.to_u64() * h.to_u64()
+    let total = area * cada
+    let mayor: f32 = 0.0
+    let luego: f32 = 0.0
+    let n = 0u32
+    // Lo del envío que se está apuntando y lo del anterior, que aún no se ha medido: muestras, milisegundos y si acaba una vuelta
+    let ahora: (u64, f32, bool) = (0, 0.0, false)
+    let antes: (u64, f32, bool) = (0, 0.0, false)
+    for v in 0..vueltas {
+        let cabe = if ahora.0 == 0 { caben_en(r, 0) >= total } else { junta && ahora.0 + total <= caben_en(r, 0) }
+        let pila: Vec<Caja> = [Caja { x0: 0, y0: 0, x1: w, y1: h }]
+        let primera = true
+        loop {
+            if (primera && !cabe) || !primera {
+                mide_ritmo(mut r, antes.0, antes.1, 0, antes.2)
+                antes = ahora
+                ahora = (0, 0.0, false)
+                n += 1
+            }
+            primera = false
+            if siguiente_losa(mut pila, if cabe { area } else { std.num.max(caben_en(r, 0) / cada, 1) }, false) is .Some(l) {
+                let ns: f64 = 0.0
+                for y in l.y0..l.y1 { for x in l.x0..l.x1 { ns += coste(x, y).to_f64() } }
+                ahora = (ahora.0 + (l.x1 - l.x0).to_u64() * (l.y1 - l.y0).to_u64() * cada, ahora.1 + (ns * cada.to_f64() / 1.0e6).to_f32(), pila.len() == 0)
+                mayor = std.num.max(mayor, ahora.1)
+                if v > 0 { luego = std.num.max(luego, ahora.1) }
+            }
+            if pila.len() == 0 { break }
+        }
+    }
+    mide_ritmo(mut r, antes.0, antes.1, 0, antes.2)
+    mide_ritmo(mut r, ahora.0, ahora.1, 0, ahora.2)
+    (mayor, luego, n + 1)
+}
+
+test "losas: un trabajo pequeño va entero en cuanto se ha medido el plano" {
+    // Con instantes de verdad cada uno acaba en su envío, así que se simulan de uno en uno. Hasta TANTEO, ni siquiera se mide antes
+    let r = Ritmo {}
+    let (_, _, uno) = simula(mut r, 240, 135, 8, 1, false, { _, _ => 5.0 })
+    assert uno == 1
+    // Un 720p con 2 muestras: el primer fotograma tantea y los siguientes van de una vez
+    let s = Ritmo {}
+    let (_, _, n) = simula(mut s, 240, 120, 64, 4, false, { _, _ => 5.0 })
+    let (_, _, m) = simula(mut s, 240, 120, 64, 4, false, { _, _ => 5.0 }, true)
+    assert n > 4 && n <= 12 && m == 4
+}
+
+test "losas: tras un corte con el obturador abierto se vuelve a tantear" {
+    let r = Ritmo {}
+    let _ = simula(mut r, 240, 135, 1024, 4, false, { _, _ => 2.0 })
+    assert caben_en(r, 0) > 50_000_000
+    // Lo que estaba en marcha se mide antes de olvidar. Al revés, una sola losa barata dejaría mandar ocho veces más
+    mide_ritmo(mut r, 33_000_000, 66.0, 0, true)
+    empieza_ritmo(mut r, false)
+    assert caben_en(r, 0) == TANTEO
+    // Un plano cien veces más caro: ningún envío llega a un segundo
+    let (mayor, _, _) = simula(mut r, 240, 135, 1024, 4, false, { _, _ => 350.0 })
+    assert mayor < 1000.0
+}
+
+test "losas: 250 ms hasta haber medido una pasada entera del fotograma, y luego 500" {
+    let r = Ritmo {}
+    empieza_ritmo(mut r, false)
+    // Una losa de la primera pasada: 100 ns por muestra. Aún manda la rampa, que solo dobla
+    mide_ritmo(mut r, 1_000_000, 100.0, 0, false)
+    assert caben_en(r, 0) == 2_000_000
+    // Medida bastante, el tope son 250 ms (y nunca más de PRUDENTE)
+    let lenta = Ritmo {}
+    empieza_ritmo(mut lenta, false)
+    mide_ritmo(mut lenta, 1_000_000, 1000.0, 0, false)
+    assert caben_en(lenta, 0) == 250_000
+    // Pasada entera: 500 ms. En el fotograma siguiente del mismo plano, y tras un corte, otra vez 250
+    mide_ritmo(mut lenta, 1_000_000, 1000.0, 0, true)
+    assert caben_en(lenta, 0) == 500_000
+    empieza_ritmo(mut lenta, true)
+    assert caben_en(lenta, 0) == 250_000
+    mide_ritmo(mut lenta, 250_000, 250.0, 0, true)
+    assert caben_en(lenta, 0) == 500_000
+    empieza_ritmo(mut lenta, false)
+    assert caben_en(lenta, 0) == 250_000
+}
+
+test "las muestras que se dicen son las que se trazan" {
+    let sin = Ajustes { cache: 0 }
+    assert Ajustes { muestras: 64, ..sin }.muestras_reales() == 64 && Ajustes { muestras: 257, ..sin }.muestras_reales() == 260
+}
+
+test "losas: en una gráfica rápida solo se parte la primera vuelta" {
+    // 240 por 135 con 256 por píxel son las muestras de un 1080p a 4 por instante
+    let r = Ritmo {}
+    let (_, _, una) = simula(mut r, 240, 135, 256, 1, false, { _, _ => 10.0 })
+    let s = Ritmo {}
+    let (mayor, _, cuatro) = simula(mut s, 240, 135, 256, 5, false, { _, _ => 10.0 })
+    // Lo de la primera no se sabe hasta dos envíos después
+    assert cuatro <= una + 6 && mayor < 100.0
+}
+
+test "losas: las pasadas se juntan en un envío mientras quepan" {
+    // Un 1080p con 4096 muestras: 256 pasadas de 16. A 1 ns por muestra, cada una tarda 33 ms y caben quince por envío
+    let r = Ritmo {}
+    let (mayor, _, n) = simula(mut r, 240, 135, 1024, 256, true, { _, _ => 1.0 })
+    assert mayor > 450.0 && mayor <= 500.0 && n < 55
+    // En la T4, con el pelo más caro, hay que partir todas
+    let s = Ritmo {}
+    let (peor, luego, m) = simula(mut s, 240, 136, 1024, 64, true, { _, _ => 344.0 })
+    assert peor <= 500.0 && luego <= 500.0 && m > 64 * 20
+}
+
+test "losas: las pasadas dependen de los ajustes y llevan todas las mismas muestras" {
+    // Lo que ya cabía sigue como estaba
+    assert pasadas(Ajustes {}) == 1
+    assert pasadas(Ajustes { muestras: 16 }) == 1
+    assert pasadas(Ajustes { ancho: 256, alto: 144, muestras: 32 }) == 1
+    assert pasadas(Ajustes { muestras: 4096 }) == 256
+    assert pasadas(Ajustes { trozos: 1, muestras: 65536 }) == 4096
+    // Si la imagen es pequeña caben más en cada una
+    assert pasadas(Ajustes { ancho: 256, alto: 128, muestras: 4096 }) == 64
+    // Lo que aprende de un instante a otro necesita pasadas más largas
+    for a in [Ajustes { reparto: 4 }, Ajustes { ruleta: true }, Ajustes { guia: true }] {
+        assert pasadas(Ajustes { muestras: 256, ..a }) == 1 && pasadas(Ajustes { muestras: 4096, ..a }) == 16
+    }
+    // Con menos de cuatro instantes la ruleta y la guía no llegan a usarse
+    assert pasadas(Ajustes { trozos: 2, muestras: 256, ruleta: true, guia: true }) == 16
+    // Las que no se dejan repartir se redondean hacia arriba, y poco. Ninguna pasada queda mucho más corta de lo que podría
+    for n in 17u32..5000 {
+        for (a, tope) in [(Ajustes { muestras: n }, 16u32), (Ajustes { muestras: n, ruleta: true }, 256)] {
+            let p = pasadas(a)
+            let por = muestras_pasada(a)
+            assert por <= tope && p * por >= n && p * por - n <= tope / 2 && (p * por - n) * 17 <= n
+            assert p == 1 || por * 2 >= tope
+        }
+    }
+    let raro = Ajustes { muestras: 257 }
+    assert pasadas(raro) == 20 && muestras_pasada(raro) == 13 && pasadas(Ajustes { ruleta: true, ..raro }) == 2
+}
+
+test "losas: con el pelo más caro de una T4 cada envío queda por debajo del segundo" {
+    // Todo pelo, a 1920 por 1080 y 256 muestras por instante
+    let r = Ritmo {}
+    let (mayor, luego, _) = simula(mut r, 240, 136, 16384, 3, false, { _, _ => 344.0 })
+    assert mayor <= 500.0 && luego <= 500.0
+}
+
+test "losas: si tras el cielo llega una zona cien veces más cara no se pasa del segundo" {
+    // El cielo, arriba, se mide primero y es muy barato
+    let r = Ritmo {}
+    let (mayor, luego, _) = simula(mut r, 240, 136, 16384, 3, false, { _, y => if y < 100 { 1.5 } else { 344.0 } })
+    assert mayor < 1000.0 && luego <= 500.0
+    // Una franja estrecha en medio
+    let s = Ritmo {}
+    let (otra, _, _) = simula(mut s, 240, 136, 16384, 2, false, { x, _ => if x > 100 && x < 120 { 400.0 } else { 1.5 } })
+    assert otra < 1000.0
+}
+
+test "losas: un corte de plano del cielo al pelo empieza otra vez con prudencia" {
+    let r = Ritmo {}
+    let (antes, _, _) = simula(mut r, 240, 136, 16384, 4, false, { _, _ => 1.5 })
+    assert antes <= 500.0
+    let (mayor, _, _) = simula(mut r, 240, 136, 16384, 2, false, { _, _ => 344.0 })
+    assert mayor < 1000.0
+}
+
+test "losas: lo aprendido de una gráfica lenta sirve para el fotograma siguiente" {
+    // Diez veces más lenta que la T4
+    let r = Ritmo {}
+    let (mayor, luego, _) = simula(mut r, 240, 136, 256, 3, false, { _, _ => 3440.0 })
+    assert mayor < 1000.0 && luego <= 500.0
+    let (otro, _, _) = simula(mut r, 240, 136, 256, 2, false, { _, _ => 3440.0 }, true)
+    assert otro <= 500.0
+    // Un trabajo que cabría en el tope prudente (serían 3,59 segundos de una vez) también se parte, y ya en el primer fotograma
+    let s = Ritmo {}
+    let (primero, _, _) = simula(mut s, 240, 136, 32, 3, false, { _, _ => 3440.0 })
+    let (siguiente, _, n) = simula(mut s, 240, 136, 32, 3, false, { _, _ => 3440.0 }, true)
+    assert primero < 1000.0 && siguiente <= 500.0 && n >= 4
+}
+
+test "losas: sin nada medido no se pasa del segundo ni con diez veces lo peor de una T4" {
+    // Lo que pide un 1080p con 1 muestra y con 4: caben en PRUDENTE o casi, pero a 3440 ns serían 7 segundos de una vez
+    for cada in [64u64, 256] {
+        let r = Ritmo {}
+        let (mayor, _, _) = simula(mut r, 240, 136, cada, 2, false, { _, _ => 3440.0 })
+        assert mayor < 1000.0
+        // Un corte de plano de lo barato a lo caro, en la misma gráfica
+        let s = Ritmo {}
+        let _ = simula(mut s, 240, 136, cada, 4, false, { _, _ => 34.0 })
+        let (corte, _, _) = simula(mut s, 240, 136, cada, 2, false, { _, _ => 3440.0 })
+        assert corte < 1000.0
+    }
+}
+
+test "losas: con reparto lo medido no baja aunque una pasada tenga menos muestras de las que podría" {
+    let r = Ritmo { sube: true }
+    empieza_ritmo(mut r, false)
+    mide_ritmo(mut r, 1_000_000, 100.0, 0, true)
+    mide_ritmo(mut r, 4_000_000, 40.0, 0, true)
+    assert caben_en(r, 0) == 5_000_000
+    r.sube = false
+    mide_ritmo(mut r, 4_000_000, 40.0, 0, true)
+    assert caben_en(r, 0) > 20_000_000
+}
+
+test "losas: un reloj loco o el ruido de otro programa no las encogen sin fin" {
+    let r = Ritmo {}
+    empieza_ritmo(mut r, true)
+    mide_ritmo(mut r, 256, 5.0, 0, false)
+    assert caben_en(r, 0) == PISO
+    // La siguiente, con el mismo ruido, ya deja volver a crecer en el fotograma que viene
+    empieza_ritmo(mut r, true)
+    mide_ritmo(mut r, PISO, 5.0, 0, true)
+    empieza_ritmo(mut r, true)
+    assert caben_en(r, 0) == 4 * PISO
+    let s = Ritmo {}
+    empieza_ritmo(mut s, true)
+    mide_ritmo(mut s, 1000, 1.0e19, 0, false)
+    assert s.pase[0] == 0.0
+    // Sin relojes no se sabe nada: ni así se pasa del tope prudente
+    mide_ritmo(mut s, PRUDENTE, 0.0, 0, false)
+    assert caben_en(s, 0) == PRUDENTE
+}

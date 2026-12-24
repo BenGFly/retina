@@ -45,9 +45,83 @@ priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, 
     r.g.despacha(r.piel, d, std.num.min(grupos, 1024), filas)
 }
 
+/// Deja vacía la cola del reparto que empieza en `desde`. Cabecera: {0, 4, 1, 0} con rayos o {0, 1, 1, 0} en cálculo.
+priv fn vacia_cola(r: Render, desde: u64) needs { motor.nativo.Llama } {
+    r.g.rellena(r.cola_reparto, desde, 4, 0)
+    r.g.rellena(r.cola_reparto, desde + 4, 4, if r.g.camino == .Calculo { 1 } else { 4 })
+    r.g.rellena(r.cola_reparto, desde + 8, 4, 1)
+    r.g.rellena(r.cola_reparto, desde + 12, 4, 0)
+}
+
+/// Las rondas de más del reparto, sobre los píxeles que ha apuntado la ronda 0. `d` son las constantes con que se trazó esa ronda.
+priv fn traza_cola(mut r: Render, d: Vec<u32>) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    let tope = std.num.min(std.num.max(r.a.reparto, r.a.cristal), 16)
+    for ronda in 1u32..tope {
+        let in_off = if (ronda & 1) == 1 { 0u64 } else { r.cola_paso }
+        let out_off = if (ronda & 1) == 1 { r.cola_paso } else { 0u64 }
+        let mas = ronda + 1 < tope
+        if mas {
+            vacia_cola(r, out_off)
+            r.g.barrera()
+        }
+        let dk: Vec<u32> = Vec.with_capacity(19)
+        par(mut dk, r.escena.dir)
+        dk.push(d[2]); dk.push(d[3])
+        par(mut dk, r.cola_reparto.dir + in_off)
+        par(mut dk, if mas { r.cola_reparto.dir + out_off } else { 0 })
+        dk.push(ronda)
+        for i in 9..d.len() { dk.push(d[i]) }
+        r.g.vincula(r.banco)
+        r.g.traza_indirecto(r.trazador, dk, r.cola_reparto, in_off)
+        r.g.barrera()
+    }
+}
+
+/// Tras trazar la pasada `vuelta`, pone al día lo que las siguientes aprenden de ella: la ruleta, la guía y la caché de luz.
+/// La caché de luz solo al acabar el instante, igual que cuando iba en una sola pasada.
+priv fn aprende(mut r: Render, vuelta: u32, partes: u32, turnos: u32) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    let vueltas = r.a.trozos * partes
+    if r.ruleta is .Some(t) {
+        // Del segundo instante en adelante ya se sabe de dónde viene el ruido
+        if vuelta > 0 && vuelta + 1 < vueltas {
+            let dr: Vec<u32> = Vec.with_capacity(5)
+            par(mut dr, r.empeno.dir)
+            dr.push(r.a.ancho); dr.push(r.a.alto); dr.push(vuelta)
+            r.g.barrera()
+            r.g.despacha(t, dr, ((r.a.ancho + 7) / 8 + 7) / 8, ((r.a.alto + 7) / 8 + 7) / 8)
+            r.g.barrera()
+        }
+    }
+    if r.guia is .Some(t) {
+        // Tras los instantes 1, 2, 4 y 8: al principio se aprende mucho en cada uno y luego casi nada
+        let van = vuelta + 1
+        if van < vueltas && van <= 16 && (van & vuelta) == 0 {
+            let zx = (r.a.ancho + 15) / 16
+            let zy = (r.a.alto + 15) / 16
+            let dg: Vec<u32> = Vec.with_capacity(5)
+            par(mut dg, r.zonas.dir)
+            dg.push(zx); dg.push(zy); dg.push(if vuelta == 0 { 1 } else { 0 })
+            r.g.barrera()
+            r.g.despacha(t, dg, zx, zy)
+            r.g.barrera()
+        }
+    }
+    if r.cache is .Some(t) {
+        if (vuelta + 1) % (turnos * partes) == 0 && vuelta + 1 < vueltas * turnos {
+            let dc: Vec<u32> = Vec.with_capacity(3)
+            par(mut dc, r.sitios.dir)
+            dc.push(1u32 << r.casillas)
+            r.g.barrera()
+            r.g.despacha(t, dc, (1u32 << r.casillas) / 256, 1)
+            r.g.barrera()
+        }
+    }
+}
+
 /// `hueco` dice dónde apuntar lo que se mueve cada punto, si hace falta en este instante.
 /// `crudo` es la ranura donde se guarda lo trazado: se recupera antes del primer instante si solo se rehace un trozo.
-priv fn envia_instante(mut r: Render, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>, fases: u32 = 1, mapa: u64 = 0)
+/// `m` lleva la cuenta de los envíos: un instante que pida mucho trabajo puede ocupar varios.
+priv fn envia_instante(mut r: Render, mut m: Marcha, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>, fases: u32 = 1, mapa: u64 = 0)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     if trozo == 0 { r.g.empieza()? } else { r.g.empieza_tras()? }
     let turnos = if mapa == 0 { fases } else { fases + 1 }
@@ -124,51 +198,80 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         r.g.barrera()
     }
     if z.x1 > z.x0 {
+        let partes = pasadas(r.a)
+        let por_pasada = muestras_pasada(r.a)
+        if partes * por_pasada != r.a.muestras && partes > 1 {
+            r.avisa("Se trazan ${partes * por_pasada} muestras por instante en vez de ${r.a.muestras}, para repartirlas en $partes tandas iguales")
+        }
         let fotones = lanza_fotones(mut r)
         let zw = z.x1 - z.x0
         let zh = z.y1 - z.y0
-        if r.repartidor is .Some(rep) && r.a.reparto > 1 {
-            let calculo: u32 = if r.g.camino == .Calculo { 1 } else { 0 }
-            let cab_y: u32 = if calculo == 1 { 1 } else { 4 }
-            let tope = std.num.min(std.num.max(r.a.reparto, r.a.cristal), 16)
-            if trozo > 0 {
-                // Cabecera de cola_a: {0, 4, 1, 0} en rayos o {0, 1, 1, 0} en cálculo (4 rangos disjuntos)
-                r.g.rellena(r.cola_reparto, 0, 4, 0)
-                r.g.rellena(r.cola_reparto, 4, 4, cab_y)
-                r.g.rellena(r.cola_reparto, 8, 4, 1)
-                r.g.rellena(r.cola_reparto, 12, 4, 0)
-                r.g.barrera()
+        let reparte = r.repartidor is .Some(_) && r.a.reparto > 1
+        // 0..15 son las rondas del reparto. 16 y 17 eligen una diagonal del píxel.
+        // 18..21 eligen una esquina, cambiando el orden en cada vuelta.
+        // 22 traza el resto del encuadre en el instante habitual.
+        let fuera = !reparte && trozo % turnos == fases
+        let k = trozo / turnos * fases + trozo % turnos
+        let ronda = if reparte { 0u32 } else if fuera { 22u32 } else if fases == 4 { 18 + ((k ^ (k >> 2)) & 3) }
+            else if fases == 2 { 16 + (k & 1) } else { 0u32 }
+        let medio_ancho = !reparte && !fuera && fases > 1
+        let medio_alto = !reparte && !fuera && fases == 4
+        let todo = Caja { x0: 0, y0: 0, x1: if medio_ancho { zw / 2 } else { zw }, y1: if medio_alto { zh / 2 } else { zh } }
+        if reparte { par(mut d, 0); par(mut d, r.cola_reparto.dir) } else { par(mut d, mapa); par(mut d, 0) }
+        parametros_ronda(mut d, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
+        let calculo = r.g.camino == .Calculo
+        let clase: u64 = if fuera { 1 } else { 0 }
+        let area = todo.x1.to_u64() * todo.y1.to_u64()
+        // El reparto junta los píxeles de cuatro en cuatro desde las coordenadas pares: una losa no puede partir un grupo.
+        let se_puede = !reparte || ((z.x0 | z.y0) & 1) == 0
+        // Casi siempre hay una sola pasada. Para el trazador, cada una es un instante más, el número `vuelta`.
+        for p in 0..partes {
+            let vuelta = trozo / turnos * partes + p
+            let cada = std.num.max(por_pasada, 1).to_u64() * veces_losa(r.a, vuelta).to_u64()
+            let total = area * cada
+            // Los fotones de cada pasada van en su propio envío: medidos junto con la primera losa la harían parecer carísima.
+            let aparte = p > 0 && fotones != 0
+            let cabe = if p == 0 || aparte { celdas_losa(r, cada, clase) >= area } else { cabe_otra(r, m, total, clase) }
+            if !cabe && !se_puede {
+                r.avisa("Un trozo de la imagen se traza de una vez aunque pasa del tope prudente por envío: con reparto, tiene que empezar en un píxel par")
             }
-            par(mut d, 0)
-            par(mut d, r.cola_reparto.dir)
-            parametros_ronda(mut d, 0, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
-            r.g.vincula(r.banco)
-            r.g.traza(r.trazador, d, zw, zh)
-            r.g.barrera()
-            if trozo > 0 {
-                for ronda in 1u32..tope {
-                    let in_off = if (ronda & 1) == 1 { 0u64 } else { r.cola_paso }
-                    let out_off = if (ronda & 1) == 1 { r.cola_paso } else { 0u64 }
-                    let mas = ronda + 1 < tope
-                    if mas {
-                        r.g.rellena(r.cola_reparto, out_off, 4, 0)
-                        r.g.rellena(r.cola_reparto, out_off + 4, 4, cab_y)
-                        r.g.rellena(r.cola_reparto, out_off + 8, 4, 1)
-                        r.g.rellena(r.cola_reparto, out_off + 12, 4, 0)
-                        r.g.barrera()
-                    }
-                    let dk: Vec<u32> = Vec.with_capacity(19)
-                    par(mut dk, r.escena.dir)
-                    dk.push(z.x0); dk.push(z.y0)
-                    par(mut dk, r.cola_reparto.dir + in_off)
-                    par(mut dk, if mas { r.cola_reparto.dir + out_off } else { 0 })
-                    parametros_ronda(mut dk, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
-                    r.g.vincula(r.banco)
-                    r.g.traza_indirecto(r.trazador, dk, r.cola_reparto, in_off)
-                    r.g.barrera()
+            // Si no cabe de una vez, va por losas y cada una en su envío. Lo de preparar la escena también va aparte: así lo que se
+            // mide de cada losa es solo trazar.
+            if aparte || (!cabe && (se_puede || p > 0)) { corta_envio(mut r, mut m)? }
+            if p > 0 {
+                r.g.barrera()
+                r.g.rellena(r.escena, TOMA_MUESTRA, 4, vuelta.wrapping_mul(por_pasada))
+                r.g.rellena(r.escena, TOMA_TROZO, 4, vuelta)
+                r.g.barrera()
+                if aparte {
+                    let _ = lanza_fotones(mut r)
+                    corta_envio(mut r, mut m)?
                 }
             }
-            if trozo + 1 < r.a.trozos {
+            let pila: Vec<Caja> = [todo]
+            while siguiente_losa(mut pila, if cabe || !se_puede { area } else { celdas_losa(r, cada, clase) }, calculo) is .Some(l) {
+                let lw = l.x1 - l.x0
+                let lh = l.y1 - l.y0
+                let ranura = (m.enviados & 1).to_u64()
+                m.trabajo[ranura] += lw.to_u64() * lh.to_u64() * cada
+                m.clase[ranura] = clase
+                d[2] = z.x0 + l.x0
+                d[3] = z.y0 + l.y0
+                if reparte && vuelta > 0 {
+                    // La cola se llena y se gasta en la misma losa: ningún envío depende de las de otro
+                    vacia_cola(r, 0)
+                    r.g.barrera()
+                }
+                r.g.vincula(r.banco)
+                r.g.traza(r.trazador, d, lw, lh)
+                if reparte {
+                    r.g.barrera()
+                    if vuelta > 0 { traza_cola(mut r, d) }
+                }
+                if pila.len() == 0 { m.acaba[ranura] = true; break }
+                corta_envio(mut r, mut m)?
+            }
+            if r.repartidor is .Some(rep) && r.a.reparto > 1 && vuelta + 1 < r.a.trozos * partes {
                 let bw = ((z.x1 + 1) / 2) - (z.x0 / 2)
                 let bh = ((z.y1 + 1) / 2) - (z.y0 / 2)
                 let dr: Vec<u32> = Vec.with_capacity(6)
@@ -177,56 +280,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
                 r.g.despacha(rep, dr, (bw + 7) / 8, (bh + 7) / 8)
                 r.g.barrera()
             }
-        } else {
-            par(mut d, mapa)
-            par(mut d, 0)
-            // 0..15 son las rondas del reparto. 16 y 17 eligen una diagonal del píxel.
-            // 18..21 eligen una esquina, cambiando el orden en cada vuelta.
-            // 22 traza el resto del encuadre en el instante habitual.
-            let fuera = trozo % turnos == fases
-            let k = trozo / turnos * fases + trozo % turnos
-            let ronda = if fuera { 22u32 } else if fases == 4 { 18 + ((k ^ (k >> 2)) & 3) }
-                else if fases == 2 { 16 + (k & 1) } else { 0u32 }
-            parametros_ronda(mut d, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
-            r.g.vincula(r.banco)
-            r.g.traza(r.trazador, d, if !fuera && fases > 1 { zw / 2 } else { zw }, if !fuera && fases == 4 { zh / 2 } else { zh })
+            aprende(mut r, trozo * partes + p, partes, turnos)
         }
-    }
-    if r.ruleta is .Some(t) {
-        // Del segundo instante en adelante ya se sabe de dónde viene el ruido
-        if trozo > 0 && trozo + 1 < r.a.trozos {
-            let dr: Vec<u32> = Vec.with_capacity(5)
-            par(mut dr, ruleta)
-            dr.push(r.a.ancho); dr.push(r.a.alto); dr.push(trozo)
-            r.g.barrera()
-            r.g.despacha(t, dr, ((r.a.ancho + 7) / 8 + 7) / 8, ((r.a.alto + 7) / 8 + 7) / 8)
-            r.g.barrera()
-        }
-    }
-    if r.guia is .Some(t) {
-        // Tras los instantes 1, 2, 4 y 8: al principio se aprende mucho en cada uno y luego casi nada
-        let van = trozo + 1
-        if van < r.a.trozos && van <= 16 && (van & trozo) == 0 {
-            let zx = (r.a.ancho + 15) / 16
-            let zy = (r.a.alto + 15) / 16
-            let dg: Vec<u32> = Vec.with_capacity(5)
-            par(mut dg, guia)
-            dg.push(zx); dg.push(zy); dg.push(if trozo == 0 { 1 } else { 0 })
-            r.g.barrera()
-            r.g.despacha(t, dg, zx, zy)
-            r.g.barrera()
-        }
-    }
-    if r.cache is .Some(t) {
-        if (trozo + 1) % turnos == 0 && trozo + 1 < r.a.trozos * turnos {
-            let dc: Vec<u32> = Vec.with_capacity(3)
-            par(mut dc, cache)
-            dc.push(1u32 << r.casillas)
-            r.g.barrera()
-            r.g.despacha(t, dc, (1u32 << r.casillas) / 256, 1)
-            r.g.barrera()
-        }
-    }
+    } else { aprende(mut r, trozo, 1, turnos) }
     if crudo is .Some(c) {
         if trozo + 1 == r.a.trozos && z.x1 > z.x0 {
             r.g.barrera()
@@ -253,4 +309,5 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     if hueco is .Some(h) { apunta_movimiento(mut r, e, h, trozo % turnos == fases) }
     r.g.lanza()?
+    m.enviados += 1
 }

@@ -98,9 +98,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     if !falla { mal += 1 }
     std.sys.Stdio.write_out("${if falla { "bien" } else { "MAL" }} una escena que no se puede cargar\n")?
     if !base.validar { return mal }
-    let corta = espera_cortada(motor.Ajustes { trozos: 8, ..base }, spv)?
-    if !corta { mal += 1 }
-    std.sys.Stdio.write_out("${if corta { "bien" } else { "MAL" }} un fotograma con una espera agotada, y otra vez el mismo\n")?
+    // Entero y en losas de 48 píxeles, que son muchos más envíos por instante
+    for losa in [0u32, 48] {
+        let corta = espera_cortada(motor.Ajustes { trozos: 8, losa, ..base }, spv)?
+        if !corta { mal += 1 }
+        std.sys.Stdio.write_out("${if corta { "bien" } else { "MAL" }} un fotograma con una espera agotada, y otra vez el mismo${if losa > 0 { ", en losas" } else { "" }}\n")?
+    }
     let abre = motor.gpu.prueba_apertura()?
     if !abre { mal += 1 }
     std.sys.Stdio.write_out("${if abre { "bien" } else { "MAL" }} cinco aperturas que se quedan a medias\n")?

@@ -25,10 +25,12 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Thirteen small scenes to measure noise, in [`src/cortos/ruidos`](src/cortos/ruidos).
 - [`cortos.carga`](src/cortos/carga.blood) measures how long a GLB takes to open, and [`benchmark/carga.py`](benchmark/carga.py) compares two versions.
 - Checks on every pull request, a pull request template and this file.
+- `Render.cuenta` says how many submissions the last frame took to trace, and how long the longest one kept the graphics card busy, in milliseconds.
 - `Render.avisos` warns about a camera angle under 2 degrees: `fov` is in degrees and `giro` in radians.
 
 ### Changed
 
+- Heavy frames are traced in several short submissions instead of one per shutter step. Each one aims at half a second at most, because Windows resets the graphics driver when one takes about two. It applies above 2,097,152 samples per step (width × height × `muestras`). Splitting the picture does not change a single bit. When `muestras` is above 16, the samples also go in equal rounds. Brightness and noise stay the same, but some pixels change slightly, and raw frames saved before are traced again. If they cannot be shared out evenly, a few more are traced and `Render.avisos` says so: 257 become 260. Heavy frames take about 3 % longer.
 - With `exacto: true`, Retina gives neighbouring frames less weight when a glossy surface moves or turns. This reduces smearing on highlights. It misses motion confined to the reflected object and skips shadow-casting glass with transmission above 0.5. Normal mode keeps the previous weights.
 - Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.6 to 0.6 seconds, and a chess set with 33 textures from 8.2 to 3.9. The pictures are identical. Compiled programs are 13 to 39 % larger.
 - **Breaks films written in code:** `Render.nuevo`, `Glb.lee` and `Glb.abre` now need `std.tasks.Tasks`. In your `main`, change `provide { std.Unsafe }` to `provide { std.Unsafe, std.tasks.PoolTasks }`. If you call `Glb.lee` or `Glb.abre` outside that block, wrap the call and its `catch` in `provide { std.tasks.PoolTasks } { … }`. Your own functions that call any of these must add `std.tasks.Tasks` to their `needs`.

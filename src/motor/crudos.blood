@@ -55,7 +55,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         escribe_vecinas(r, mut e, n, t, pose)
         pose(t, mut e)
         luces = escribe_instante(mut r, e, semilla_de(r.a, n), 0, t)?
-        envia_instante(mut r, e, 0, luces, .Some(n.to_u64() % (2 * r.estable.radio + 1)), .Nada, .Some(c))?
+        envia_instante(mut r, mut Marcha {}, e, 0, luces, .Some(n.to_u64() % (2 * r.estable.radio + 1)), .Nada, .Some(c))?
         ms = r.g.espera()?
     } else {
         r.g.empieza()?

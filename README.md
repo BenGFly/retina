@@ -193,6 +193,7 @@ This is days old, on top of a language that is itself pre-alpha. It makes finish
 - **Caustics** are optional, a bit soft, and flicker slightly.
 - **Motion blur** is continuous for the camera. Objects move in steps inside the shutter. Smoothing between those steps needs at least one neighbour frame. The fastest fur can still leave fine lines, and moving patterns in the same tiles can lose some detail.
 - **Shortcuts**: films use a few to save time (the light cache, a brightness limit, scales without fine relief on bounced light). `exacto: true` turns all of them off, and anything that renders Blender scenes will use it by default.
+- **Long submissions**: Windows resets the graphics driver when one submission takes about two seconds, so heavy frames are traced in shorter ones. Something very expensive that enters the picture halfway through a frame, in a very fast pan at 4K with 128 samples per step or on a card much slower than a Tesla T4, can still go over.
 - **Hardware**: only NVIDIA has been tried, and there is no user interface.
 
 The rule from here on: quality and compatibility first, speed after.

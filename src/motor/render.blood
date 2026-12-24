@@ -19,7 +19,8 @@ pub struct Ajustes {
     pub ancho: u32 = 1920
     pub alto: u32 = 1080
     pub fps: f32 = 24.0
-    /// Instantes por fotograma y muestras por píxel en cada uno.
+    /// Instantes por fotograma y muestras por píxel en cada uno. Con más de 16 muestras y 2 millones en total (ancho × alto ×
+    /// muestras) van en tandas (losas.blood). La luz media es la misma que de una vez, pero algún píxel cambia un nivel de 255 o algo más.
     pub trozos: u32 = 16
     pub muestras: u32 = 4
     pub rebotes: u32 = 12
@@ -78,6 +79,9 @@ pub struct Ajustes {
     /// Calcula las claves y reserva un crudo por fotograma de la ventana para guardarlos en disco.
     pub archivar: bool = false
     pub validar: bool = false
+    /// Solo para pruebas: lado en píxeles de los trozos en que se reparte cada instante, uno por envío. Con 0 se decide solo: lo
+    /// que cabe en un envío corto va entero y lo que puede tardar demasiado se parte. La imagen es la misma.
+    pub losa: u32 = 0
     /// Solo para pruebas: todos los fotogramas con los mismos números al azar.
     pub semilla_fija: bool = false
     /// Solo para pruebas: otros números al azar para los mismos fotogramas. Vale cualquiera de 32 bits.
@@ -130,11 +134,14 @@ pub struct Cuenta {
     pub rescatados: u32 = 0
     /// Lo que se ha tardado en rehacer el trazador para que admita algo nuevo.
     pub adapta_ms: f32 = 0.0
+    /// Cuántas veces se ha mandado trabajo a la gráfica para trazar el último fotograma, y los milisegundos del envío más largo.
+    pub envios: u32 = 0
+    pub envio_mayor: f32 = 0.0
 }
 
 pub struct Render {
     /// Lo que parece un despiste en la escena pero no impide trazarla. Las sesiones abiertas los dan al empezar; desde un
-    /// programa, míralos tú.
+    /// programa, míralos tú. Los que salen al trazar se suman aquí y los da `avisos_nuevos`.
     pub avisos: Vec<str> = []
     pub g: motor.gpu.Gpu
     pub a: Ajustes
@@ -194,6 +201,9 @@ pub struct Render {
     /// Resume la escena tal como está ahora. La cambia quien cambia la escena.
     firma: u64 = 0
     pub cuenta: Cuenta = Cuenta {}
+    ritmo: Ritmo = Ritmo {}
+    /// Cuántos de los avisos se han dado ya. Los de la escena cuentan como dados: están desde el principio.
+    avisados: u64 = 0
     /// Imagen terminada, RGBA de 8 bits.
     pub imagen: Vec<u8>
 }

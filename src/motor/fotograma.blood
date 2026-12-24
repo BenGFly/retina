@@ -11,6 +11,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         fail motor.gpu.Error { donde: "captura de solo lectura. Usa revela_crudo o vacia_crudos antes de volver a trazar", codigo: 0 }
     }
     r.limpio = NADIE
+    r.cuenta.envios = 0
+    r.cuenta.envio_mayor = 0.0
     let _ = r.firma_viva()
     if r.estable.radio > 0 {
         let (t, v) = fotograma_estable(mut r, mut e, n, pose)?
@@ -49,7 +51,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
     }
     if que is .Todo { r.cuenta.enteros += 1 }
-    let trazado: f32 = 0.0
+    let m = Marcha {}
     let luces: u32 = 0
     let subidas: [motor.gpu.Bufer; 2] = [r.subida, r.subida2]
     let clave = Clave {}
@@ -69,7 +71,6 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let turnos = if local { fases + 1 } else { fases }
     let total = r.a.trozos * turnos
     let comienzo = cam_prev
-    let retirados = 0u32
     let vecinas = 0u32
     // Si algo falla, para volver a intentarlo las dos subidas deben seguir separadas.
     errdefer {
@@ -80,17 +81,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         let trozo = envio / turnos
         let fuera = envio % turnos == fases
         let k = trozo * fases + envio % turnos
-        let ranura = (envio & 1).to_u64()
         // Cada zona compara con los vecinos en su propio instante central.
         // Con un número impar de trozos, los dos centros pueden ir seguidos.
         // Hay dos subidas de escena, pero solo una para las posturas vecinas.
         let central = r.estable.radio > 0 && (if fuera { trozo == r.a.trozos / 2 } else { k == reloj.trozos / 2 })
-        while envio - retirados >= 2 || (central && retirados < vecinas) {
-            r.g.usa_ranura(retirados.to_u64())
-            trazado += r.g.espera()?
-            retirados += 1
-        }
-        r.subida = subidas[ranura]
+        // Un instante puede llevar varios envíos, pero su subida solo la lee el primero. Con dos en marcha como mucho,
+        // al llegar aquí el que leyó la subida que toca ya está retirado.
+        while m.enviados - m.retirados >= 2 || (central && m.retirados < vecinas) { retira(mut r, mut m)? }
+        r.subida = subidas[(envio & 1).to_u64()]
         let t = if fuera { segundo_de(r.a, n, trozo) } else { segundo_de(reloj, n, k) }
         if envio % turnos == 0 { comienzo = cam_prev }
         let (cam_mov, sig_cam) = if fuera { camara_tramo(r.a, mut e, n, trozo, comienzo, pose, cam_prev) }
@@ -98,30 +96,27 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         cam_prev = sig_cam
         let hueco: Option<u64> = .None
         if central {
-            vecinas = envio + 1
             hueco = .Some(h)
             r.estable.fases[h] = fases
             r.estable.mapas_paso[h] = mapa
             escribe_vecinas(r, mut e, n, t, pose)
         }
         pose(t, mut e)
+        if envio == 0 { situa_ritmo(mut r, n, e.camara.toma, firma) } else { sigue_toma(mut r, mut m, e.camara.toma)? }
         // Cada subpíxel sigue recibiendo un turno por trozo, con la misma semilla y el mismo peso.
         luces = escribe_instante(mut r, e, semilla_de(r.a, n), trozo, t, cam_mov) catch { err => {
             // Si se corrige la escena y se vuelve a intentar, el envío anterior ha de estar retirado.
-            if envio > retirados {
-                r.g.usa_ranura(retirados.to_u64())
-                let _ = r.g.espera()?
-            }
+            if m.enviados > m.retirados { retira(mut r, mut m)? }
             fail err
         } }
         if archiva { suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces) }
-        r.g.usa_ranura(ranura)
-        envia_instante(mut r, e, envio, luces, hueco, que, crudo, fases, mapa)?
+        toma_ranura(mut r, mut m)?
+        envia_instante(mut r, mut m, e, envio, luces, hueco, que, crudo, fases, mapa)?
+        if central { vecinas = m.enviados }
     }
-    for i in retirados..total {
-        r.g.usa_ranura(i.to_u64())
-        trazado += r.g.espera()?
-    }
+    while m.retirados < m.enviados { retira(mut r, mut m)? }
+    r.cuenta.envios += m.enviados
+    r.cuenta.envio_mayor = std.num.max(r.cuenta.envio_mayor, m.mayor)
     r.subida = subidas[0]
     r.g.usa_ranura(0)
     if crudo is .Some(c) {
@@ -132,7 +127,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
         if archiva && !r.crudos[c].a_trozos { anota_crudo(mut r, e, n, c, clave.valor) }
     }
-    (trazado, luces)
+    (m.trazado, luces)
 }
 
 /// Las posturas del fotograma anterior y del siguiente, vistas desde el segundo `t` del fotograma `n`.

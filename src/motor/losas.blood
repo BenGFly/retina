@@ -1,0 +1,249 @@
+// Reparto de un instante en varios envíos cuando trazarlo de una vez tendría ocupada la gráfica demasiado tiempo.
+//
+// El sistema da por colgada a la gráfica si un envío no acaba a tiempo (en Windows, unos dos segundos) y el programa pierde el
+// dispositivo. Un instante caro se parte de dos maneras, y en las dos cada píxel recibe las mismas muestras con los mismos números
+// al azar:
+// - En pasadas, si lleva muchas muestras. Un solo píxel con miles de ellas ya puede tardar demasiado, y pocos píxeles con muchas
+//   muestras dejan la gráfica medio vacía. Cuántas pasadas son lo dicen los ajustes y nunca el reloj: la imagen es siempre la misma.
+// - En losas, rectángulos del encuadre que van en envíos distintos. Las decide lo que se va midiendo y no cambian la imagen.
+// Una losa no tiene que ver con las baldosas de paso_pelo.blood, que dicen por dónde se mueve el pelo.
+namespace motor
+
+/// Lo que se busca que tarde como mucho cada envío, en milisegundos, hasta que se ha medido una pasada entera del fotograma. Queda sitio
+/// para que una zona salga cuatro veces más cara sin pasar del segundo.
+priv const LOSA_MS: f32 = 250.0
+/// Lo mismo cuando ya se ha pasado por toda la imagen y se sabe lo que cuesta su peor zona. Con envíos más largos la gráfica se queda menos
+/// veces a medio llenar. Hasta los dos segundos de Windows queda el cuádruple.
+priv const LOSA_VISTA_MS: f32 = 500.0
+/// Muestras (píxeles por muestras) que se mandan de una vez como mucho donde aún no se ha medido nada en este fotograma. En una Tesla
+/// T4, el pelo más caro medido cuesta unos 350 ns por muestra: menos de un segundo aunque toda la losa fuera así. El límite está en
+/// unos 950 ns: en una gráfica tan lenta, un cielo seguido de pelo en el mismo plano aún podría pasar de los dos segundos. Lo mismo si a mitad
+/// del fotograma aparece un objeto mucho más caro que lo que había.
+priv const PRUDENTE: u64 = 2_097_152
+/// Con cuántas se empieza cuando no se sabe nada: el primer fotograma, un corte de plano o una escena cambiada. A 3400 ns por muestra,
+/// diez veces lo peor de la T4, es menos de un segundo.
+priv const TANTEO: u64 = 262_144
+/// Muestras por píxel que lleva como mucho una pasada, salvo que la imagen sea tan pequeña que quepan más en PRUDENTE.
+priv const MUESTRAS_PASADA: u32 = 16
+/// Lo mismo cuando el trazador aprende de un instante a otro dónde poner el esfuerzo (reparto, ruleta y guía). Para él más pasadas son
+/// más instantes de los que aprender, y la imagen cambiaría bastante más que algún nivel suelto. Hasta aquí todo sale como siempre.
+/// La caché de luz también aprende, pero distingue las pasadas de los instantes (`tandas_mas` en comun.glsl).
+priv const MUESTRAS_APRENDE: u32 = 256
+/// Dónde están en Toma los dos datos que cambian de una pasada a otra (instante.blood, comun.glsl).
+priv const TOMA_MUESTRA: u64 = 136
+priv const TOMA_TROZO: u64 = 160
+/// Muestras que siempre se admiten en un envío. Por debajo, lo que se mide es el ruido de otros programas y no el trazado, y las losas
+/// encogerían sin fin. En la T4 son 25 ms como mucho.
+priv const PISO: u64 = 65_536
+/// Lado mínimo de una losa: el grupo del trazador en cálculo. Con rayos se puede bajar a los 2 píxeles que juntan el reparto.
+priv const LADO_LOSA: u32 = 8
+
+/// Lo que se sabe de lo que cuesta trazar esta escena.
+@derive(Copy)
+priv struct Ritmo {
+    /// Nanosegundos por muestra de la losa más cara de la última pasada entera de este fotograma, en los turnos normales y en el que
+    /// traza lo de fuera de la zona. Cero si aún no hay ninguna.
+    peor: [f32; 2] = [0.0, 0.0]
+    visto: [bool; 2] = [false, false]
+    /// Lo mismo de la pasada que está a medias, y lo del fotograma anterior.
+    pase: [f32; 2] = [0.0, 0.0]
+    antes: f32 = 0.0
+    /// Hasta dónde se puede crecer: el doble de lo mayor que se ha medido en este plano.
+    rampa: u64 = TANTEO
+    /// Con reparto se cuentan las muestras que podría haber y no las que hay, así que tras la primera pasada el coste parece menor de
+    /// lo que es. Entonces lo medido solo puede subir.
+    sube: bool = false
+    /// De qué fotograma, plano y escena es lo aprendido.
+    n: u64 = NADIE
+    toma: u32 = 0
+    firma: u64 = 0
+}
+
+/// Los envíos de un fotograma. Como mucho hay dos en marcha, uno por ranura.
+priv struct Marcha {
+    enviados: u32 = 0
+    retirados: u32 = 0
+    /// Milisegundos de gráfica de lo ya acabado, y el envío más largo.
+    trazado: f32 = 0.0
+    mayor: f32 = 0.0
+    /// De cada ranura: cuántas muestras lleva, de qué clase (0 lo normal, 1 lo de fuera de la zona) y si con ella acaba una pasada.
+    trabajo: [u64; 2] = [0, 0]
+    clase: [u64; 2] = [0, 0]
+    acaba: [bool; 2] = [false, false]
+}
+
+/// Cuántas muestras por píxel caben en una pasada.
+priv fn caben_pasada(a: Ajustes) -> u64 {
+    let px = std.num.max(a.ancho.to_u64() * a.alto.to_u64(), 1)
+    let aprende = a.reparto > 1 || (a.trozos >= 4 && (a.ruleta || a.guia))
+    std.num.max((if aprende { MUESTRAS_APRENDE } else { MUESTRAS_PASADA }).to_u64(), PRUDENTE / px)
+}
+
+/// En cuántas pasadas se reparten las muestras de cada instante. Para el trazador, cada una es un instante más, a la misma hora.
+/// Todas llevan las mismas: el trazador les da el mismo peso y reparte sus números al azar contando con ello.
+priv fn pasadas(a: Ajustes) -> u32 {
+    let n = std.num.max(a.muestras, 1)
+    if n.to_u64() <= caben_pasada(a) { return 1 }
+    let por = muestras_pasada(a)
+    (n + por - 1) / por
+}
+
+/// Las muestras por píxel de cada pasada. Se busca la medida con la que menos sobra, sin bajar de la mitad de las que caben: muchos
+/// números se dejan repartir justos, y con los demás salen unas pocas de más (257 pasan a ser 260).
+priv fn muestras_pasada(a: Ajustes) -> u32 {
+    let n = std.num.max(a.muestras, 1)
+    let caben = caben_pasada(a)
+    if n.to_u64() <= caben { return a.muestras }
+    let mejor = caben.to_u32()
+    let sobran = 0xFFFF_FFFFu32
+    for i in 0..std.num.min(mejor / 2 + 1, 256) {
+        let por = caben.to_u32() - i
+        let s = (por - n % por) % por
+        if s < sobran { mejor = por; sobran = s }
+    }
+    mejor
+}
+
+/// Las muestras por píxel que se trazan de verdad en cada instante. Con pasadas pueden ser unas pocas más de las pedidas.
+pub fn Ajustes.muestras_reales(a: Ajustes) -> u32 { pasadas(a) * muestras_pasada(a) }
+
+/// Al empezar un fotograma nada está visto. Si no sigue al anterior en el mismo plano (`seguido`), se vuelve a tantear.
+priv fn empieza_ritmo(mut r: Ritmo, seguido: bool) {
+    let peor = std.num.max(std.num.max(r.peor[0], r.peor[1]), std.num.max(r.pase[0], r.pase[1]))
+    if peor > 0.0 { r.antes = peor }
+    if !seguido { r.rampa = TANTEO }
+    r.peor = [0.0, 0.0]
+    r.pase = [0.0, 0.0]
+    r.visto = [false, false]
+}
+
+/// Lo que cuesta un fotograma sirve para el siguiente si es el mismo plano. Tras un corte, el pelo puede costar cien veces el cielo.
+priv fn situa_ritmo(mut r: Render, n: u32, toma: u32, firma: u64) {
+    let v = r.ritmo
+    let cerca = v.n == n.to_u64() || (n > 0 && v.n == n.to_u64() - 1)
+    empieza_ritmo(mut r.ritmo, cerca && v.toma == toma && v.firma == firma)
+    r.ritmo.sube = r.a.reparto > 1
+    r.ritmo.n = n.to_u64()
+    r.ritmo.toma = toma
+    r.ritmo.firma = firma
+}
+
+/// Si el corte cae con el obturador abierto, los instantes que quedan son de otro plano: se vuelve a tantear. Antes se espera a lo que
+/// hay en marcha, que es del plano anterior; medido después, haría pasar el nuevo por barato.
+priv fn sigue_toma(mut r: Render, mut m: Marcha, toma: u32) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if toma == r.ritmo.toma { return }
+    while m.retirados < m.enviados { retira(mut r, mut m)? }
+    empieza_ritmo(mut r.ritmo, false)
+    r.ritmo.toma = toma
+}
+
+/// Apunta que `trabajo` muestras han tardado `ms`. Con `acaba`, la pasada está entera.
+priv fn mide_ritmo(mut r: Ritmo, trabajo: u64, ms: f32, clase: u64, acaba: bool) {
+    if trabajo == 0 { return }
+    // Más de lo que espera la valla no puede ser: el reloj de la gráfica ha dado la vuelta.
+    let ns = if ms >= 0.0 && ms <= 20_000.0 { ms.to_f64() * 1.0e6 } else { 0.0 }
+    r.pase[clase] = std.num.max(r.pase[clase], (ns / trabajo.to_f64()).to_f32())
+    r.rampa = std.num.max(r.rampa, trabajo * 2)
+    if acaba {
+        r.peor[clase] = if r.sube { std.num.max(r.peor[clase], r.pase[clase]) } else { r.pase[clase] }
+        r.pase[clase] = 0.0
+        r.visto[clase] = true
+    }
+}
+
+/// Cuántas muestras caben en el siguiente envío.
+priv fn caben_en(r: Ritmo, clase: u64) -> u64 {
+    let visto = r.visto[clase]
+    let peor = std.num.max(r.peor[clase], r.pase[clase])
+    if !visto { peor = std.num.max(std.num.max(peor, r.antes), std.num.max(r.peor[1 - clase], r.pase[1 - clase])) }
+    if peor <= 0.0 { return std.num.min(r.rampa, PRUDENTE) }
+    let caben = std.num.max(((if visto { LOSA_VISTA_MS } else { LOSA_MS }).to_f64() * 1.0e6 / peor.to_f64()).to_u64(), PISO)
+    if visto { caben } else { std.num.min(caben, std.num.min(PRUDENTE, r.rampa)) }
+}
+
+/// Corta `z` en dos por el lado más largo, en múltiplos de `lado`, si tiene más de `celdas` y se puede.
+priv fn corta_losa(z: Caja, celdas: u64, lado: u32) -> Option<(Caja, Caja)> {
+    let w = z.x1 - z.x0
+    let h = z.y1 - z.y0
+    let area = w.to_u64() * h.to_u64()
+    if area <= celdas { return .None }
+    let nx = (w + lado - 1) / lado
+    let ny = (h + lado - 1) / lado
+    if nx < 2 && ny < 2 { return .None }
+    // Se reparte en partes iguales: así no queda una losa grande y una tira de sobras.
+    let c = std.num.max(celdas, 1)
+    let partes = (area + c - 1) / c
+    let n = std.num.max(nx, ny)
+    let corte = std.num.clamp((n.to_u64() * (partes / 2) / partes).to_u32(), 1, n - 1) * lado
+    if nx >= ny { .Some((Caja { x1: z.x0 + corte, ..z }, Caja { x0: z.x0 + corte, ..z })) }
+        else { .Some((Caja { y1: z.y0 + corte, ..z }, Caja { y0: z.y0 + corte, ..z })) }
+}
+
+/// Saca de la pila la siguiente losa, de `celdas` como mucho. Lo que sobra se queda en la pila.
+priv fn siguiente_losa(mut pila: Vec<Caja>, celdas: u64, calculo: bool) -> Option<Caja> {
+    let lado = if calculo || celdas >= LADO_LOSA.to_u64() * LADO_LOSA.to_u64() { LADO_LOSA } else { 2u32 }
+    let z = pila.pop() catch { std.NotFound { .. } => return .None }
+    while corta_losa(z, celdas, lado) is .Some((primera, resto)) {
+        pila.push(resto)
+        z = primera
+    }
+    .Some(z)
+}
+
+/// Por cuánto se multiplican como mucho las muestras de un píxel en este instante.
+priv fn veces_losa(a: Ajustes, vuelta: u32) -> u32 {
+    if a.reparto > 1 { return if vuelta == 0 { 1 } else { std.num.min(std.num.max(a.reparto, a.cristal), 16) } }
+    std.num.max(a.cristal, 1)
+}
+
+/// Cuántos píxeles puede llevar la siguiente losa, si cada uno pide `cada` muestras.
+priv fn celdas_losa(r: Render, cada: u64, clase: u64) -> u64 {
+    if r.a.losa > 0 { return r.a.losa.to_u64() * r.a.losa.to_u64() }
+    std.num.max(caben_en(r.ritmo, clase) / cada, 1)
+}
+
+/// Si en el envío que se está apuntando cabe otra pasada de `total` muestras además de lo que ya lleva.
+priv fn cabe_otra(r: Render, m: Marcha, total: u64, clase: u64) -> bool {
+    r.a.losa == 0 && m.trabajo[(m.enviados & 1).to_u64()] + total <= caben_en(r.ritmo, clase)
+}
+
+/// Apunta un aviso si no se había dado ya.
+fn Render.avisa(mut r: Render, que: str) {
+    for a in r.avisos { if a == que { return } }
+    r.avisos.push(que.clone())
+}
+
+/// Los avisos que han salido al trazar desde la última vez que se pidieron. Cada uno se da una sola vez.
+pub fn Render.avisos_nuevos(mut r: Render) -> Vec<str> {
+    let nuevos: Vec<str> = [r.avisos[i].clone() for i in r.avisados..r.avisos.len()]
+    r.avisados = r.avisos.len()
+    nuevos
+}
+
+/// Espera al envío más antiguo y apunta lo que ha tardado.
+priv fn retira(mut r: Render, mut m: Marcha) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let ranura = (m.retirados & 1).to_u64()
+    r.g.usa_ranura(ranura)
+    let ms = r.g.espera()?
+    m.trazado += ms
+    m.mayor = std.num.max(m.mayor, ms)
+    mide_ritmo(mut r.ritmo, m.trabajo[ranura], ms, m.clase[ranura], m.acaba[ranura])
+    m.retirados += 1
+}
+
+/// Deja lista la ranura del próximo envío. Antes espera a que quede una libre.
+priv fn toma_ranura(mut r: Render, mut m: Marcha) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    while m.enviados - m.retirados >= 2 { retira(mut r, mut m)? }
+    let ranura = (m.enviados & 1).to_u64()
+    m.trabajo[ranura] = 0
+    m.acaba[ranura] = false
+    r.g.usa_ranura(ranura)
+}
+
+/// Envía lo apuntado hasta ahora y sigue apuntando en otro envío.
+priv fn corta_envio(mut r: Render, mut m: Marcha) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    r.g.lanza()?
+    m.enviados += 1
+    toma_ranura(mut r, mut m)?
+    r.g.empieza_tras()?
+}

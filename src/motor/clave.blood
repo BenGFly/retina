@@ -92,6 +92,9 @@ priv fn clave_para(c: Claves, a: Ajustes, n: u32, pasos: bool) -> Clave {
     h.par(std.f32.to_bits(a.fps), std.f32.to_bits(a.obturador))
     h.par(n, if a.semilla_fija { 1 } else { 0 })
     h.dato(a.semilla.to_u64())
+    // Con varias pasadas las sumas se redondean en otro orden. Lo guardado cuando iba todo junto no es el mismo fotograma.
+    let partes = pasadas(a)
+    if partes > 1 { h.par(0x5041_5341, partes) }
     if pasos { h.dato(c.movimiento) }
     h
 }

@@ -152,6 +152,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
             _ => "{\"ok\":false,\"error\":\"no se ha podido codificar el PNG\"}"
         }
         di(contesta)?
+        for aviso in r.avisos_nuevos() { std.sys.Stdio.eprintln("Aviso: $aviso") }
     }
 }
 

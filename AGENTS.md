@@ -81,7 +81,7 @@ The engine is split so several agents can work on it without touching the same f
 | Vulkan device | `gpu` (opening), `cierre` (closing: note there whatever you create, right after creating it), `simula_fallos` (fakes Vulkan errors, only for `comprueba_cierre`), `equipo` (capabilities, which tracer to use), `vk_funciones`, `vk_const` (generated), `nativo` |
 | GPU memory and work | `bufer`, `cola`, `tuberias` (programs), `acel` (acceleration structures), `gpu_rayos` (ray tracing pipeline) |
 | Scene, as a film sees it | `escena`, `formas` |
-| From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `crudos` |
+| From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `losas` (splits a heavy step into several submissions), `crudos` |
 | Denoise, steady video, final colour | `limpia`, `estabiliza` (before and after denoising), `revela` |
 | GLB import | `glb`, `glb_json`, `glb_datos`, `glb_mallas`, `glb_materiales`, `glb_luces`, `glb_animacion`, `glb_tandas` (how much is read at once) |
 | GLB export | `saca_glb` and `saca_glb_*` |

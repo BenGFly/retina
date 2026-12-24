@@ -78,6 +78,10 @@ pub fn Zona.alinea(mut z: Zona, n: u64) -> u64 {
     z.base + z.uso
 }
 
+/// Se incrusta siempre, igual que f32 y vec3: si lo decide el compilador, depende de en qué trozo del programa caiga cada función, y eso
+/// cambia con cualquier otro cambio del motor. Con miles de triángulos que dan luz, las llamadas sueltas cuestan un 18 % más de
+/// procesador al preparar cada instante.
+@inline(always)
 pub fn Zona.u32(mut z: Zona, v: u32) needs { std.Unsafe } {
     let p = z.alinea(4)
     assert z.uso + 4 <= z.tam
@@ -92,10 +96,12 @@ pub fn Zona.u64(mut z: Zona, v: u64) needs { std.Unsafe } {
     z.uso += 8
 }
 
+@inline(always)
 pub fn Zona.f32(mut z: Zona, v: f32) needs { std.Unsafe } {
     z.u32(std.f32.to_bits(v))
 }
 
+@inline(always)
 pub fn Zona.vec3(mut z: Zona, v: math.Vec3) needs { std.Unsafe } {
     z.f32(v.x)
     z.f32(v.y)

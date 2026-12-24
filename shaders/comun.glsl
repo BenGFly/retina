@@ -83,7 +83,7 @@ layout(buffer_reference, scalar) readonly buffer Toma {
   vec3 suelo; uint pan_alto;
   uint64_t humos; uint n_humos; vec3 bruma; float bruma_densidad; uint rebotes_humo;
   uint64_t faroles; uint n_faroles; float sol_cos_cristal; uint cristal; uint reparto; float blanco, fallo;
-  uint64_t cam_mov; uint mov_flags, _mov_pad;
+  uint64_t cam_mov; uint mov_flags; uint tandas_mas;   // cuántas tandas lleva cada instante, sin contar la primera (losas.blood)
 };
 
 vec4 slerp_q(vec4 a, vec4 b, float t) {

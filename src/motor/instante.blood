@@ -402,14 +402,18 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     z.u32(e.lamparas.len().to_u32())
     z.u32(r.a.ancho)
     z.u32(r.a.alto)
-    z.u32(trozo * r.a.muestras)
-    z.u32(r.a.muestras)
+    // Con pasadas, cada una cuenta como un instante. Aquí va la primera; envio.blood cambia estos dos datos en las demás.
+    let partes = pasadas(r.a)
+    assert z.uso == TOMA_MUESTRA
+    z.u32(trozo * partes * muestras_pasada(r.a))
+    z.u32(muestras_pasada(r.a))
     z.u32(fotograma.wrapping_mul(2654435761).wrapping_add(77))
     z.u32(r.a.rebotes)
     z.u32(n_luces)
     z.f32(r.a.tope)
-    z.u32(trozo)
-    z.u32(r.a.trozos)
+    assert z.uso == TOMA_TROZO
+    z.u32(trozo * partes)
+    z.u32(r.a.trozos * partes)
     z.f32(tiempo)
     z.u32(e.materiales.len().to_u32())
     z.vec3(e.cielo.sol.normalize_or_zero())
@@ -447,7 +451,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     }
     z.u64(dir_cam_mov)
     z.u32(0)
-    z.u32(0)
+    z.u32(partes - 1)
     assert z.uso == 336
     if r.a.causticas > 0 {
         let cristales = motor.nativo.Zona { base: base + r.r.cam_mov + 80, uso: 0, tam: r.r.luces - r.r.cam_mov - 80 }

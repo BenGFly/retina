@@ -64,6 +64,7 @@ priv fn fotogramas(tramos: str) -> Vec<u32> {
 }
 
 // Para comparar maneras de trazar sin recompilar: RUIDOS_REBOTES, RUIDOS_TOPE, RUIDOS_CACHE, RUIDOS_PREVIOS, RUIDOS_CAUSTICAS, RUIDOS_RULETA y RUIDOS_GUIA.
+// RUIDOS_LOSA es el lado en píxeles de los trozos en que se reparte cada instante: la imagen tiene que salir igual.
 priv fn del_entorno(nombre: str, defecto: u32) -> u32 needs { std.sys.Env } {
     (std.num.parse_u64(std.sys.Env.var(nombre) ?? "") ?? defecto.to_u64()).to_u32()
 }
@@ -117,7 +118,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         ancho: ancho.to_u32(), alto: (ancho.to_f32() / 4.78).to_u32() * 2, trozos: instantes.to_u32(),
         muestras: muestras.to_u32(), estabiliza: if crudo { 0u32 } else { vecinos.to_u32() }, detalle: detalle.to_u32(),
         reparto: reparto.to_u32(), fallo, semilla: semilla.to_u32(), limpiar: !crudo,
-        tope: if sin_tope { 1.0e30f32 } else { del_entorno("RUIDOS_TOPE", serie.tope.to_u32()).to_f32() }, validar: (std.sys.Env.var("RUIDOS_VALIDAR") ?? "0") == "1"
+        tope: if sin_tope { 1.0e30f32 } else { del_entorno("RUIDOS_TOPE", serie.tope.to_u32()).to_f32() }, losa: del_entorno("RUIDOS_LOSA", 0), validar: (std.sys.Env.var("RUIDOS_VALIDAR") ?? "0") == "1"
     }
     let e = motor.Escena.nueva()
     let p = monta(nombre, mut e)
@@ -135,7 +136,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     let hecho = std.perf.now_ns()
                     std.sys.Fs.write("$carpeta/${10000 + n}.png", r.png()?)?
                     let png = (std.perf.now_ns() - hecho).to_f32() / 1000000.0
-                    std.sys.Stdio.write_out("{\"version\":$VERSION,\"escena\":\"$nombre\",\"n\":$n,\"grafica\":\"${r.g.nombre}\",\"camino\":\"${r.g.camino.nombre()}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":$instantes,\"muestras\":$muestras,\"vecinos\":${a.estabiliza},\"detalle\":$detalle,\"reparto\":$reparto,\"fallo\":$fallo,\"semilla\":$semilla,\"crudo\":$crudo,\"sin_tope\":$sin_tope,\"montaje_ms\":$montaje,\"carga_ms\":$carga,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"revelado\":${t.revelado},\"todo\":${t.total},\"png\":$png,\"mb\":${r.g.pico_local / 1048576}}\n")?
+                    std.sys.Stdio.write_out("{\"version\":$VERSION,\"escena\":\"$nombre\",\"n\":$n,\"grafica\":\"${r.g.nombre}\",\"camino\":\"${r.g.camino.nombre()}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":$instantes,\"muestras\":$muestras,\"trazadas\":${a.muestras_reales()},\"vecinos\":${a.estabiliza},\"detalle\":$detalle,\"reparto\":$reparto,\"fallo\":$fallo,\"semilla\":$semilla,\"crudo\":$crudo,\"sin_tope\":$sin_tope,\"montaje_ms\":$montaje,\"carga_ms\":$carga,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"revelado\":${t.revelado},\"todo\":${t.total},\"png\":$png,\"mb\":${r.g.pico_local / 1048576},\"envios\":${r.cuenta.envios},\"envio_max\":${r.cuenta.envio_mayor}}\n")?
+                    for aviso in r.avisos_nuevos() { std.sys.Stdio.eprintln("Aviso: $aviso") }
                 }
                 0
             } catch {
