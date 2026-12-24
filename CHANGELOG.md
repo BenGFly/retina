@@ -42,6 +42,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 ### Fixed
 
 - Neighbouring frames could leave a faint trace of fur on the background after the fur moved away.
+- When fur passes in front of the background and the light changes at the same moment, a flash from a neighbouring frame no longer stays on that background.
 - A program that opened several renders kept the GPU memory of every one. Write `defer r.cierra()` after `Render.nuevo` to give it back. If the graphics card cannot be opened or the scene fails to load, nothing is kept.
 - After waiting 20 seconds for the graphics card, Retina gave up and could free memory the card was still using. Now it lets the card finish before reporting the error, and the same render can try the frame again. If the card cannot be waited for at all, nothing is freed and the render stops with the first error.
 - On a mesh with several materials, a face that the animation made see-through kept its shadow, and one that it turned into wax did not let light in. It happened when no material of that mesh was like that when the scene opened.

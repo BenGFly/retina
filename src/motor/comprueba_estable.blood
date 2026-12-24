@@ -123,10 +123,10 @@ priv fn ante_lente(s: f32, mut e: motor.Escena) {
     e.objetos[0].huesos = [t, t]
 }
 
-priv fn columna(d: [u8], x: u64) -> f32 {
+priv fn columna(d: [u8], x: u64, ancho: u64 = 192, y0: u64 = 16, y1: u64 = 80) -> f32 {
     let suma: u32 = 0
-    for y in 16..80 { suma += d[4 * (192 * y + x)].to_u32() }
-    suma.to_f32() / 64.0
+    for y in y0..y1 { suma += d[4 * (ancho * y + x)].to_u32() }
+    suma.to_f32() / (y1 - y0).to_f32()
 }
 
 // La arista falsa puede aparecer dos o tres columnas antes de la silueta geométrica.
@@ -445,6 +445,56 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
+// Las hebras se solapan para que el cielo solo se mezcle con el pelo en los bordes.
+priv fn mechon_denso(fov: f32, lente: f32 = 0.0) -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let fondo = math.Vec3.splat(0.6)
+    e.cielo = motor.Cielo { cenit: fondo, horizonte: fondo, suelo: fondo }
+    e.revelado = motor.Revelado { resplandor: 0.0, vineta: 0.0, grano: 0.0 }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 2.0), mira: math.Vec3.ZERO, fov, lente }
+    let m = motor.Malla.vacia()
+    for i in 0..260 {
+        let x = -0.4 + (i.to_f32() + 0.5) * 0.8 / 260.0
+        let _ = m.hebra([v3(x, -0.3, 0.0), v3(x, 0.05, 0.0), v3(x, 0.4, 0.0)], 0.007, 0.0049)
+    }
+    let fibra = e.pelo(motor.Pelo { melanina: 0.9 })
+    let _ = e.objeto(e.malla(move m), fibra, math.Transform.IDENTITY)
+    e
+}
+
+// Dos tomas de tres fotogramas útiles. El cambio de plano corta por detrás
+// y el mechón tapa el cielo por delante. En la primera, la luz ya se apagó.
+// En la segunda se enciende justo ahora. Debe verse lo mismo que en el cielo
+// que nunca queda tapado, por mucho que cambie la luz de un fotograma al otro.
+priv fn pulso(s: f32, mut e: motor.Escena) {
+    let f = s * 24.0
+    let t = if f < 8.0 { f } else { f - 7.0 }
+    e.camara.toma = if f < 1.0 { 0 } else if f < 8.0 { 1 } else { 2 }
+    let luz = if f < 2.0 || (f >= 10.0 && f < 11.0) { 1.0f32 } else { 0.0 }
+    let c = v3(0.005, 0.012, 0.024).add(v3(0.015, 0.009, 0.007).scale(luz))
+    e.cielo = motor.Cielo { cenit: c, horizonte: c, suelo: c }
+    e.objetos[0].t = math.Transform.from_translation(v3(0.96 * (t - 3.25), 0.0, 0.0))
+}
+
+priv fn prueba_pulso(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = mechon_denso(90.0, 0.075)
+    let a = motor.Ajustes { ancho: 480, alto: 200, detalle: 2, trozos: 16, muestras: 2, estabiliza: 3, entrelazar: false, validar: true }
+    let r = motor.Render.nuevo(a, e, spv)?
+    defer r.cierra()
+    let peor = 0.0f32
+    for n in [3u32, 10u32] {
+        let _ = r.fotograma(mut e, n, pulso)?
+        let cielo = columna(r.imagen.view_of(), 440, 480, 87, 111)
+        for x in 280..336 {
+            peor = std.f32.max(peor, std.f32.abs(columna(r.imagen.view_of(), x, 480, 87, 111) - cielo))
+        }
+    }
+    let bien = peor < 2.0
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} tres muestras de cielo al apagar y encender la luz, diferencia $peor sobre 255\n")?
+    if bien { 0 } else { 1 }
+}
+
 priv fn pruebas() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal = prueba(128, 64, 0)?
@@ -455,6 +505,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal += prueba_lente(motor.Shaders.lee("shaders")?)?
     mal += prueba_paso(motor.Shaders.lee("shaders")?)?
     mal += prueba_mechon(motor.Shaders.lee("shaders")?)?
+    mal += prueba_pulso(motor.Shaders.lee("shaders")?)?
     mal += prueba_rayas(motor.Shaders.lee("shaders")?, 8)?
     mal += prueba_rayas(motor.Shaders.lee("shaders")?, 9)?
     mal += prueba_detalle(motor.Shaders.lee("shaders")?)?

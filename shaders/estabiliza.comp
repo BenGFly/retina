@@ -352,6 +352,7 @@ void main() {
     float raro = 1e9; for (int i = 0; i < 4; i++) raro = min(raro, abs(brillo[4] - .5 * (brillo[i] + brillo[8 - i])));
     suelta = smoothstep(.01, .06, raro / (brillo[4] + pc.piso));
   }
+  bool corte_por_pelo = false;
   vec3 visto[2 * MAX_RADIO]; float cuanto[2 * MAX_RADIO]; bool filo = d0 > 0. && !borroso;
   for (int i = 0; i < 2 * MAX_RADIO; i++) cuanto[i] = 0.;
   for (int lado = 0; lado < 2; lado++) {
@@ -360,10 +361,17 @@ void main() {
     for (int i = 1; borroso && i <= pc.radio; i++) {
       x += lado == 0 ? z.antes : z.despues; h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
       if (h == 0ul || any(lessThan(x, vec2(0.))) || any(greaterThanEqual(x, vec2(pc.res)))) break;
-      z = mezcla(h, x); if (z.nitido >= .1 && z.nitido > aqui.nitido + .4) break;   // ahí se ha puesto delante algo enfocado
+      z = mezcla(h, x);
+      if (z.nitido >= .1 && z.nitido > aqui.nitido + .4) {   // ahí se ha puesto delante algo enfocado
+        corte_por_pelo = corte_por_pelo || (!aqui.pelo && z.pelo);
+        break;
+      }
       // Si acabamos de descubrir fondo, ni el color del pelo ni la franja
       // que arrastra al moverse sirven para limpiar ese mismo punto.
-      if (!aqui.pelo && (z.pelo || (pasos(h).d[uint(x.y) * pc.res.x + uint(x.x)].espera & CUBIERTO) != 0u)) break;
+      if (!aqui.pelo && (z.pelo || (pasos(h).d[uint(x.y) * pc.res.x + uint(x.x)].espera & CUBIERTO) != 0u)) {
+        corte_por_pelo = true;
+        break;
+      }
       vec3 l = entero(h, x); float v = 1. - smoothstep(.2, .6, lejos(l, tono[0]));
       v *= 1. - smoothstep(.04, .15, float(i) * max(z.reparto, aqui.reparto));   // cada cosa va por su lado
       visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v;
@@ -411,6 +419,16 @@ void main() {
   for (int j = 0; j < 2 * MAX_RADIO; j++) {
     float v = filo ? min(cuanto[j], cuanto[(j + MAX_RADIO) % (2 * MAX_RADIO)]) : cuanto[j];
     if (v > 0.) { tono[n] = visto[j]; vale[n++] = v; }
+  }
+  // Al cortar por el pelo pueden quedar el fondo de ahora y solo dos vecinos.
+  // La mediana de dos distancias promedia el salto que queremos detectar.
+  // El par más parecido da la escala del ruido. Si los dos vecinos coinciden
+  // entre sí y el que se aparta es el actual, conservamos el destello de ahora.
+  if (CON_PELO && corte_por_pelo && n == 3) {
+    float a = lejos(tono[0], tono[1]), b = lejos(tono[0], tono[2]);
+    float tope = max(0.008, 3.0 * min(min(a, b), lejos(tono[1], tono[2])));
+    vale[1] *= 1. - smoothstep(tope, 2. * tope, a);
+    vale[2] *= 1. - smoothstep(tope, 2. * tope, b);
   }
   // Lo que se sale de lo que varían las demás no es ruido: es algo que pasó por ahí. Si la que se sale es la propia, se queda sola.
   if (n > 3) {
