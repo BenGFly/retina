@@ -87,6 +87,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         mal += mira("albedo, $n capas", r.plano_en(.Albedo, 24, 24, 16)?.x, esperado, 0.0001)?
         mal += mira("normal, $n capas", r.plano_en(.Normal, 24, 24, 16)?.z, 1.0 - esperado, 0.0001)?
     }
+    e.objetos[0].en_camara = false
+    mal += mira("una capa oculta a la cámara", centro(mut r, mut e)?, 0.25, 0.0001)?
+    e.objetos[0].en_camara = true
     for i in 0..3 { e.objetos[i].visible = false }
     e.objetos[velo].visible = true
     mal += mira("factor × vértice × mapa", centro(mut r, mut e)?, 1.0 - 0.25 * 128.0 / 255.0, 0.001)?
@@ -110,6 +113,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         }
         mal += mira("sombra, $n capas", centro(mut r, mut e)?, if n == 1 { 0.4 } else { 0.1 }, 0.0001)?
     }
+    e.objetos[0].da_sombra = false
+    mal += mira("una capa sin sombra", centro(mut r, mut e)?, 0.2, 0.0001)?
+    e.objetos[0].da_sombra = true
     for i in 0..3 { e.objetos[i].visible = false }
     e.objetos[vidrio].visible = true
     e.objetos[vidrio].t = sitio(0.75, 1.0, 0.6)
@@ -127,6 +133,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.materiales[mate.to_u64()].metal = 1.0
     e.materiales[mate.to_u64()].rugosidad = 0.0
     mal += mira("el espejo ve el cristal negro", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.objetos[vidrio].en_camara = false
+    mal += mira("el espejo ve lo oculto a la cámara", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.objetos[vidrio].en_camara = true
     e.materiales[mate.to_u64()] = motor.Material { base: blanco, ior: 1.0 }
     e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro, sol: math.Vec3.Z, luz_sol: blanco.scale(3.14159265), radio_sol: 24.0 }
     let con = centro(mut r, mut e)?
@@ -223,6 +232,48 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
+/// El sol atraviesa un bloque que no desvía la luz. Esa luz llega igual en fotones que siguiendo los rebotes (`exacto`). Si el
+/// bloque no da sombra, se suma a la directa, que pasa entera. Son los valores de Cycles 5.2 en la misma escena.
+priv fn bloque(exacto: bool) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let blanco = math.Vec3.ONE
+    let negro = math.Vec3.ZERO
+    // Con fotones, un sol pequeño y un bloque pequeño los juntan. Siguiendo los rebotes, un sol grande hace que acierten a menudo.
+    let radio = if exacto { 24.0f32 } else { 0.25 }
+    let lado = if exacto { 4.0f32 } else { 0.6 }
+    let x = if exacto { 2.2f32 } else { 0.75 }
+    // Lo que da al suelo sin bloque: el coseno medio de un sol de ese radio
+    let sol = if exacto { 0.7654f32 } else { 0.8 }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: negro, fov: 3.0 }
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro, sol: v3(0.6, 0.0, 0.8), luz_sol: blanco.scale(3.14159265), radio_sol: radio }
+    let mate = e.material(motor.Material { base: blanco, ior: 1.0 })
+    let cristal = e.material(motor.Material { cristal: 1.0, base: blanco, ior: 1.0, rugosidad: 0.0 })
+    let oscuro = e.material(motor.Material { base: negro, ior: 1.0 })
+    let _ = e.objeto(e.malla(cuadro(false)), mate, sitio(0.0, 0.0, 20.0))
+    let id = e.objeto(e.malla(motor.formas.caja(v3(lado, lado, 0.2), 0.02, 3)), cristal, math.Transform.from_translation(v3(x, 0.0, 1.0)))
+    let tapa = e.objeto(e.malla(cuadro(false)), oscuro, if exacto { sitio(4.3, 2.0, 8.0) } else { sitio(1.5, 2.0, 1.0) })
+    e.objetos[tapa].visible = false
+    // Siguiendo los rebotes, cada cara del bloque cuenta como uno
+    let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 4, muestras: if exacto { 64 } else { 16 }, rebotes: if exacto { 4 } else { 2 }, exacto, limpiar: false, validar: true, causticas: if exacto { 0 } else { 1048576 } }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let modo = if exacto { "rebotes" } else { "fotones" }
+    let mal = mira("bloque con sombra, $modo", centro(mut r, mut e)?, sol, 0.04)?
+    e.objetos[id].en_camara = false
+    mal += mira("bloque oculto a la cámara, $modo", centro(mut r, mut e)?, sol, 0.04)?
+    e.objetos[id].en_camara = true
+    e.objetos[id].da_sombra = false
+    mal += mira("bloque sin sombra, $modo", centro(mut r, mut e)?, 2.0 * sol, 0.04)?
+    // Algo opaco que no da sombra deja pasar la luz directa, pero corta la que va a cruzar el cristal.
+    e.objetos[tapa].visible = true
+    e.objetos[tapa].da_sombra = false
+    mal += mira("bloque y tapa sin sombra, $modo", centro(mut r, mut e)?, sol, 0.01)?
+    e.objetos[id].da_sombra = true
+    mal += mira("bloque con sombra y tapa sin ella, $modo", centro(mut r, mut e)?, 0.0, 0.01)?
+    mal
+}
+
 /// Una bola con cera en una cara de cada dos. Debe verse igual si es cera desde el principio o si se vuelve cera después.
 priv fn cera(animada: bool) -> f32
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
@@ -245,7 +296,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
-            try { prueba()? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
+            try { prueba()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
                 + mira("la cara que se vuelve cera", cera(true)?, cera(false)?, 0.00001)? } catch {
                 motor.gpu.Error { donde, codigo } => {
                     std.sys.Stdio.eprintln("$donde ($codigo)")

@@ -2,7 +2,7 @@
 // --- sombras ------------------------------------------------------------------------------------
 vec3 paso(vec3 o, vec3 d, float t) {
   rayQueryEXT q; vec3 v = vec3(1.);
-  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsTerminateOnFirstHitEXT | CARAS, CON_CORNEA ? 1u : TODO, o, 0., d, t);
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsTerminateOnFirstHitEXT | CARAS, MASCARA_SOMBRA, o, 0., d, t);
   while (rayQueryProceedEXT(q)) {
     // solo llegan aquí los objetos marcados como transparentes
     int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), k = rayQueryGetIntersectionPrimitiveIndexEXT(q, false);

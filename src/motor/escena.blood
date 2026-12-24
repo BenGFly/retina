@@ -183,6 +183,11 @@ pub struct Objeto {
     pub material: u32
     pub t: math.Transform = math.Transform.IDENTITY
     pub visible: bool = true
+    /// Con `false`, la cámara no la ve directamente. Sigue en los reflejos y a través de un cristal, da luz y tapa.
+    pub en_camara: bool = true
+    /// Con `false`, no tapa la luz directa. Los rebotes siguen chocando con ella. En un cristal, la luz directa se suma a la que lo
+    /// cruza, como en Cycles.
+    pub da_sombra: bool = true
     /// Postura: transformación de cada hueso respecto al reposo.
     pub huesos: Vec<math.Transform> = []
     /// Cuánto se aplica de cada expresión de la malla.

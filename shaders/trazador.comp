@@ -93,7 +93,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     g_dim = 1024u * (paso_n + 1u);   // cada choque usa siempre las mismas dimensiones, haga lo que haga el camino en los demás
     rayQueryEXT q; uint flags = CON_ALFA || CON_CORNEA_MIXTA ? 0u : gl_RayFlagsOpaqueEXT;
     // de los faroles ya se encarga luz_de_farol: aquí solo cuentan en los reflejos y a través de un cristal
-    uint ve = CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso && !(recto && reb == 0u) ? 0xFFu : TODO;
+    uint ve = recto && reb == 0u ? MASCARA_CAMARA : CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso ? 0xFFu : TODO;
     rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, ve, o, 0., d, 1e6);
     while (rayQueryProceedEXT(q)) {
       if (CON_ALFA || CON_CORNEA_MIXTA) {
@@ -334,7 +334,7 @@ bool ve_cristal(uvec2 px) {
     vec2 f = vec2(px) + .5 + (i == 0 ? vec2(0.) : (i == 1 ? 2. : -2.) * vec2(cos(g), sin(g)));
     vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
     float a = 2. * PI * u.y, r = sqrt(u.x) * T_.lente; vec3 w = r * (cos(a) * T_.cam_x + sin(a) * T_.cam_y), d = (T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z) * T_.foco - w;
-    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, TODO, T_.cam + w, 0., normalize(d), 1e6); while (rayQueryProceedEXT(q)) {}
+    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, 0., normalize(d), 1e6); while (rayQueryProceedEXT(q)) {}
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
     Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
     Mat m = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)] : I.material];

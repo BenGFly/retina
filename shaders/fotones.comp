@@ -174,6 +174,7 @@ void main() {
   vec3 o = p + margen * wi, d = -wi;
   rayQueryEXT sombra;
   uint flags = CON_ALFA ? 0u : gl_RayFlagsOpaqueEXT;
+  // No es un rayo de sombra: es el último tramo de un rebote que cruza el cristal. Choca también con lo que no da sombra.
   rayQueryInitializeEXT(sombra, accelerationStructureEXT(T_.acel), flags | gl_RayFlagsTerminateOnFirstHitEXT | CARAS, TODO, o, 0., wi, max(0., t - 3. * margen));
   while (rayQueryProceedEXT(sombra)) {
     if (CON_ALFA && cubre_foton(sombra)) rayQueryConfirmIntersectionEXT(sombra);

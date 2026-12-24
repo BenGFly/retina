@@ -9,7 +9,7 @@ const uint MAX_FAROLES_PIXEL = 12u;
 // Lo que llega de la luz a la lente. Tapa todo menos las llamas, igual que en el camino de la cámara.
 float llega(vec3 o, vec3 d, float t) {
   rayQueryEXT q; float v = 1.;
-  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsTerminateOnFirstHitEXT | CARAS, TODO, o, 0., d, t);
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsTerminateOnFirstHitEXT | CARAS, MASCARA_CAMARA, o, 0., d, t);
   while (rayQueryProceedEXT(q)) {
     int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), k = rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
     Inst I = Insts(T_.insts).d[i]; uint im = I.mats != 0ul ? Uints(I.mats).d[k] : I.material; Mat m = Mats(T_.mats).d[im];

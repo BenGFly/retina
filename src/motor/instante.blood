@@ -102,7 +102,7 @@ priv fn escribe_faroles(mut z: motor.nativo.Zona, e: Escena, mut inicio: Vec<i32
     for i in 0..e.objetos.len() {
         let o = e.objetos[i]
         let m = e.materiales[o.material.to_u64()]
-        if !m.farol || !o.visible || (n.to_u64() + 1) * 32 > z.tam { continue }
+        if !m.farol || !o.visible || !o.en_camara || (n.to_u64() + 1) * 32 > z.tam { continue }
         if m.usa_alfa() || m.con_texturas() || m.fino || m.llama || m.patron != .Liso || m.translucido > 0.0 || m.cristal > 0.0 { continue }
         let radio = o.t.x_axis.length()
         let lejos = o.t.translation.sub(c.ojo).dot(frente) - foco
@@ -321,6 +321,12 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
         let cornea = malla.mats == 0 && material.sin_sombra && material.cristal > 0.0
         let vista = if farol { 8u32 } else if cornea { 4u32 } else { 1u32 }
         let mascara: u32 = if !e.objetos[i].visible { 0 } else if farol { vista } else if cara.translucido || material.translucido > 0.0 { vista | 2 } else { vista }
+        // Los rayos secundarios siguen usando 1, 2, 4 y 8. Estos dos bits dicen
+        // qué ve la cámara y qué puede tapar una luz directa.
+        if mascara != 0 && !farol {
+            if e.objetos[i].en_camara { mascara = mascara | 16 }
+            if e.objetos[i].da_sombra && !cornea { mascara = mascara | 32 }
+        }
         zv.u32(i.to_u32() | (mascara << 24))
         let transparente = cara.transparente || material.transparente()
         // Los tubos de reserva se ven solo desde fuera. Un rayo que atraviesa

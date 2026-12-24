@@ -168,6 +168,7 @@ priv fn mallas_glb(mut w: std.json.Writer, mut b: BinGlb, e: Escena, a: AjustesG
     for i in 0..e.objetos.len() {
         let o = e.objetos[i]
         if !o.visible { continue }
+        if !o.en_camara || !o.da_sombra { avisa_glb(mut avisos, "Objects hidden only from the camera or only from shadows are exported as normal objects.") }
         if o.malla >= e.mallas.len() || o.material.to_u64() >= e.materiales.len() { fail ErrorGlb { que: "objeto $i con malla o material inexistente" } }
         let m = e.mallas[o.malla]
         let j: u64 = 0

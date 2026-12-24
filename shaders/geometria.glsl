@@ -41,6 +41,8 @@ const bool CON_FAROLES = (OPCIONES & 65536u) != 0u;   // luces lejanas que se bu
 const bool CON_MOV_CAM = (OPCIONES & 2097152u) != 0u; // interpolación continua de cámara dentro del obturador
 const int FAROL = -3;   // en Inst.luz
 const float FAROL_MAYOR = 4.;   // lo que se agranda, a igual luz total, para reflejos y cristales. Igual que en instante.blood
+// Lo que ve un rayo que sale de la cámara y lo que puede tapar una luz directa. Igual que en instante.blood
+const uint MASCARA_CAMARA = 16u, MASCARA_SOMBRA = 32u;
 const uint TODO = CON_FAROLES ? 0xF7u : 0xFFu;   // los faroles tienen su propia máscara (8)
 const uint CARAS = CON_TUBOS ? gl_RayFlagsCullBackFacingTrianglesEXT : 0u;
 bool g_detalle = false;  // Con EXACTO se conserva el relieve fino también en los rebotes.
