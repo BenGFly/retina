@@ -2,7 +2,7 @@
 namespace motor
 
 priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, hoja_color, rugosidad, metal, translucido, hoja, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, fino, llama, sin_sombra"
-priv const CAMPOS_OBJETO: str = "visible, material, mueve [x,y,z] en metros, gira [x,y,z] en grados, escala"
+priv const CAMPOS_OBJETO: str = "visible, en_camara, da_sombra, material, mueve [x,y,z] en metros, gira [x,y,z] en grados, escala"
 priv const CAMPOS_CAMARA: str = "ojo, mira, giro, fov, lente, foco"
 priv const CAMPOS_REVELADO: str = "exposicion, contraste, saturacion, resplandor, vineta, grano, tinte, fundido"
 priv const CAMPOS_CIELO: str = "cenit, horizonte, suelo, curva, estrellas, sol, luz_sol, radio_sol, sol_en_cristal"
@@ -131,7 +131,7 @@ priv fn mira(e: Escena, orden: std.json.Cursor) -> str fails { Queja, std.json.B
         let k = busca_nombre(e.nombres_objeto, e.objetos.len(), nombre)
         if k.len() == 0 { fail Queja { que: "no hay ningún objeto llamado «$nombre»" } }
         let o = e.objetos[k[0]]
-        return "{\"ok\":true,\"objeto\":{\"piezas\":${k.len()},\"material\":${cita(nombre_de(e.nombres_material, o.material.to_u64()))},\"visible\":${o.visible},\"sitio\":${tres(o.t.translation)},\"triangulos\":${e.mallas[o.malla].n_triangulos()}}}"
+        return "{\"ok\":true,\"objeto\":{\"piezas\":${k.len()},\"material\":${cita(nombre_de(e.nombres_material, o.material.to_u64()))},\"visible\":${o.visible},\"en_camara\":${o.en_camara},\"da_sombra\":${o.da_sombra},\"sitio\":${tres(o.t.translation)},\"triangulos\":${e.mallas[o.malla].n_triangulos()}}}"
     }
     let c = e.camara
     let v = e.revelado

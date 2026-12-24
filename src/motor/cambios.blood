@@ -10,12 +10,26 @@ priv struct Valor { x: f32, y: f32, z: f32, n: u32 }
 
 priv struct Retoque { donde: Donde, que: u64, campo: str, v: Valor }
 
+/// Lo que un retoque puede cambiar de un objeto.
+@derive(Copy)
+priv struct Puesto { t: math.Transform, material: u32, visible: bool, en_camara: bool, da_sombra: bool }
+
+priv fn puesto_de(o: Objeto) -> Puesto {
+    Puesto { t: o.t, material: o.material, visible: o.visible, en_camara: o.en_camara, da_sombra: o.da_sombra }
+}
+
+priv fn vuelve(mut o: Objeto, p: Puesto) {
+    o.t = p.t
+    o.material = p.material
+    o.visible = p.visible
+    o.en_camara = p.en_camara
+    o.da_sombra = p.da_sombra
+}
+
 /// Cómo estaba la escena antes de tocar nada. La animación no vuelve a escribir lo que no mueve.
 priv struct Original {
     materiales: Vec<Material>
-    sitios: Vec<math.Transform>
-    visibles: Vec<bool>
-    de_que: Vec<u32>
+    objetos: Vec<Puesto>
     camara: Camara
     revelado: Revelado
     cielo: Cielo
@@ -70,6 +84,8 @@ priv fn pon_objeto(mut o: Objeto, c: str, v: Valor) -> bool {
     if v.n != 1 { return false }
     if c == "escala" { o.t = o.t.mul(math.Transform.from_scale(math.Vec3.splat(v.x))); return true }
     if c == "visible" { o.visible = v.x != 0.0; return true }
+    if c == "en_camara" { o.en_camara = v.x != 0.0; return true }
+    if c == "da_sombra" { o.da_sombra = v.x != 0.0; return true }
     if c == "material" { o.material = v.x.to_u32(); return true }
     false
 }
@@ -140,22 +156,16 @@ priv fn aplica(mut e: Escena, r: Retoque) -> bool {
 }
 
 priv fn original(e: Escena) -> Original {
-    let sitios: Vec<math.Transform> = []
-    let visibles: Vec<bool> = []
-    let de_que: Vec<u32> = []
-    for o in e.objetos { sitios.push(o.t); visibles.push(o.visible); de_que.push(o.material) }
-    Original { materiales: e.materiales.clone(), sitios, visibles, de_que, camara: e.camara, revelado: e.revelado, cielo: e.cielo, bruma: e.bruma }
+    let objetos: Vec<Puesto> = []
+    for o in e.objetos { objetos.push(puesto_de(o)) }
+    Original { materiales: e.materiales.clone(), objetos, camara: e.camara, revelado: e.revelado, cielo: e.cielo, bruma: e.bruma }
 }
 
 /// Devuelve a como estaba lo que toca este retoque.
 priv fn repon(o: Original, mut e: Escena, r: Retoque) {
     match r.donde {
         .Material => { e.materiales[r.que] = o.materiales[r.que] }
-        .Objeto => {
-            e.objetos[r.que].t = o.sitios[r.que]
-            e.objetos[r.que].visible = o.visibles[r.que]
-            e.objetos[r.que].material = o.de_que[r.que]
-        }
+        .Objeto => { vuelve(mut e.objetos[r.que], o.objetos[r.que]) }
         .Camara => { e.camara = o.camara }
         .Revelado => { e.revelado = o.revelado }
         .Cielo => { e.cielo = o.cielo }
@@ -176,11 +186,7 @@ priv fn firma_de(cambios: Vec<Retoque>) -> u64 {
 
 priv fn restaura(o: Original, mut e: Escena) {
     for i in 0..o.materiales.len() { e.materiales[i] = o.materiales[i] }
-    for i in 0..o.sitios.len() {
-        e.objetos[i].t = o.sitios[i]
-        e.objetos[i].visible = o.visibles[i]
-        e.objetos[i].material = o.de_que[i]
-    }
+    for i in 0..o.objetos.len() { vuelve(mut e.objetos[i], o.objetos[i]) }
     e.camara = o.camara
     e.revelado = o.revelado
     e.cielo = o.cielo

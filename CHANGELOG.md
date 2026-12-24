@@ -16,7 +16,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Neighbour frames can be merged before denoising too (`previos`).
 - A light cache for rays that bounce on matte surfaces. It is an approximation. `cache: 0` turns it off.
 - Caustics through solid glass and water, with photons: `causticas: 163840`. Off by default.
-- An object can be hidden from the camera and still show in reflections and cast shadows (`en_camara: false`), or stop blocking direct light (`da_sombra: false`). Both are on by default and can change during the film.
+- An object can be hidden from the camera and still show in reflections and cast shadows (`en_camara: false`), or stop blocking direct light (`da_sombra: false`). Both are on by default and can change during the film, or in a live session.
 - `exacto: true` turns every approximation off.
 - GLB: lights and more materials are read, and a scene can be saved as GLB.
 - Compiled GPU programs are kept on disk, so a scene opens faster the second time. `RETINA_CACHE_TUBERIAS=0` turns it off.
