@@ -29,5 +29,8 @@ vec2 azar2() {
   return vec2(a01(owen(p.x, mezcla(s, 1u))), a01(owen(p.y, mezcla(s, 2u))));
 }
 float azar1() { uint s = mezcla(g_sem, g_dim++); return a01(owen(bitfieldReverse(owen(g_i, s)), mezcla(s, 1u))); }
+// Un número que ya ha servido para elegir el tramo [desde, hasta) vuelve a estar repartido entre 0 y 1 dentro de él. Elegir y
+// apuntar con el mismo número deja cada opción con sus muestras bien repartidas; con dos sorteos sueltos le toca un puñado al azar.
+float sobrante(float x, float desde, float hasta) { return clamp((x - desde) / max(hasta - desde, 1e-7), 0., .99999994); }
 // Sin repartir: para lo que se decide un número de veces que no se sabe de antemano
 float azar() { g_pcg = g_pcg * 747796405u + 2891336453u; uint w = ((g_pcg >> ((g_pcg >> 28) + 4u)) ^ g_pcg) * 277803737u; return a01((w >> 22) ^ w); }

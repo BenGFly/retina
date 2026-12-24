@@ -32,6 +32,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - With `detalle: 2` and 2–15 shutter steps, fast fur and moving parts can use more poses with the same rays. When fur triggers the change, it applies only around the moving fur. Set `entrelazar: false` to turn it off.
 - The limit for bright bounced light goes from 12 to 100, and bounces from 6 to 12. Reflections and light through glass are brighter, with some more grain of their own.
 - Better choice of lamps when there are many.
+- Glossy, varnished and layered surfaces have less noise with the same rays. With `exacto: true`, 7 to 8 % less error after denoising in the same time.
 - Smoke has less noise and is faster.
 - Denoiser guides take less time.
 - Textures are Vulkan images, filtered by the hardware.

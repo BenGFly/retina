@@ -103,6 +103,16 @@ Capas capas(Sup s, float co) {
   if (CON_TELA) { c.pelo = pelusa(s.tela, s.tela_rug, co); c.pt = lum(c.pelo.color); c.pt /= max(c.pt + c.pelo.resto * t, 1e-6); k = 1. - c.pt; }
   c.pc = k * wc / t; c.ps = k * ws / t; c.pd = k * wd / t; if (CON_HOJA) c.ph = k * wh / t; return c;
 }
+// Lo que sobra de `e` después de elegir capa con él. Los tramos van en el orden en que los lee el trazador. El difuso empieza en
+// `dentro`, porque lo de antes es la luz que entra en el material.
+float sobrante_capa(Capas c, float e, float dentro) {
+  float a = dentro, b = c.pd;
+  if (e >= b) { a = b; b += c.ph; }       // el otro lado de una lámina
+  if (e >= b) { a = b; b += c.ps; }       // reflejo
+  if (e >= b) { a = b; b = 1. - c.pt; }   // barniz
+  if (e >= b) { a = b; b = 1.; }          // pelusa
+  return sobrante(e, a, b);
+}
 // También lo usan la ruleta, las hojas y la dispersión bajo la piel.
 vec3 reflejo_base(Capas c, float co) {
   if (EXACTO && c.eta > 0.) return vec3(c.albedo);

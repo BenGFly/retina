@@ -265,10 +265,16 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     }
     if (++reb > T_.rebotes) break;
     { vec3 r = T * color; if (!sigue(T, max(r.x, max(r.y, r.z)), reb, L)) break; }
-    float e = azar1(), sorteo = azar1(); vec2 u = azar2(); vec3 il;
+    // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va
+    vec2 u = azar2(); vec3 il; float dentro = ps > 0. ? c.pd * pt : 0., e = u.x;
+    bool entra = e < dentro, sorteada = CON_GUIA && g_guia > 0. && u.y < g_guia;   // entra: en el material, y sale por otro sitio
+    if (entra) u.x = sobrante(e, 0., dentro);
+    else if (sorteada) { u.x = sobrante(e, dentro, 1.); e = mix(dentro, 1., azar1()); }   // la tabla ya da la dirección: la capa va aparte
+    else u.x = sobrante_capa(c, e, dentro);
+    if (CON_GUIA && g_guia > 0.) u.y = sorteada ? sobrante(u.y, 0., g_guia) : sobrante(u.y, g_guia, 1.);
     bool cruza = CON_HOJA && e >= c.pd && e < c.pd + c.ph;   // sigue por el otro lado de la lámina
     difuso = e < c.pd || cruza; if (CON_CACHE) abre = max(abre, difuso || (CON_TELA && e >= 1. - c.pt) ? 1. : min(2. * (e < c.pd + c.ph + c.ps ? c.a : c.ac), 1.));
-    if (e < c.pd && ps > 0. && azar1() < pt) {   // entra en el material y sale por otro sitio
+    if (entra) {
       float Fo = lum(reflejo_base(c, wl.z)), Fc = c.bz * schlick(vec3(.04), wl.z).x; T *= (1. - Fo) * (1. - Fc) * ps / (c.pd * pt); if (CON_TELA) T *= c.pelo.resto;
       vec3 p = g.p, n1 = ng, n2 = s.n; if (!paseo(p, n1, n2, T, s.base, s.radio, EXACTO || visto)) break;
       mat3 B2 = base(n2); if (CON_GUIA) g_luces = de_zona; dl = directa(p, n1, B2, n2, c, 1, 0., 0.) * T; L += recorta(dl, 1u); if (CON_GUIA) g_luces = false;
@@ -276,11 +282,10 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
         L += recorta(T * recoge_fotones(g_celda_salida, n1, B2, n2, c, 0., reb - 1u, true), 1u);
         caustica = 1u;
       }
-      d = CON_GUIA && g_guia > 0. && sorteo < g_guia ? toma_guia(Guia(g_tabla), u) : B2 * coseno(u);
+      d = sorteada ? toma_guia(Guia(g_tabla), u) : B2 * coseno(u);
       float cs = dot(n2, d) / PI; if (cs <= 0. || dot(d, n1) <= 0.) break; o = aparta(p, n1); ori = o; pdf = cs;
       if (CON_GUIA && con_tabla) { mira_guia(lum(L), d, cs, 1., c.pd * pt); pdf = con_guia(cs, d, 1.); T *= cs / pdf; }
     } else {
-      bool sorteada = CON_GUIA && g_guia > 0. && sorteo < g_guia;
       if (sorteada) { d = toma_guia(Guia(g_tabla), u); il = d * B; cruza = CON_HOJA && c.ph > 0. && il.z < 0.; if (il.z <= 0. && !cruza) break; }
       else if (cruza) { il = coseno(u); il.z = -il.z; }
       else if (e < c.pd) il = coseno(u);
