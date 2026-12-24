@@ -1,0 +1,121 @@
+// Fallos fingidos de Vulkan, solo para motor.comprueba_cierre. Cambian una función del controlador por otra del sistema que
+// no toca nada y devuelve siempre algo distinto de cero. Así se prueba el código de verdad, sin nada añadido.
+namespace motor.gpu
+
+@derive(Copy)
+priv struct Sistema {
+    falla: u64
+    pon_variable: u64
+    /// Solo en Windows.
+    memoria: u64
+}
+
+priv fn sistema() -> Sistema needs { motor.nativo.Win } {
+    if WINDOWS {
+        let k = motor.nativo.Win.carga_dll(c"kernel32.dll")
+        Sistema { falla: motor.nativo.Win.busca(k, c"GetCurrentProcess"), pon_variable: motor.nativo.Win.busca(k, c"SetEnvironmentVariableA"), memoria: motor.nativo.Win.busca(k, c"K32GetProcessMemoryInfo") }
+    } else {
+        let c = motor.nativo.Win.carga_dll(c"libc.so.6")
+        Sistema { falla: motor.nativo.Win.busca(c, c"getpid"), pon_variable: motor.nativo.Win.busca(c, c"setenv"), memoria: 0 }
+    }
+}
+
+/// Desde ahora las esperas fallan sin haber esperado. Devuelve la función verdadera, para `repara_espera`.
+pub fn Gpu.finge_espera(mut g: Gpu) -> u64 needs { motor.nativo.Win } {
+    let buena = g.f.espera_valla
+    g.f.espera_valla = sistema().falla
+    buena
+}
+
+pub fn Gpu.repara_espera(mut g: Gpu, buena: u64) { g.f.espera_valla = buena }
+
+/// Interrumpe la apertura en cada cosa que crea. La validación de Vulkan avisa si queda algo al cerrar el dispositivo.
+pub fn prueba_apertura() -> bool needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let falla = sistema().falla
+    for i in 0..5u32 {
+        let g = abre_dispositivo(true, false, .Automatico)?
+        match i {
+            0 => { g.f.crea_deposito = falla }
+            1 => { g.f.reparte_ordenes = falla }
+            2 => { g.f.crea_valla = falla }
+            3 => { g.f.crea_trazado = falla }
+            _ => { g.f.crea_relojes = falla }
+        }
+        let fallo = try { con_ordenes(move g)?.cierra(); false } catch { Error { .. } => true }
+        if !fallo { return false }
+    }
+    true
+}
+
+/// Una espera que falla con la gráfica trabajando. Quien recibe el error suelta el búfer en el acto y sigue usando la gráfica.
+pub fn prueba_espera() -> bool needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let g = Gpu.abre(true)?
+    defer g.cierra()
+    let tam = 134_217_728u64
+    let bien = true
+    for ranura in 0..2u64 {
+        g.usa_ranura(ranura)
+        let b = g.bufer(tam, .Grafica)?
+        g.empieza()?
+        for i in 0..100u32 { g.rellena(b, 0, tam, i) }
+        g.lanza()?
+        let buena = g.finge_espera()
+        let fallo = try { let _ = g.espera()?; false } catch { Error { donde, .. } => donde == "vkWaitForFences" }
+        g.suelta(b)
+        g.repara_espera(buena)
+        if !fallo { bien = false }
+    }
+    // Si la gráfica se ha perdido no se la puede esperar, y si la espera falla el aviso sigue siendo el primero.
+    let quieta = g.f.cola_quieta
+    g.f.cola_quieta = 0
+    if (try { g.mira_cola("vkQueueSubmit", PERDIDA)?; 0 } catch { Error { codigo, .. } => codigo }) != PERDIDA { bien = false }
+    g.f.cola_quieta = sistema().falla
+    if (try { g.mira_cola("vkWaitForFences", 2)?; 0 } catch { Error { codigo, .. } => codigo }) != 2 { bien = false }
+    g.f.cola_quieta = quieta
+    // Las dos ranuras tienen que servir otra vez
+    let c = g.bufer(1024, .Lectura)?
+    for ranura in 0..2u64 {
+        g.usa_ranura(ranura)
+        g.empieza()?
+        g.rellena(c, 0, 1024, 77 + ranura.to_u32())
+        g.lanza()?
+        let _ = g.espera()?
+        if motor.nativo.lee_u32(c.mapa + 1020) != 77 + ranura.to_u32() { bien = false }
+    }
+    bien
+}
+
+/// MiB del proceso que no son de ningún archivo. En Linux, todo lo que tiene reservado.
+priv fn memoria(s: Sistema) -> u64 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } {
+    if WINDOWS {
+        let z = motor.nativo.Zona.nueva(4096)
+        defer z.cierra()
+        let p = z.ceros(80)
+        // PROCESS_MEMORY_COUNTERS_EX. El último campo es PrivateUsage.
+        let _ = motor.nativo.Llama.a3(s.memoria, 0xffff_ffff_ffff_ffff, p, 80)
+        motor.nativo.lee_u64(p + 72) >> 20
+    } else {
+        let t = std.sys.Fs.read_text("/proc/self/statm") catch { _ => "" }
+        for paginas in t.split(" ") { return (std.num.parse_u64(paginas) ?? 0) >> 8 }
+        0
+    }
+}
+
+/// Pide la validación donde no está, como en un equipo sin el SDK de Vulkan. Ni un intento tras otro puede gastar memoria.
+/// Va la última: el proceso se queda sin validación.
+pub fn prueba_sin_capa() -> (bool, u64) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } {
+    let s = sistema()
+    let z = motor.nativo.Zona.nueva(4096)
+    let _ = motor.nativo.Llama.a3(s.pon_variable, z.texto("VK_LAYER_PATH"), z.texto("shaders"), 1)
+    z.cierra()
+    let bien = true
+    let antes = 0u64
+    for i in 0..33u32 {
+        let codigo = try { Gpu.abre(true)?.cierra(); 0 } catch { Error { codigo, .. } => codigo }
+        if codigo != -6 { bien = false }
+        if i == 0 { antes = memoria(s) }
+    }
+    let ahora = memoria(s)
+    let crece = if ahora > antes { ahora - antes } else { 0 }
+    (bien && antes > 0 && crece < 32, crece)
+}

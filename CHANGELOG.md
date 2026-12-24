@@ -42,7 +42,8 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 ### Fixed
 
 - Neighbouring frames could leave a faint trace of fur on the background after the fur moved away.
-- A program that opened several renders kept the GPU memory of every one. Write `defer r.cierra()` after `Render.nuevo` to give it back. A scene that fails to load no longer keeps anything.
+- A program that opened several renders kept the GPU memory of every one. Write `defer r.cierra()` after `Render.nuevo` to give it back. If the graphics card cannot be opened or the scene fails to load, nothing is kept.
+- After waiting 20 seconds for the graphics card, Retina gave up and could free memory the card was still using. Now it lets the card finish before reporting the error, and the same render can try the frame again.
 - The sun of a sky photo was lost.
 - Bright dots next to lamps in view, left by merging neighbour frames before denoising.
 - A live session (`herramientas/retina.mjs`) opened from a working copy inside another Retina folder takes turns on the graphics card with everything else there, and finds its tools. It used to look only in its own folder.

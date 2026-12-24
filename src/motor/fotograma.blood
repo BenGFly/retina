@@ -69,6 +69,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let comienzo = cam_prev
     let retirados = 0u32
     let vecinas = 0u32
+    // Si algo falla, para volver a intentarlo las dos subidas deben seguir separadas.
+    errdefer {
+        r.subida = subidas[0]
+        r.g.usa_ranura(0)
+    }
     for envio in 0..total {
         let trozo = envio / turnos
         let fuera = envio % turnos == fases
@@ -100,14 +105,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         pose(t, mut e)
         // Cada subpíxel sigue recibiendo un turno por trozo, con la misma semilla y el mismo peso.
         luces = escribe_instante(mut r, e, semilla_de(r.a, n), trozo, t, cam_mov) catch { err => {
-            // Si se corrige la escena y se vuelve a intentar, las dos subidas
-            // deben seguir separadas y el envío anterior ha de estar retirado.
-            r.subida = subidas[0]
+            // Si se corrige la escena y se vuelve a intentar, el envío anterior ha de estar retirado.
             if envio > retirados {
                 r.g.usa_ranura(retirados.to_u64())
                 let _ = r.g.espera()?
             }
-            r.g.usa_ranura(0)
             fail err
         } }
         if archiva { suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces) }

@@ -78,7 +78,7 @@ The engine is split so several agents can work on it without touching the same f
 
 | What | Where |
 |---|---|
-| Vulkan device | `gpu` (opening), `cierre` (closing: whatever is created must be noted there), `equipo` (capabilities, which tracer to use), `vk_funciones`, `vk_const` (generated), `nativo` |
+| Vulkan device | `gpu` (opening), `cierre` (closing: note there whatever you create, right after creating it), `simula_fallos` (fakes Vulkan errors, only for `comprueba_cierre`), `equipo` (capabilities, which tracer to use), `vk_funciones`, `vk_const` (generated), `nativo` |
 | GPU memory and work | `bufer`, `cola`, `tuberias` (programs), `acel` (acceleration structures), `gpu_rayos` (ray tracing pipeline) |
 | Scene, as a film sees it | `escena`, `formas` |
 | From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `crudos` |

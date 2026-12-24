@@ -30,19 +30,20 @@ pub struct Gpu {
     /// La instancia de Vulkan y la función que la cierra.
     inst: u64
     suelta_inst: u64
+    familia: u32
     /// Lo que sigue creado, en orden (cierre.blood).
     vivos: Vec<Vivo> = []
     /// Un campo que no se puede copiar: así el compilador rechaza `r.clone()` y nadie cierra dos veces lo mismo.
     unica: std.cell.Cell<u8>
     cola: u64
-    orden: u64
-    valla: u64
-    ordenes: [u64; 2]
-    vallas: [u64; 2]
+    orden: u64 = 0
+    valla: u64 = 0
+    ordenes: [u64; 2] = [0, 0]
+    vallas: [u64; 2] = [0, 0]
     ranura: u64 = 0
-    trazado: u64
+    trazado: u64 = 0
     cache_tub: u64 = 0
-    relojes: u64
+    relojes: u64 = 0
     ns_por_tic: f32
     tipos: Vec<u32>
     f: Funciones
@@ -86,7 +87,21 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
 
 pub fn Gpu.abre_con_camino(validar: bool, curvas: bool, pedido: Camino) -> Gpu
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    con_ordenes(abre_dispositivo(validar, curvas, pedido)?)?
+}
+
+/// Añade a un dispositivo recién abierto lo que necesita para trabajar. Si algo falla, lo cierra entero.
+fn con_ordenes(move g: Gpu) -> Gpu needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    errdefer Gpu.cierra(move g)
+    g.prepara_ordenes()?
+    g
+}
+
+/// El dispositivo y sus funciones, todavía sin órdenes, vallas ni relojes.
+fn abre_dispositivo(validar: bool, curvas: bool, pedido: Camino) -> Gpu
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let z = motor.nativo.Zona.nueva(4_194_304)
+    errdefer z.cierra()
     let dll = motor.nativo.Win.carga_dll(if WINDOWS { c"vulkan-1.dll" } else { c"libvulkan.so.1" })
     if dll == 0 { fail Error { donde: "no hay una gráfica con Vulkan", codigo: 0 } }
     let gipa = motor.nativo.Win.busca(dll, c"vkGetInstanceProcAddr")
@@ -236,9 +251,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     z.u64(0)
     assert z.alinea(8) - cd == motor.vk.TAM_DeviceCreateInfo
     let crea_disp = coge(gipa, inst, "vkCreateDevice", mut z)?
+    let suelta_disp = coge(gipa, inst, "vkDestroyDevice", mut z)?
     mira("vkCreateDevice", motor.nativo.Llama.a4(crea_disp, fis, cd, 0, sal))?
     let disp = motor.nativo.lee_u64(sal)
-    let suelta_disp = coge(gipa, inst, "vkDestroyDevice", mut z)?
     errdefer suelta_raiz(suelta_disp, disp)
 
     let g = coge(gipa, inst, "vkGetDeviceProcAddr", mut z)?
@@ -287,6 +302,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         marca_reloj: coge(g, disp, "vkCmdWriteTimestamp", mut z)?
         lee_relojes: coge(g, disp, "vkGetQueryPoolResults", mut z)?
         quieta: coge(g, disp, "vkDeviceWaitIdle", mut z)?
+        cola_quieta: coge(g, disp, "vkQueueWaitIdle", mut z)?
         suelta_disp
         suelta_deposito: coge(g, disp, "vkDestroyCommandPool", mut z)?
         suelta_valla: coge(g, disp, "vkDestroyFence", mut z)?
@@ -296,46 +312,6 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
 
     let _ = motor.nativo.Llama.a4(f.cola_de, disp, familia.to_u64(), 0, sal)
     let cola = motor.nativo.lee_u64(sal)
-    let cp = z.st(motor.vk.ST_COMMAND_POOL_CREATE_INFO, 0)
-    z.u32(motor.vk.COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
-    z.u32(familia)
-    mira("vkCreateCommandPool", motor.nativo.Llama.a4(f.crea_deposito, disp, cp, 0, sal))?
-    let deposito = motor.nativo.lee_u64(sal)
-    let ca = z.st(motor.vk.ST_COMMAND_BUFFER_ALLOCATE_INFO, 0)
-    z.u64(deposito)
-    z.u32(0)
-    z.u32(2)
-    let sal2 = z.ceros(16)
-    mira("vkAllocateCommandBuffers", motor.nativo.Llama.a3(f.reparte_ordenes, disp, ca, sal2))?
-    let ordenes: [u64; 2] = [motor.nativo.lee_u64(sal2), motor.nativo.lee_u64(sal2 + 8)]
-    let cv = z.st(motor.vk.ST_FENCE_CREATE_INFO, 0)
-    z.u32(0)
-    mira("vkCreateFence", motor.nativo.Llama.a4(f.crea_valla, disp, cv, 0, sal))?
-    let v0 = motor.nativo.lee_u64(sal)
-    mira("vkCreateFence", motor.nativo.Llama.a4(f.crea_valla, disp, cv, 0, sal))?
-    let v1 = motor.nativo.lee_u64(sal)
-    let vallas: [u64; 2] = [v0, v1]
-
-    // Todos los shaders comparten trazado: 128 bytes empujados, sin descriptores.
-    let rango = z.alinea(4)
-    z.u32(etapas_de(equipo.camino))
-    z.u32(0)
-    z.u32(128)
-    let cl = z.st(motor.vk.ST_PIPELINE_LAYOUT_CREATE_INFO, 0)
-    z.u32(0)
-    z.u32(0)
-    z.u64(0)
-    z.u32(1)
-    z.u64(rango)
-    mira("vkCreatePipelineLayout", motor.nativo.Llama.a4(f.crea_trazado, disp, cl, 0, sal))?
-    let trazado = motor.nativo.lee_u64(sal)
-    let qr = z.st(motor.vk.ST_QUERY_POOL_CREATE_INFO, 0)
-    z.u32(0)
-    z.u32(motor.vk.QUERY_TYPE_TIMESTAMP)
-    z.u32(16)
-    z.u32(0)
-    mira("vkCreateQueryPool", motor.nativo.Llama.a4(f.crea_relojes, disp, qr, 0, sal))?
-    let relojes = motor.nativo.lee_u64(sal)
     let rayos = if trazador_rayos {
         FuncionesRayos {
             equipo
@@ -346,9 +322,5 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         }
     } else { FuncionesRayos {} }
     z.vacia()
-    let vivos: Vec<Vivo> = []
-    for par in [(f.suelta_deposito, deposito), (f.suelta_valla, v0), (f.suelta_valla, v1), (f.suelta_trazado, trazado), (f.suelta_relojes, relojes)] {
-        vivos.push(Vivo { suelta: par.0, id: par.1, de_vulkan: true })
-    }
-    Gpu { nombre, identidad, barridas, camino: equipo.camino, rayos, disp, inst, suelta_inst, vivos, unica: std.cell.Cell.new(0u8), cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
+    Gpu { nombre, identidad, barridas, camino: equipo.camino, rayos, disp, inst, suelta_inst, familia, unica: std.cell.Cell.new(0u8), cola, ns_por_tic: periodo, tipos, f, z }
 }

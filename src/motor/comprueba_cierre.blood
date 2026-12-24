@@ -52,6 +52,22 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     imagen
 }
 
+/// Una espera agotada a mitad del fotograma, con dos envíos en marcha. El mismo render tiene que servir para repetirlo.
+priv fn espera_cortada(a: motor.Ajustes, spv: motor.Shaders) -> bool
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { motor.gpu.Error } {
+    let buena = una(a, spv, mut 0u64)?
+    let e = escena()
+    let r = motor.Render.nuevo(a, e, spv)?
+    defer r.cierra()
+    let espera = r.g.finge_espera()
+    let fallo = try { let _ = r.fotograma(mut e, 3, { _, mut _ => })?; false } catch { motor.gpu.Error { donde, .. } => donde == "vkWaitForFences" }
+    r.g.repara_espera(espera)
+    // Cada envío escribe en su propia subida. Si fuera la misma, un trozo pisaría los datos del otro.
+    let separadas = r.subida.id != r.subida2.id
+    let _ = r.fotograma(mut e, 3, { _, mut _ => })?
+    fallo && separadas && r.imagen == buena
+}
+
 priv fn pruebas() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let args = std.os.args()
@@ -81,6 +97,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let falla = try { let _ = una(motor.Ajustes { causticas: 5000000, ..base }, spv, mut 0u64)?; false } catch { motor.gpu.Error { .. } => true }
     if !falla { mal += 1 }
     std.sys.Stdio.write_out("${if falla { "bien" } else { "MAL" }} una escena que no se puede cargar\n")?
+    if !base.validar { return mal }
+    let corta = espera_cortada(motor.Ajustes { trozos: 8, ..base }, spv)?
+    if !corta { mal += 1 }
+    std.sys.Stdio.write_out("${if corta { "bien" } else { "MAL" }} un fotograma con una espera agotada, y otra vez el mismo\n")?
+    let abre = motor.gpu.prueba_apertura()?
+    if !abre { mal += 1 }
+    std.sys.Stdio.write_out("${if abre { "bien" } else { "MAL" }} cinco aperturas que se quedan a medias\n")?
+    let espera = motor.gpu.prueba_espera()?
+    if !espera { mal += 1 }
+    std.sys.Stdio.write_out("${if espera { "bien" } else { "MAL" }} soltar memoria después de una espera agotada\n")?
+    let (sin_capa, crece) = motor.gpu.prueba_sin_capa()
+    if !sin_capa { mal += 1 }
+    std.sys.Stdio.write_out("${if sin_capa { "bien" } else { "MAL" }} 33 aperturas sin la capa de validación, $crece MiB más\n")?
     mal
 }
 
