@@ -27,15 +27,17 @@ import { camino_es, es_ingles, orden_es, respuesta_en, valor_es } from './ingles
 
 const raiz = resolve(dirname(fileURLToPath(import.meta.url)), '..'), sitio = join(raiz, 'salida', 'abiertos'), OCIO = 10 * 60e3
 const ficha = s => join(sitio, `${s}.json`), acaba = (o, c = o.ok ? 0 : 1) => { if (ingles) o = respuesta_en(typeof o === 'string' ? JSON.parse(o) : o); console.log(typeof o === 'string' ? o : JSON.stringify(o)); process.exit(c) }
+// Lo mismo que `entorno.ps1`: una rama de trabajo usa las herramientas del Retina que la contiene, y su mismo turno de gráfica
+const sube = d => existsSync(join(d, '.tools', 'blood')) ? d : dirname(d) === d ? raiz : sube(dirname(d)), comun = sube(raiz)
 let ingles = false   // la orden ha llegado en inglés: se contesta igual
 const tubo = s => process.platform === 'win32' ? `\\\\.\\pipe\\retina-${s}` : join(sitio, `${s}.sock`)
 // Lo mismo que en gpu.ps1: el archivo lleva desde qué hora no se puede usar esta gráfica
-const ocupado = () => { const f = join(raiz, 'salida', 'pc_ocupado.txt'); return existsSync(f) && Date.now() >= new Date(readFileSync(f, 'utf8').split('\n')[0].trim()).getTime() }
+const ocupado = () => { const f = join(comun, 'salida', 'pc_ocupado.txt'); return existsSync(f) && Date.now() >= new Date(readFileSync(f, 'utf8').split('\n')[0].trim()).getTime() }
 const valor = v => { try { return JSON.parse(v) } catch { return v } }
 
-// Lo mismo que `entorno.ps1`: las bibliotecas viven en .tools
+// Las bibliotecas viven en .tools
 function entorno() {
-  const e = { ...process.env, RETINA_TURNO: process.env.RETINA_TURNO ?? join(raiz, 'salida', 'gpu.turno') }, t = join(raiz, '.tools')
+  const e = { ...process.env, RETINA_TURNO: process.env.RETINA_TURNO ?? join(comun, 'salida', 'gpu.turno') }, t = join(comun, '.tools')
   if (process.platform === 'win32') { const k = Object.keys(e).find(k => k.toUpperCase() === 'PATH') ?? 'PATH'; e[k] = `${join(t, 'oidn', 'bin')};${e[k]}`; e.VK_LAYER_PATH = join(t, 'vksdk', 'Bin') }
   return e
 }
@@ -91,7 +93,8 @@ async function manda() {
     if (existsSync(ficha(sesion))) { try { await pide(sesion, '{"orden":"mira"}'); acaba({ ...JSON.parse(readFileSync(ficha(sesion))).listo, ya_estaba: true }) } catch { rmSync(ficha(sesion), { force: true }) } }
     const carpeta = resolve(o.en ?? raiz), exe = resolve(o.exe ?? join(carpeta, 'salida', `cortos.${corto}${process.platform === 'win32' ? '.exe' : ''}`))
     if (!existsSync(exe)) acaba({ ok: false, error: `no está ${exe}: compílalo con ./c.ps1 cortos.${corto}.main` })
-    mkdirSync(sitio, { recursive: true }); const diario = join(sitio, `${sesion}.log`), f = openSync(diario, 'w')
+    // Sin la carpeta del turno, el motor esperaría media hora a que la gráfica quedara libre
+    mkdirSync(join(comun, 'salida'), { recursive: true }); mkdirSync(sitio, { recursive: true }); const diario = join(sitio, `${sesion}.log`), f = openSync(diario, 'w')
     const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '_sirve', sesion, carpeta, exe, 'abierta', ...(o.ancho ? [String(o.ancho)] : []), ...sueltos.slice(1)], { detached: true, stdio: ['ignore', f, f], windowsHide: true })
     let muerto = false; p.on('exit', () => { muerto = true }); p.unref()
     while (!existsSync(ficha(sesion)) && !muerto) await new Promise(r => setTimeout(r, 50))

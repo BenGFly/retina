@@ -37,5 +37,6 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 - The sun of a sky photo was lost.
 - Bright dots next to lamps in view, left by merging neighbour frames before denoising.
+- A live session (`herramientas/retina.mjs`) opened from a working copy inside another Retina folder takes turns on the graphics card with everything else there, and finds its tools. It used to look only in its own folder.
 
 [Unreleased]: https://github.com/BenGFly/retina/compare/3a0cee8...main
