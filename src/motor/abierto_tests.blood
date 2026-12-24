@@ -80,12 +80,49 @@ test "lo guardado con una semilla no vale para otra" {
     let escenas: [u64; 3] = [0, firma_de(cambios_de(mut e, "{\"cielo\":{\"curva\":0.8}}")?), 1u64 << 32]
     let vistas: Vec<u64> = []
     for f in escenas {
-        for s in [0u32, 1, 2, 65535] { vistas.push(con_semilla(f, Ajustes { semilla: s })) }
+        for s in SEMILLAS { vistas.push(con_semilla(f, Ajustes { semilla: s })) }
         vistas.push(con_semilla(f, Ajustes { semilla_fija: true }))
         // con la semilla fija no cuenta cuál sea: la imagen es la misma
-        assert con_semilla(f, Ajustes { semilla_fija: true, semilla: 7 }) == con_semilla(f, Ajustes { semilla_fija: true })
+        for s in SEMILLAS { assert con_semilla(f, Ajustes { semilla_fija: true, semilla: s }) == con_semilla(f, Ajustes { semilla_fija: true }) }
+        // las de siempre conservan su firma
+        for s in [0u32, 1, 2, 24637, 65535] { assert con_semilla(f, Ajustes { semilla: s }) == f ^ (s.to_u64() << 33) }
+        assert con_semilla(f, Ajustes { semilla_fija: true }) == f ^ (65536u64 << 33)
     }
     for i in 0..vistas.len() { for j in 0..i { assert vistas[i] != vistas[j] } }
+}
+
+/// Las pequeñas, las primeras que no caben en 16 bits, parejas que solo se distinguen por arriba y las de más valor.
+priv const SEMILLAS: [u32; 14] = [0, 1, 2, 24637, 65535, 65536, 65537, 90173, 131072, 0x4000_0000, 0x4000_0001, 0x8000_0001, 0xC000_0000, 0xFFFF_FFFF]
+
+test "las semillas pequeñas dan los números de siempre y las grandes no se caen ni se repiten" {
+    for n in [0u32, 1, 2, 240, 65535] {
+        for s in [0u32, 1, 2, 24637, 65535] { assert semilla_de(Ajustes { semilla: s }, n) == n + s * 65536 }
+    }
+    assert semilla_de(Ajustes { semilla: 65535 }, 65536) == 0
+    for n in [0u32, 1, 240, 65535, 65536, 10_000_000, 0xFFFF_FFFF] {
+        for i in 0..SEMILLAS.len() {
+            let a = Ajustes { semilla: SEMILLAS[i] }
+            for j in 0..i { assert semilla_de(a, n) != semilla_de(Ajustes { semilla: SEMILLAS[j] }, n) }
+            assert semilla_de(Ajustes { semilla_fija: true, ..a }, n) == 0
+        }
+    }
+    // ninguna mitad alta deja una semilla grande a un paso de la pequeña que acaba igual
+    for alta in 1u32..65536 {
+        let v = semilla_de(Ajustes { semilla: alta << 16 | 7 }, 1)
+        assert v >> 16 != 7 && (v & 65535) == (1 + alta) & 65535
+    }
+}
+
+test "una orden no admite cifras que no caben" {
+    let lee = "{\"n\":5000000000,\"muestras\":4294967295,\"instantes\":4294967297}"
+    let bytes = std.bytes.of_str(lee)
+    let orden = std.json.Cursor.new(bytes.view_of())
+    for (nombre, maximo) in [("n", ULTIMO), ("instantes", 0xFFFF_FFFFu32)] {
+        let queja = try { let _ = cifra(orden, nombre, 0, maximo)?; "" } catch { Queja { que } => que, std.json.Bad { .. } => "" }
+        assert queja == "«$nombre» no puede pasar de $maximo"
+    }
+    assert cifra(orden, "muestras", 4, 0xFFFF_FFFF)? == 4294967295
+    assert cifra(orden, "cristal", 4, 0xFFFF_FFFF)? == 4
 }
 
 test "la caja de una pieza cae donde se ve" {

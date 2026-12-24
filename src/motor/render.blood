@@ -80,8 +80,23 @@ pub struct Ajustes {
     pub validar: bool = false
     /// Solo para pruebas: todos los fotogramas con los mismos números al azar.
     pub semilla_fija: bool = false
-    /// Solo para pruebas: otros números al azar para los mismos fotogramas.
+    /// Solo para pruebas: otros números al azar para los mismos fotogramas. Vale cualquiera de 32 bits.
     pub semilla: u32 = 0
+}
+
+/// El trazador numera con 32 bits todas las muestras de un píxel, también las de más que dan `cristal` y `reparto`.
+priv fn caben_muestras(a: Ajustes) -> bool {
+    let juntas = a.trozos.to_u64() * a.muestras.to_u64()
+    juntas <= 0xFFFF_FFFF && juntas * std.num.max(std.num.max(a.cristal, a.reparto), 1).to_u64() <= 0xFFFF_FFFF
+}
+
+test "las muestras de un píxel se cuentan sin pasar de 32 bits" {
+    assert caben_muestras(Ajustes {})
+    assert caben_muestras(Ajustes { trozos: 65536, muestras: 65535 })
+    assert !caben_muestras(Ajustes { trozos: 65536, muestras: 65536 })
+    assert !caben_muestras(Ajustes { trozos: 65536, muestras: 4096, cristal: 16 })
+    assert !caben_muestras(Ajustes { trozos: 65536, muestras: 4096, reparto: 16 })
+    assert !caben_muestras(Ajustes { trozos: 0xFFFF_FFFF, muestras: 0xFFFF_FFFF, cristal: 0xFFFF_FFFF })
 }
 
 priv fn previos_de(a: Ajustes) -> u32 {

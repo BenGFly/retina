@@ -97,13 +97,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     let detalle = numero(args, 7, 1)
     let reparto = numero(args, 8, 1)
     let fallo = if args.len() > 9 { std.num.parse_f32(args[9]) ?? -1.0 } else { 0.03 }
-    let semilla = std.num.parse_u64(std.sys.Env.var("RUIDOS_SEMILLA") ?? "0") ?? 65536
+    let semilla = std.num.parse_u64(std.sys.Env.var("RUIDOS_SEMILLA") ?? "0") ?? 4294967296
     let crudo = (std.sys.Env.var("RUIDOS_CRUDO") ?? "0") != "0"
     let sin_tope = (std.sys.Env.var("RUIDOS_SIN_TOPE") ?? "0") != "0"
     if fotos.len() == 0 || ancho < 32 || ancho > 8192 || instantes < 1 || instantes > 4096 ||
         muestras < 1 || muestras > 65536 || vecinos > 4 || detalle < 1 || detalle > 4 || reparto < 1 ||
-        reparto > 16 || !(fallo > 0.0 && fallo <= 1.0) || semilla > 65535 {
-        std.sys.Stdio.eprintln("Tramos de 0 a 6, ancho 32–8192, instantes 1–4096, muestras 1–65536, vecinos 0–4, detalle 1–4, reparto 1–16, fallo entre 0 y 1, semilla 0–65535.")
+        reparto > 16 || !(fallo > 0.0 && fallo <= 1.0) || semilla > 4294967295 {
+        std.sys.Stdio.eprintln("Tramos de 0 a 6, ancho 32–8192, instantes 1–4096, muestras 1–65536, vecinos 0–4, detalle 1–4, reparto 1–16, fallo entre 0 y 1, semilla 0–4294967295.")
         return 2
     }
     let serie = motor.Ajustes {}

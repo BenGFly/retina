@@ -26,9 +26,12 @@ priv enum Que { Todo, Nada, Trozo(Caja), Nuevo(Caja) }
 priv const APOYO: u32 = 2
 
 /// La firma de la escena junto con la semilla: con otra semilla sale otro ruido y lo guardado no vale.
-/// `firma_de` ocupa 33 bits y de la semilla solo cuentan 16 (`semilla_de`).
+/// De abajo arriba: 33 bits de `firma_de`, los 16 bajos de la semilla, uno para `semilla_fija` y 14 de los altos. Los dos que
+/// no caben van sobre el principio de la firma. Con la misma escena, dos semillas nunca dan la misma.
 priv fn con_semilla(firma: u64, a: Ajustes) -> u64 {
-    firma ^ ((if a.semilla_fija { 65536u64 } else { a.semilla.to_u64() & 65535 }) << 33)
+    if a.semilla_fija { return firma ^ (1u64 << 49) }
+    let s = a.semilla.to_u64()
+    firma ^ ((s & 65535) << 33) ^ ((s >> 16) << 50) ^ (s >> 30)
 }
 
 /// Olvida lo ya limpiado si es de otra semilla y devuelve la firma con la que se guarda lo que se trace ahora.

@@ -258,6 +258,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
     let detalle = std.num.clamp(pide.detalle, 1, 4)
     let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, previos: previos_de(pide), ..pide }
+    if !caben_muestras(a) { fail motor.gpu.Error { donde: "demasiadas muestras por píxel. Baja `trozos`, `muestras`, `cristal` o `reparto`", codigo: 0 } }
     let avisos: Vec<str> = []
     if aviso_de_angulo(e.camara.fov) is .Some(s) { avisos.push(s) }
     let opciones = funciones(e)

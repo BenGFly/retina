@@ -37,6 +37,8 @@ const ERRORES = [
   [/^«(.+)» no sale en el fotograma (\d+)$/, (_, q, n) => `"${palabra(q)}" is not visible in frame ${n}`],
   [/^«(.+)» no admite «(.+)»$/, (_, c, n) => `"${palabra(c)}" does not accept "${palabra(n)}"`],
   [/^«(.+)» espera (.+)$/, (_, c) => `"${palabra(c)}" takes one number, three numbers or true/false`],
+  [/^«(.+)» no puede pasar de (\d+)$/, (_, c, m) => `"${c === 'cristal' ? 'glass_samples' : palabra(c)}" cannot be more than ${m}`],
+  [/^demasiadas muestras por píxel.*$/, () => 'too many samples per pixel. Lower steps, samples or glass_samples'],
   [/^no hay nada abierto.*$/, () => 'no scene is open: use open <film>'],
 ]
 const error_en = t => { for (const [r, f] of ERRORES) if (r.test(t)) return t.replace(r, f); return t }

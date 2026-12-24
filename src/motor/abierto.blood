@@ -117,7 +117,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
                 suelta_turno(h)
                 sale
             } else if cual == "guarda" || cual == "recupera" {
-                let n = orden.u64_or("n", 0)?.to_u32()
+                let n = cifra(orden, "n", 0, ULTIMO)?
                 let ruta = orden.str_or(if cual == "guarda" { "sale" } else { "de" }, "")?
                 if ruta.len() == 0 { fail Queja { que: "falta el archivo: guarda lleva «sale» y recupera, «de»" } }
                 let h = coge_turno(turno)?

@@ -19,6 +19,16 @@ priv fn busca_nombre(nombres: Vec<Nombre>, cuantos: u64, nombre: str) -> Vec<u64
     v
 }
 
+/// El último fotograma que admite una sesión: 115 horas a 24 por segundo.
+priv const ULTIMO: u32 = 10_000_000
+
+/// Una cantidad de la orden. `to_u32` tira los bits que no caben: sin mirarlo antes, se hacía otro fotograma sin avisar.
+priv fn cifra(orden: std.json.Cursor, nombre: str, defecto: u32, maximo: u32) -> u32 fails { Queja, std.json.Bad } {
+    let v = orden.u64_or(nombre, defecto.to_u64())?
+    if v > maximo.to_u64() { fail Queja { que: "«$nombre» no puede pasar de $maximo" } }
+    v.to_u32()
+}
+
 priv fn de_json(e: Escena, campo: str, c: std.json.Cursor) -> Valor fails { Queja, std.json.Bad } {
     match c.kind()? {
         .Bool => Valor { x: if c.as_bool()? { 1.0 } else { 0.0 }, y: 0.0, z: 0.0, n: 1 }

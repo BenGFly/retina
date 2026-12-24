@@ -146,7 +146,14 @@ priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mu
     escribe_postura(r, e, ahora, 1)
 }
 
-priv fn semilla_de(a: Ajustes, n: u32) -> u32 { if a.semilla_fija { 0 } else { n + a.semilla * 65536 } }
+/// El número del que salen los azares del fotograma `n`. En un mismo fotograma, dos semillas nunca dan el mismo.
+/// Por debajo de 65536 es `n + semilla * 65536`. De ahí en adelante, la mitad alta de la semilla no cabe en su sitio y pasa
+/// abajo; también revuelve la otra mitad, o la semilla 65536 sería la 0 con un fotograma de adelanto. La suma da la vuelta.
+priv fn semilla_de(a: Ajustes, n: u32) -> u32 {
+    if a.semilla_fija { return 0 }
+    let alta = a.semilla >> 16
+    n.wrapping_add((a.semilla ^ alta.wrapping_mul(0x9E3779B1)) << 16 | alta)
+}
 
 /// En qué segundo cae el borde `borde` (0..trozos) del obturador del fotograma `n`.
 priv fn borde_de(a: Ajustes, n: u32, borde: u32) -> f32 {

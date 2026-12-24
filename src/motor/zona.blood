@@ -64,9 +64,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Q
     let calidad = orden.str_or("calidad", calidad_normal)?
     let (tz, mu, cr, es) = if calidad == "boceto" { (4u32, 2u32, 1u32, 0u32) } else if calidad == "prueba" { (serie.trozos, serie.muestras, serie.cristal, 0u32) }
         else if calidad == "final" { (serie.trozos, serie.muestras, serie.cristal, serie.estabiliza) } else { fail Queja { que: "calidad: boceto, prueba (un fotograma suelto) o final (con sus vecinos)" } }
-    tz = orden.u64_or("instantes", tz.to_u64())?.to_u32()
-    mu = orden.u64_or("muestras", mu.to_u64())?.to_u32()
-    cr = orden.u64_or("cristal", cr.to_u64())?.to_u32()
+    tz = cifra(orden, "instantes", tz, 0xFFFF_FFFF)?
+    mu = cifra(orden, "muestras", mu, 0xFFFF_FFFF)?
+    cr = cifra(orden, "cristal", cr, 0xFFFF_FFFF)?
+    if !caben_muestras(Ajustes { trozos: tz, muestras: mu, cristal: cr, ..r.a }) { fail Queja { que: "demasiadas muestras por píxel. Baja «instantes», «muestras» o «cristal»" } }
     es = orden.u64_or("estabiliza", es.to_u64())?.to_u32()
     if tz != r.a.trozos || mu != r.a.muestras || cr != r.a.cristal || es.to_u64() != r.vecinos() { r.calidad(tz, mu, cr, es) }
     let (w, h) = r.mide()

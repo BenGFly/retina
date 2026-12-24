@@ -19,7 +19,7 @@ priv fn gasto(r: Render, cola: f32, trazado: f32, t0: u64) -> str {
 priv fn imagen(mut r: Render, mut e: Escena, orden: std.json.Cursor, serie: Ajustes, antes: Original, cambios: Vec<Retoque>, mut recuerdos: Vec<Recuerdo>, cola: f32, pose: (f32, mut Escena) -> ()) -> str
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Queja, std.json.Bad, motor.gpu.Error, image.Error, std.sys.IoError } {
     let t0 = std.perf.now_ns()
-    let n = orden.u64_or("n", 0)?.to_u32()
+    let n = cifra(orden, "n", 0, ULTIMO)?
     let z = prepara(mut r, mut e, orden, serie, "prueba", antes, cambios, n, n, { s, mut x => pose(s, mut x) })?
     let t = hace(mut r, mut e, n, antes, cambios, { s, mut x => pose(s, mut x) })?
     let aproximada = false
@@ -52,7 +52,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Q
 priv fn mide_tira(mut r: Render, mut e: Escena, orden: std.json.Cursor, serie: Ajustes, antes: Original, cambios: Vec<Retoque>, mut medidos: Vec<Medido>, cola: f32, pose: (f32, mut Escena) -> ()) -> str
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Queja, std.json.Bad, motor.gpu.Error, image.Error, std.sys.IoError } {
     let t0 = std.perf.now_ns()
-    let n = orden.u64_or("n", 0)?.to_u32()
+    let n = cifra(orden, "n", 0, ULTIMO)?
     let cuantos = std.num.clamp(orden.u64_or("cuantos", 5)?.to_u32(), 3, 16)
     let z = prepara(mut r, mut e, orden, serie, "final", antes, cambios, n, n + cuantos - 1, { s, mut x => pose(s, mut x) })?
     let trozos: Vec<Vec<u8>> = []
