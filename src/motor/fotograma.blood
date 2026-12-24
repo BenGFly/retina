@@ -11,6 +11,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         fail motor.gpu.Error { donde: "captura de solo lectura. Usa revela_crudo o vacia_crudos antes de volver a trazar", codigo: 0 }
     }
     r.limpio = NADIE
+    let _ = r.firma_viva()
     if r.estable.radio > 0 {
         let (t, v) = fotograma_estable(mut r, mut e, n, pose)?
         let revelado = revela(mut r, v, n)?
@@ -30,13 +31,14 @@ priv fn traza(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> (
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let crudo: Option<u64> = if r.crudos.len() > 0 { .Some(n.to_u64() % r.crudos.len()) } else { .None }
     let que: Que = .Todo
+    let firma = r.firma_viva()
     if crudo is .Some(c) {
         if r.crudos[c].n == n.to_u64() {
             if r.zona is .Some(z) {
                 que = .Trozo(z)
-                if r.crudos[c].firma != r.firma { r.crudos[c].a_trozos = true }
+                if r.crudos[c].firma != firma { r.crudos[c].a_trozos = true }
                 r.cuenta.trozos += 1
-            } else if r.crudos[c].firma == r.firma && !r.crudos[c].a_trozos {
+            } else if r.crudos[c].firma == firma && !r.crudos[c].a_trozos {
                 r.cuenta.rescatados += 1
                 return rescata(mut r, mut e, n, c, pose)?
             }
@@ -124,8 +126,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.g.usa_ranura(0)
     if crudo is .Some(c) {
         match que {
-            .Todo => { r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: n.to_u64(), firma: r.firma } }
-            .Nuevo(_) => { r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: n.to_u64(), firma: r.firma, a_trozos: true } }
+            .Todo => { r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: n.to_u64(), firma } }
+            .Nuevo(_) => { r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: n.to_u64(), firma, a_trozos: true } }
             _ => {}
         }
         if archiva && !r.crudos[c].a_trozos { anota_crudo(mut r, e, n, c, clave.valor) }

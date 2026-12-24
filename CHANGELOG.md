@@ -47,6 +47,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - On a mesh with several materials, a face that the animation made see-through kept its shadow, and one that it turned into wax did not let light in. It happened when no material of that mesh was like that when the scene opened.
 - The sun of a sky photo was lost.
 - Bright dots next to lamps in view, left by merging neighbour frames before denoising.
+- Changing only `semilla` on an open `Render` returned the picture of the previous seed. Now it traces again.
 - A live session (`herramientas/retina.mjs`) opened from a working copy inside another Retina folder takes turns on the graphics card with everything else there, and finds its tools. It used to look only in its own folder.
 
 [Unreleased]: https://github.com/BenGFly/retina/compare/3a0cee8...main

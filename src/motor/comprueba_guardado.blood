@@ -50,6 +50,22 @@ needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
     assert iguales(png.view_of(), ref.view_of())
 }
 
+// Con otra semilla sale otra imagen, y al volver a la de antes, la de antes. Sin olvidar nada entre medias.
+priv fn cambia_semilla(mut r: motor.Render, mut e: motor.Escena)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+fails { motor.gpu.Error, image.Error } {
+    let antes = r.png()?
+    let semilla = r.a.semilla
+    r.a.semilla = semilla + 1
+    let _ = r.fotograma(mut e, 5, { s, mut x => postura(s, mut x) })?
+    let otra = r.png()?
+    assert !iguales(antes.view_of(), otra.view_of())
+    r.a.semilla = semilla
+    let _ = r.fotograma(mut e, 5, { s, mut x => postura(s, mut x) })?
+    let vuelta = r.png()?
+    assert iguales(antes.view_of(), vuelta.view_of())
+}
+
 priv fn escribe(mut r: motor.Render, mut e: motor.Escena, a: motor.Ajustes, spv: motor.Shaders, ruta: str, radio: u32)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
 fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
@@ -57,8 +73,11 @@ fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     defer referencia.cierra()
     let _ = referencia.fotograma(mut e, 5, { s, mut x => postura(s, mut x) })?
     std.sys.Fs.write("$ruta.png", referencia.png()?)?
+    cambia_semilla(mut referencia, mut e)?
     let _ = r.fotograma(mut e, 5, { s, mut x => postura(s, mut x) })?
     comprueba(r, "$ruta.png")?
+    cambia_semilla(mut r, mut e)?
+    std.sys.Stdio.write_out("bien R$radio, al cambiar la semilla cambia la imagen, y al volver es la misma\n")?
     let reserva = r.g.reservado
     for j in (5u32 - radio)..6 + radio {
         let directo = r.guarda_crudo(j, "$ruta-$j.crudo", .Directo)?

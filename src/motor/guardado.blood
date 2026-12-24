@@ -157,7 +157,7 @@ priv fn busca_crudo(r: Render, n: u32) -> (u64, FichaCrudo) fails { ErrorCrudo }
     let crudo = r.crudos[c]
     if crudo.n != j { fail ErrorCrudo { que: "falta el crudo del fotograma $n. Trázalo o ábrelo de nuevo" } }
     if crudo.a_trozos { fail ErrorCrudo { que: "solo vale una zona del fotograma $n. Pide la imagen entera" } }
-    if crudo.firma != r.firma { fail ErrorCrudo { que: "ha cambiado la escena desde que se trazó el fotograma $n" } }
+    if crudo.firma != con_semilla(r.firma, r.a) { fail ErrorCrudo { que: "ha cambiado la escena o la semilla desde que se trazó el fotograma $n" } }
     let .Some(f) = crudo.ficha else { fail ErrorCrudo { que: "falta la ficha del fotograma $n. Vuelve a trazarlo" } }
     if r.estable.radio > 0 && (!f.pasos || r.estable.tiene[j % (2 * r.estable.radio + 1)] != j) {
         fail ErrorCrudo { que: "ya no está la guía de movimiento del fotograma $n. Pide el fotograma de nuevo" }
@@ -233,6 +233,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if lectura != r.solo_lectura { r.vacia_crudos() }
     r.solo_lectura = lectura
     r.limpio = NADIE
+    let firma = r.firma_viva()
     r.crudos[c].n = NADIE
     if pasos { r.estable.tiene[h] = NADIE }
     r.g.empieza()?
@@ -245,7 +246,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.g.lanza()?
     let _ = r.g.espera()?
     if pasos { limpia_hueco(mut r, h, j, ficha.camara, ficha.revelado)? }
-    r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: j, firma: r.firma, ficha: .Some(ficha) }
+    r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: j, firma, ficha: .Some(ficha) }
     r.al_dia = .None
 }
 

@@ -25,6 +25,22 @@ priv enum Que { Todo, Nada, Trozo(Caja), Nuevo(Caja) }
 /// Instantes que se trazan enteros cuando solo interesa un trozo: bastan para el resplandor y para que el limpiador acierte el tono.
 priv const APOYO: u32 = 2
 
+/// La firma de la escena junto con la semilla: con otra semilla sale otro ruido y lo guardado no vale.
+/// `firma_de` ocupa 33 bits y de la semilla solo cuentan 16 (`semilla_de`).
+priv fn con_semilla(firma: u64, a: Ajustes) -> u64 {
+    firma ^ ((if a.semilla_fija { 65536u64 } else { a.semilla.to_u64() & 65535 }) << 33)
+}
+
+/// Olvida lo ya limpiado si es de otra semilla y devuelve la firma con la que se guarda lo que se trace ahora.
+fn Render.firma_viva(mut r: Render) -> u64 {
+    let firma = con_semilla(r.firma, r.a)
+    if r.estable.firma != firma {
+        r.olvida()
+        r.estable.firma = firma
+    }
+    firma
+}
+
 /// Lo mismo que `traza`, sin un solo rayo de luz: los planos salen de la ranura `c`.
 priv fn rescata(mut r: Render, mut e: Escena, n: u32, c: u64, pose: (f32, mut Escena) -> ()) -> (f32, u32)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {

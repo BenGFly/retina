@@ -34,6 +34,8 @@ priv struct Estable {
     n_huesos: u64
     n_pesos: u64
     huecos: Vec<motor.gpu.Bufer>
+    /// Con qué escena y qué semilla se hizo lo que hay en los huecos.
+    firma: u64 = 0
     /// Qué fotograma hay en cada hueco, de qué toma es y cómo se revela.
     tiene: Vec<u64>
     tomas: Vec<u32>

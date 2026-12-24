@@ -41,7 +41,7 @@ pub fn Render.calidad(mut r: Render, trozos: u32, muestras: u32, cristal: u32, e
 }
 
 /// Lo ya limpiado no vale: ha cambiado la escena. Lo trazado se conserva para rehacer solo un trozo.
-priv fn Render.olvida(mut r: Render) { for i in 0..r.estable.tiene.len() { r.estable.tiene[i] = NADIE } }
+fn Render.olvida(mut r: Render) { for i in 0..r.estable.tiene.len() { r.estable.tiene[i] = NADIE } }
 
 /// Espera a que nadie más use la gráfica (el mismo archivo que `gpu.ps1`). Devuelve el asa que hay que cerrar.
 priv fn coge_turno(ruta: str) -> u64 needs { std.Unsafe, motor.nativo.Win } fails { Queja } {

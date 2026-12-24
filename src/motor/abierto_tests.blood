@@ -59,6 +59,19 @@ test "el revelado no cambia la firma de lo trazado" {
     assert firma_de(b) != firma_de(c)
 }
 
+test "lo guardado con una semilla no vale para otra" {
+    let e = escena_de_prueba()
+    let escenas: [u64; 3] = [0, firma_de(cambios_de(mut e, "{\"cielo\":{\"curva\":0.8}}")?), 1u64 << 32]
+    let vistas: Vec<u64> = []
+    for f in escenas {
+        for s in [0u32, 1, 2, 65535] { vistas.push(con_semilla(f, Ajustes { semilla: s })) }
+        vistas.push(con_semilla(f, Ajustes { semilla_fija: true }))
+        // con la semilla fija no cuenta cuál sea: la imagen es la misma
+        assert con_semilla(f, Ajustes { semilla_fija: true, semilla: 7 }) == con_semilla(f, Ajustes { semilla_fija: true })
+    }
+    for i in 0..vistas.len() { for j in 0..i { assert vistas[i] != vistas[j] } }
+}
+
 test "la caja de una pieza cae donde se ve" {
     let e = escena_de_prueba()
     e.camara = Camara { ojo: math.Vec3.new(0.0, 0.0, 10.0), mira: math.Vec3.ZERO, fov: 30.0 }
