@@ -50,21 +50,27 @@ pub struct Glb {
 /// Con `alfa_rugosidad`, el cuarto canal del color de los vértices se lee como rugosidad
 /// en materiales opacos. Con MASK y BLEND siempre es opacidad.
 pub fn Glb.lee(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool) -> Glb needs { std.tasks.Tasks } fails { Error } {
-    importa(move archivo, mut e, alfa_rugosidad, false)?
+    importa(move archivo, mut e, alfa_rugosidad, false, [])?
 }
 
 /// Para el programa de consola. Conserva las piezas sanas y da un aviso por cada omisión.
 /// Si la estructura está dañada no es seguro seguir leyendo y se devuelve un error.
 pub fn Glb.abre(move archivo: Vec<u8>, mut e: motor.Escena) -> Glb needs { std.tasks.Tasks } fails { Error } {
-    importa(move archivo, mut e, false, true)?
+    importa(move archivo, mut e, false, true, [])?
+}
+
+/// Como `abre`, pero en los materiales de `nombres` el color de los vértices no se usa: quien exporta ya lo ha metido en una imagen
+/// aparte, y para leerla hacen falta las UV.
+pub fn Glb.abre_con_mapas(move archivo: Vec<u8>, mut e: motor.Escena, nombres: Vec<str>) -> Glb needs { std.tasks.Tasks } fails { Error } {
+    importa(move archivo, mut e, false, true, nombres)?
 }
 
 priv struct Lectura { tolerante: bool, avisos: Vec<str> = [] }
 
 @derive(Copy)
-priv struct TareaParte { malla: u64, parte: u64, mat_k: u64, mat: u32 }
+priv struct TareaParte { malla: u64, parte: u64, mat_k: u64, mat: u32, externo: bool }
 
-priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool, tolerante: bool) -> Glb needs { std.tasks.Tasks } fails { Error } {
+priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool, tolerante: bool, nombres: Vec<str>) -> Glb needs { std.tasks.Tasks } fails { Error } {
     let l = Lectura { tolerante }
     let b = archivo
     let bv = b.view_of()
@@ -98,6 +104,7 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
 
     let primer_material = e.materiales.len().to_u32()
     let materiales: Vec<str> = []
+    let externos: Vec<bool> = []
     let jm: Vec<JMaterial> = j.materials ?? []
     predescodifica_imagenes(d, jm.view_of(), mut im)
     for m in jm {
@@ -110,11 +117,15 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
                 motor.Material {}
             }
         }
+        let externo = false
+        for solicitado in nombres { if nombre == solicitado { externo = true; break } }
+        externos.push(externo)
         materiales.push(nombre)
         e.materiales.push(material)
     }
     lee_fibras(s, primer_material, mut e)?
     materiales.push("(ninguno)")
+    externos.push(false)
     e.materiales.push(motor.Material {})
 
     let jn: Vec<JNodo> = j.nodes ?? []
@@ -192,7 +203,7 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
                 if i >= materiales.len() - 1 { fail Error { que: "material $i inexistente" } }
             }
             let k = p.material ?? (materiales.len() - 1)
-            if triangulable(p.mode ?? 4) && (p.attributes.c is .Some(_)) { e.materiales[primer_material.to_u64() + k].patron = .Vertices }
+            if !externos[k] && triangulable(p.mode ?? 4) && (p.attributes.c is .Some(_)) { e.materiales[primer_material.to_u64() + k].patron = .Vertices }
         }
     }
     let sitios: Vec<Vec<(u64, u32)>> = []
@@ -213,7 +224,7 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
             }
             let k = p.material ?? (materiales.len() - 1)
             let mat = primer_material + k.to_u32()
-            tareas.push(TareaParte { malla: mi, parte: pi, mat_k: k, mat })
+            tareas.push(TareaParte { malla: mi, parte: pi, mat_k: k, mat, externo: externos[k] })
         }
     }
     let costes: Vec<u64> = Vec.with_capacity(tareas.len())
@@ -224,7 +235,7 @@ priv fn importa(move archivo: Vec<u8>, mut e: motor.Escena, alfa_rugosidad: bool
         let fin = fin_tanda(costes.view_of(), ini, tope)
         let bloque = if fin - ini > 512 { (fin - ini) / 64 } else { 1 }
         let hechas = std.tasks.par_map_dynamic(tareas.view_of()[ini..fin], bloque, { t =>
-            try lee_parte(d, jmallas[t.malla].primitives[t.parte], e.materiales[t.mat.to_u64()], alfa_rugosidad)
+            try lee_parte(d, jmallas[t.malla].primitives[t.parte], e.materiales[t.mat.to_u64()], alfa_rugosidad, t.externo)
         })
         for ti in ini..fin {
             let t = tareas[ti]

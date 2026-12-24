@@ -18,6 +18,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Caustics through solid glass and water, with photons: `causticas: 163840`. Off by default.
 - An object can be hidden from the camera and still show in reflections and cast shadows (`en_camara: false`), or stop blocking direct light (`da_sombra: false`). Both are on by default and can change during the film, or in a live session.
 - Images can be read the way Blender reads them (`Textura.texeles`): only the original picture, with color blended before it is turned into light, and with 16 or 32 bits per channel. With `exacto: true`, a normal map read that way is also lit as in Cycles. Nothing changes unless you ask for it.
+- `Glb.abre_con_mapas` opens a GLB and ignores vertex colors in the materials you name, for exporters that bake them into an image.
 - `exacto: true` turns every approximation off.
 - GLB: lights and more materials are read, and a scene can be saved as GLB.
 - Compiled GPU programs are kept on disk, so a scene opens faster the second time. `RETINA_CACHE_TUBERIAS=0` turns it off.

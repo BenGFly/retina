@@ -231,6 +231,20 @@ test "GLB con PNG y JPEG incrustados: cuatro mapas, muestreos, factores, color y
     assert cerca(uv.x, 1.0) && cerca(uv.y, 128.0 / 255.0)
 }
 
+test "un mapa externo necesita el UV aunque el GLB solo anuncie una máscara de vértices" {
+    let inicio = "'name':'tejido',"
+    let cambio = "'name':'tejido'},{'name':'otra',"
+    let e = motor.Escena.nueva()
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre_con_mapas(con_fotos(inicio, cambio)?, mut e, ["tejido"])? }
+    assert e.materiales[0].patron == .Liso && e.mallas[0].uv.len() == 0
+    let uv = e.mallas[0].coordenadas(1)
+    assert cerca(uv.x, 1.0) && cerca(uv.y, 128.0 / 255.0)
+    let otra = motor.Escena.nueva()
+    let _ = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(con_fotos(inicio, cambio)?, mut otra)? }
+    assert otra.materiales[0].patron == .Vertices && otra.mallas[0].vertices[3] == 255.0
+    assert otra.mallas[0].uv.len() == 0
+}
+
 test "el alfa del factor y del vértice solo es opacidad en MASK y BLEND" {
     let inicio = "'name':'tejido','pbrMetallicRoughness':{'baseColorFactor':[0.5,0.2,0.3,1]"
     for modo in ["OPAQUE", "MASK", "BLEND"] {

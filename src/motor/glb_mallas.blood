@@ -6,9 +6,9 @@ priv fn corto(x: f32) -> u32 { (std.num.clamp(x, -1.0, 1.0) * 32767.0).round().t
 
 priv fn ocho(x: f32) -> u32 { (std.f32.sqrt(std.num.clamp(x, 0.0, 1.0)) * 255.0 + 0.5).to_u32() }
 
-priv fn lee_parte(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad: bool) -> motor.Malla fails { Error } {
+priv fn lee_parte(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad: bool, externo: bool) -> motor.Malla fails { Error } {
     if p.mode is .Some(1) { return lee_hebras(d, p)? }
-    lee_malla(d, p, material, alfa_rugosidad)?
+    lee_malla(d, p, material, alfa_rugosidad, externo)?
 }
 
 priv fn triangulable(modo: u64) -> bool { modo == 4 || modo == 5 || modo == 6 }
@@ -27,7 +27,7 @@ priv fn triangula(modo: u64, indices: Vec<u32>) -> Vec<u32> fails { Error } {
     caras
 }
 
-priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad: bool) -> motor.Malla fails { Error } {
+priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad: bool, externo: bool) -> motor.Malla fails { Error } {
     let ip = match p.attributes.p { .Some(x) => x, .None => fail Error { que: "malla sin posiciones" } }
     let pos = decimales(d, ip)?
     if d.accesos[ip].forma != "VEC3" { fail Error { que: "se esperan posiciones VEC3" } }
@@ -41,11 +41,12 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
     }
     let m = motor.Malla.vacia()
     // Dos primitivas pueden compartir material y solo una traer color: la otra va en blanco, como manda glTF.
-    let color = (p.attributes.c is .Some(_)) || material.patron == .Vertices
+    let colores: Option<u64> = if externo { .None } else { p.attributes.c }
+    let color = (colores is .Some(_)) || material.patron == .Vertices
     let u: Vec<f32> = Vec.filled(n, if color { 16777215.0 } else { 0.0 })
     let sin_canal = if material.usa_alfa() { 1.0f32 } else { -1.0 }
     let v: Vec<f32> = Vec.filled(n, if color { sin_canal } else { 0.0 })
-    if p.attributes.c is .Some(k) {
+    if colores is .Some(k) {
         let c = decimales(d, k)?
         let nc = componentes(d.accesos[k].forma)
         if (nc != 3 && nc != 4) || d.accesos[k].count != n { fail Error { que: "COLOR_0 incompatible con las posiciones" } }
@@ -73,7 +74,7 @@ priv fn lee_malla(d: Datos, p: JParte, material: motor.Material, alfa_rugosidad:
                 }
             }
         }
-    } else if material.con_texturas() {
+    } else if externo || material.con_texturas() {
         fail Error { que: "material con textura pero la malla no tiene TEXCOORD_0" }
     }
     m.vertices = Vec.with_capacity(n * 8)
