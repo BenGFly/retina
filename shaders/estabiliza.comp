@@ -15,7 +15,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 const int MAX_RADIO = 4, MAX = 2 * MAX_RADIO + 1;
 // Lente en píxeles a un metro, enfoque en inversos de metro y tramo en partes de fotograma por instante.
-layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque, tramo; } pc;
+layout(push_constant, scalar) uniform P { uint64_t planos; uint64_t hueco[2 * MAX_RADIO + 1]; uvec2 res; uint modo; int radio; float piso, lente, enfoque, tramo; uint trozos; } pc;
 layout(buffer_reference, scalar) buffer Palabras { uint d[]; };
 layout(constant_id = 0) const uint OPCIONES = 0u;
 const bool CON_PELO = (OPCIONES & 262144u) != 0u;   // solo con pelo fino (`detalle` 2 o más): en lo demás, lo de más abajo («lo desenfocado») cuesta tiempo y no quita temblor
@@ -56,14 +56,19 @@ bool mismo(uint a, uint b) { return a == b || (CON_PELO && (a == PELO || b == PE
 // Devuelve cuánto se separan por fotograma, en anchuras del contorno (un píxel si está enfocado); 0 lejos de los contornos.
 float desliza(uint64_t h, ivec2 px) {
   Paso yo = pasos(h).d[px.y * int(pc.res.x) + px.x]; vec2 a = unpackHalf2x16(yo.antes), d = unpackHalf2x16(yo.despues); float z = unpackHalf2x16(yo.sitio & 0xFFFFu).x, mayor = 0.;
-  for (int i = 0; i < 64; i++) {
-    ivec2 o;   // los 24 de alrededor y cinco anillos sueltos
+  for (int i = 0; i < 80; i++) {
+    ivec2 o;   // los 24 de alrededor y siete anillos sueltos
     if (i < 24) { int j = i < 12 ? i : i + 1; o = ivec2(j % 5, j / 5) - 2; }
-    else { float g = .785398 * float(i % 8); o = ivec2(round(vec2(cos(g), sin(g)) * (i < 32 ? 4. : i < 40 ? 6.5 : i < 48 ? 10. : i < 56 ? 15. : 22.))); }
+    else { float g = .785398 * float(i % 8); o = ivec2(round(vec2(cos(g), sin(g)) * (i < 32 ? 4. : i < 40 ? 6.5 : i < 48 ? 10. : i < 56 ? 15. : i < 64 ? 22. : i < 72 ? 32. : 64.))); }
     ivec2 v = px + o; if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.res)))) continue;
     Paso p = pasos(h).d[v.y * int(pc.res.x) + v.x]; float q = unpackHalf2x16(p.sitio & 0xFFFFu).x;
     if (mismo(p.sitio >> 16, yo.sitio >> 16) && abs(q - z) <= .05 * max(q, z)) continue;
     float r = max(length(unpackHalf2x16(p.antes) - a), length(unpackHalf2x16(p.despues) - d));
+    // Una sombra rápida barre la superficie que hay detrás del objeto. Si
+    // se trae del vecino siguiente se ve antes de que llegue a ese punto.
+    bool rapido = q < z && r * pc.tramo > 1.4 && length(vec2(o)) < r;
+    if (i >= 64 && !rapido) continue;
+    if (rapido) mayor = max(mayor, r);
     // la anchura la pone el que está delante
     if (length(vec2(o)) <= 1.5 + .3 * r) mayor = max(mayor, r / max(1., 2. * pc.lente * abs(pc.enfoque - 1. / max(min(q, z), 1e-3))));
   }
@@ -105,6 +110,33 @@ vec3 en(uint64_t h, vec2 x, uint quien, bool todo, float espera, out float w, ou
 
 // Píxeles por fotograma a los que va el punto
 vec2 ritmo(Paso p) { return .5 * (unpackHalf2x16(p.despues) - unpackHalf2x16(p.antes)); }
+// Junto a un corte solo cuenta el lado que pertenece a la toma.
+vec2 avance(Paso p, bool antes, bool despues) {
+  return (antes && despues ? ritmo(p) : antes ? -unpackHalf2x16(p.antes) : despues ? unpackHalf2x16(p.despues) : vec2(0.)) * pc.tramo;
+}
+
+// Donde el rayo del centro ve el fondo, busca qué objeto lo tapa en otra postura.
+// Los anillos dan candidatos. Comprobamos la silueta sobre la recta del movimiento
+// y dentro del obturador para no arrastrar lo que queda al lado de la trayectoria.
+vec2 cruza(uint64_t h, ivec2 px, float z, bool antes, bool despues) {
+  float inicio = -float(pc.trozos / 2u) - .5;
+  for (int i = 0; i < (pc.res.x > 2048u ? 56 : 48); i++) {
+    float a = .785398 * float(i % 8), r = float(2 << (i / 8));
+    vec2 o = round(vec2(cos(a), sin(a)) * r); ivec2 v = px + ivec2(o);
+    if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.res)))) continue;
+    Paso p = pasos(h).d[v.y * int(pc.res.x) + v.x];
+    if ((p.giro & SE_MUEVE) == 0u || unpackHalf2x16(p.sitio).x >= z) continue;
+    vec2 s = avance(p, antes, despues);
+    if (length(s) <= 1.4) continue;
+    float t = clamp(-dot(s, o) / dot(s, s), inicio, inicio + float(pc.trozos));
+    if (length(o + t * s) > 1. + .5 * r) continue;
+    v = px - ivec2(round(t * s));
+    if (any(lessThan(v, ivec2(0))) || any(greaterThanEqual(v, ivec2(pc.res)))) continue;
+    Paso q = pasos(h).d[v.y * int(pc.res.x) + v.x];
+    if ((q.giro & SE_MUEVE) != 0u && (q.sitio >> 16) == (p.sitio >> 16) && unpackHalf2x16(q.sitio).x < z) return avance(q, antes, despues);
+  }
+  return vec2(0.);
+}
 float lejos(vec3 a, vec3 b) { vec3 d = abs(a - b); return max(d.x, max(d.y, d.z)) / (max(max(a.x, max(a.y, a.z)), max(b.x, max(b.y, b.z))) + pc.piso); }
 float mediana(float t[MAX], int n) {
   for (int i = 1; i < n; i++) { float v = t[i]; int j = i; for (; j > 0 && t[j - 1] > v; j--) t[j] = t[j - 1]; t[j] = v; }
@@ -151,6 +183,20 @@ vec3 entero(uint64_t h, vec2 x) {
     c += a[i] * b[j] * l; if (i > 0 && i < 3 && j > 0 && j < 3) { menor = min(menor, l); mayor = max(mayor, l); }
   }
   return clamp(c, menor, mayor);
+}
+
+// En la franja del fondo una raya quieta debe seguir siendo igual de estrecha.
+// Si la huella de la interpolación alcanza otra superficie quieta, se conserva el píxel.
+vec3 del_borde(uint64_t h, vec2 x, uint quien, inout bool raya) {
+  vec2 q = x - .5, f = fract(q); ivec2 e = ivec2(floor(q)); vec3 suma = vec3(0.);
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1), v = clamp(e + o, ivec2(0), ivec2(pc.res) - 1);
+    uint k = v.y * int(pc.res.x) + v.x; Paso p = pasos(h).d[k];
+    vec2 w = mix(1. - f, f, vec2(o));
+    if ((p.sitio >> 16) != quien && (p.giro & SE_MUEVE) == 0u && w.x * w.y > .05) raya = true;
+    suma += w.x * w.y * lee_luz(h, k) * (lee_col(h, k) + FONDO);
+  }
+  return suma;
 }
 
 // Media de la luz sin limpiar alrededor de un píxel y cuánto se puede equivocar esa media
@@ -268,17 +314,20 @@ void main() {
   // Si el objeto avanza varios píxeles entre dos posturas, su silueta se repite a ese paso.
   // En cada postura falta integrar solo su tramo de obturador. En los bordes, donde se
   // rechazan los dos vecinos, la luz y el color del propio fotograma siguen disponibles.
-  if ((pyo.giro & SE_MUEVE) != 0u && pc.tramo > 0.) {
-    // En el primer fotograma y junto a un corte vale solo el lado que pertenece a la toma.
+  bool propio = (pyo.giro & SE_MUEVE) != 0u;
+  if ((propio || (d0 * pc.tramo > .35 && quien != PELO)) && pc.tramo > 0.) {
     bool antes = pc.radio > 0 && pc.hueco[pc.radio - 1] != 0ul;
     bool despues = pc.radio > 0 && pc.hueco[pc.radio + 1] != 0ul;
-    vec2 tramo = (antes && despues ? v0 : antes ? -unpackHalf2x16(pyo.antes) : despues ? unpackHalf2x16(pyo.despues) : vec2(0.)) * pc.tramo;
+    vec2 tramo = propio ? avance(pyo, antes, despues) : cruza(yo, ivec2(px), unpackHalf2x16(pyo.sitio).x, antes, despues);
     float largo = length(tramo);
     if (largo > 1.4) {
       tramo *= min(1., 14. / largo);   // los ocho puntos no deben quedar a más de dos píxeles
-      vec3 media = vec3(0.);
-      for (int j = 0; j < 8; j++) media += entero(yo, vec2(px) + .5 + tramo * ((float(j) + .5) / 8. - .5));
-      este = mix(este, media / 8., smoothstep(1.4, 3.5, largo));
+      vec3 media = vec3(0.); bool raya = false;
+      for (int j = 0; j < 8; j++) {
+        vec2 x = vec2(px) + .5 + tramo * ((float(j) + .5) / 8. - .5);
+        media += propio ? entero(yo, x) : del_borde(yo, x, quien, raya);
+      }
+      if (!raya) este = mix(este, media / 8., smoothstep(1.4, 3.5, largo));
     }
   }
   D.d[k] = este;

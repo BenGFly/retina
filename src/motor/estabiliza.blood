@@ -148,6 +148,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     d.push(std.f32.to_bits(c.lente * r.a.alto.to_f32() * 0.5 / std.f32.tan(c.fov * 0.5 * 0.017453292)))
     d.push(std.f32.to_bits(1.0 / std.f32.max(if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }, 0.001)))
     d.push(std.f32.to_bits(r.a.obturador / r.a.trozos.to_f32()))
+    d.push(r.a.trozos)
     r.g.empieza()?
     r.g.despacha(r.estable.junta, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
     r.g.barrera()

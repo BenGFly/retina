@@ -172,8 +172,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 }
 
 // El mismo recorrido en pantalla, una vez moviendo el panel y otra moviendo la cámara.
-// En F5 el borde pasa por las columnas 84, 92, 100 y 108. Medimos el último salto,
-// dentro del panel en la postura que se usa para seguir los puntos.
+// En F5 el borde pasa por las columnas 84, 92, 100 y 108. En la postura central
+// el rayo ve el fondo en 92 y el panel en 108. Ambos saltos deben desaparecer.
 priv fn avanza(s: f32, mut e: motor.Escena, camara: bool) {
     let x = (24.0 * s - 5.25) * (64.0 / 24.0)
     let ojo = if camara { -x } else { 0.0 }
@@ -182,11 +182,27 @@ priv fn avanza(s: f32, mut e: motor.Escena, camara: bool) {
     e.objetos[0].huesos = [t, t]
 }
 
+// Una raya vertical de un píxel en el fondo, en la franja que el panel tapa
+// durante parte del obturador. Medimos su contraste respecto a los dos lados.
+priv fn contraste_raya(d: [u8]) -> f32 {
+    let suma = 0.0f32
+    for y in 5..11 {
+        let k = 4 * (192 * y + 89)
+        suma += d[k].to_f32() - 0.5 * (d[k - 4].to_f32() + d[k + 4].to_f32())
+    }
+    suma / 6.0
+}
+
 priv fn prueba_paso(spv: motor.Shaders) -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, motor.gpu.Error } {
     let mal: u8 = 0
     for camara in [false, true] {
         let e = panel_blanco()
+        if !camara {
+            let raya = e.malla(motor.formas.caja(v3(1.0 / 12.0, 1.0, 0.001), 0.0, 1))
+            let luz = e.material(motor.Material { base: math.Vec3.ZERO, emision: math.Vec3.splat(1.8), adorno: true })
+            let _ = e.objeto(raya, luz, math.Transform.from_translation(v3(-6.5 / 12.0, 40.0 / 12.0, 0.0)))
+        }
         avanza(0.0, mut e, camara)
         let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 4, muestras: 8, rebotes: 0, obturador: 0.5, semilla_fija: true, validar: true }
         let sin = motor.Render.nuevo(a, e, spv)?
@@ -195,9 +211,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         let _ = con.fotograma(mut e, 5, { s, mut x => avanza(s, mut x, camara) })?
         let antes = pendiente_mayor(sin.imagen.view_of(), 102, 113)
         let luego = pendiente_mayor(con.imagen.view_of(), 102, 113)
-        let bien = if camara { std.f32.abs(antes - luego) < 1.0 } else { antes > 3.0 && luego < antes * 0.7 }
+        let fuera = pendiente_mayor(sin.imagen.view_of(), 87, 97)
+        let junto = pendiente_mayor(con.imagen.view_of(), 87, 97)
+        let bien = if camara { std.f32.abs(antes - luego) < 1.0 && std.f32.abs(fuera - junto) < 1.0 }
+            else { antes > 3.0 && luego < antes * 0.7 && fuera > 3.0 && junto < fuera * 0.7 }
         if !bien { mal += 1 }
-        std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} salto al mover ${if camara { "la cámara" } else { "el panel" }}, de $antes a $luego sobre 255\n")?
+        std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} salto al mover ${if camara { "la cámara" } else { "el panel" }}, dentro de $antes a $luego y fuera de $fuera a $junto sobre 255\n")?
+        if !camara {
+            let a0 = contraste_raya(sin.imagen.view_of())
+            let a1 = contraste_raya(con.imagen.view_of())
+            let nitida = a0 > 20.0 && std.f32.abs(a1 - a0) < a0 * 0.15
+            if !nitida { mal += 1 }
+            std.sys.Stdio.write_out("${if nitida { "bien" } else { "MAL" }} contraste de la raya del fondo, de $a0 a $a1 sobre 255\n")?
+        }
     }
     mal
 }

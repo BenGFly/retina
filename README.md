@@ -58,7 +58,7 @@ What changed:
 
 Added after that table, also at equal time:
 
-- **Fast objects no longer look like a row of copies.** Objects move in steps inside the shutter, and each step now fills its own stretch of the path. In the fast scene, error drops another 21 % and flicker another 23 %. The outermost edges still show fine teeth.
+- **Fast objects no longer look like a row of copies.** Objects move in steps inside the shutter, and each step now fills its own stretch of the path. In the fast scene, error drops another 21 % and flicker another 23 %. Their outer edge now blends with the background too, and their shadow no longer runs ahead of them: another 9 % less error and 10 % less flicker. Fur that moves very fast still shows copies.
 - **Smoke** has 7 % less noise and 3 % less error.
 
 Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, opening a scene again went from 8-14 seconds to under one. On a PC where NVIDIA's driver already does this, it changes nothing.
