@@ -13,6 +13,7 @@ $todas = [ordered]@{
   reflejos = './salida/motor.comprueba_reflejos.exe validar'
   pelo = './salida/motor.comprueba_pelo.exe'
   reparto = './salida/motor.comprueba_reparto.exe'
+  muestreo = './salida/motor.comprueba_muestreo.exe'
   guia = './salida/motor.comprueba_guia.exe'
   cache = './salida/motor.comprueba_cache.exe'
   guarda = './salida/motor.comprueba_guardado.exe escribe salida/registros/guardado'

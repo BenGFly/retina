@@ -1,0 +1,84 @@
+// Una bola y un suelo grises bajo un cielo sin sol. Comprueba dos cosas de los números al azar:
+// - De plástico: las muestras se reparten bien entre las capas del material. Con 128 veces más, el ruido tiene que bajar bastante
+//   más de las raíz(128) = 11 veces que daría el puro azar. Si la capa y la dirección de un rebote se sortean por separado, a cada
+//   capa le tocan direcciones al azar y se nota aquí.
+// - De metal y con dos rebotes, que nunca se cortan: el modo normal no gasta números de más en decidir cortes que no hay. En esa
+//   escena no usa ninguna aproximación, así que tiene que dar lo mismo que el exacto.
+namespace motor.comprueba_muestreo
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn bola_y_suelo(metal: f32) -> motor.Escena {
+    let e = motor.Escena.nueva()
+    e.cielo = motor.Cielo { cenit: v3(0.4, 0.7, 1.5), horizonte: v3(1.0, 0.9, 0.8), suelo: v3(0.3, 0.3, 0.3) }
+    e.camara = motor.Camara { ojo: v3(0.0, 1.2, 4.0), mira: v3(0.0, 0.7, 0.0), fov: 35.0 }
+    let gris = e.material(motor.Material { base: v3(0.5, 0.5, 0.5), rugosidad: 0.4, metal })
+    let suelo = e.malla(motor.formas.suelo(200.0, 200.0))
+    let bola = e.malla(motor.formas.esfera(96, 48))
+    let _ = e.objeto(suelo, gris, math.Transform.IDENTITY)
+    let _ = e.objeto(bola, gris, math.Transform.from_translation(v3(0.0, 1.0, 0.0)))
+    e
+}
+
+/// Lo que se ve, en luz lineal. Sin limpiar ni juntar nada: solo lo que trazan los rayos.
+priv fn toma(metal: f32, pide: motor.Ajustes) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = bola_y_suelo(metal)
+    let aj = motor.Ajustes { ancho: 256, alto: 144, trozos: 8, obturador: 0.0, limpiar: false, validar: true, ..pide }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    r.pfm()?
+}
+
+priv fn separa(a: Vec<u8>, b: Vec<u8>) -> f64 {
+    let n = 256 * 144 * 3
+    let cabeza = a.len() - n * 4
+    let s: f64 = 0.0
+    for i in 0..n {
+        let d = (std.f32.from_bits(std.bytes.load_u32_le(a, cabeza + 4 * i)) - std.f32.from_bits(std.bytes.load_u32_le(b, cabeza + 4 * i))).to_f64()
+        s += d * d
+    }
+    (s / n.to_f64()).sqrt()
+}
+
+/// Lo que se separan dos tomas iguales salvo por la semilla
+priv fn ruido(camino: motor.gpu.Camino, muestras: u32) -> f64
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let a = motor.Ajustes { camino, muestras, exacto: true, semilla: 1 }
+    separa(toma(0.0, a)?, toma(0.0, motor.Ajustes { semilla: 2, ..a })?)
+}
+
+priv fn prueba(camino: motor.gpu.Camino, nombre: str) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let pocas = ruido(camino, 1)?
+    let muchas = ruido(camino, 128)?
+    let baja = pocas / muchas
+    // Medido en la 5070: 12 veces con los dos sorteos por separado, 18 con uno solo y 21 además con la raíz al cortar caminos
+    let bien = baja > 19.5
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $nombre: de 8 a 1024 muestras el ruido baja $baja veces ($pocas a $muchas)\n")?
+    let a = motor.Ajustes { camino, muestras: 1, rebotes: 2, cache: 0, previos: 0, semilla: 1 }
+    let normal = toma(1.0, a)?
+    let cambia = separa(normal, toma(1.0, motor.Ajustes { exacto: true, ..a })?) / separa(normal, toma(1.0, motor.Ajustes { semilla: 2, ..a })?)
+    // Si gastara un número de más, sería como cambiar de semilla: cerca de 1. No se pide 0 porque son dos programas distintos y
+    // cada gráfica puede redondear los suyos a su manera.
+    let iguales = cambia < 0.01
+    std.sys.Stdio.write_out("${if iguales { "bien" } else { "MAL" }} $nombre: con dos rebotes, normal y exacto se separan $cambia veces lo que dos semillas\n")?
+    (if bien { 0u8 } else { 1u8 }) + (if iguales { 0u8 } else { 1u8 })
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                prueba(.Automatico, "automatico")? + prueba(.Calculo, "calculo")?
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}

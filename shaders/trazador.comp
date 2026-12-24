@@ -48,12 +48,24 @@ const bool CON_RULETA = (OPCIONES & 134217728u) != 0u;
 // pocos y que cada uno pese más; donde viene de los rebotes (una habitación), seguirlos todos. `g_empeno` lo mide cada zona de la
 // imagen con los instantes anteriores (ruleta.comp). La media no cambia: solo cuánto ruido se compra con cada milisegundo.
 float g_empeno, g_alza, g_m, g_p, g_recta;   // alza: cuánto pesa de más este camino; m y p: la primera decisión; recta: luz que ya había entonces
-bool sigue(inout vec3 T, float m, uint reb, vec3 L) {
-  if (!CON_RULETA && reb <= 2u) return true;   // sin medir nada, cortar los primeros rebotes sale caro: a igual tiempo, un 15 % más de error
-  float p = reb > 2u ? min(.95, min(g_empeno, 1.) * m) : clamp(g_empeno * m, .1, 1.);
+// Con qué probabilidad sigue un camino al que le queda la fuerza `m`. Con 1 o más, sigue seguro.
+float probabilidad(float m, uint reb, vec3 L) {
+  if (!CON_RULETA && reb <= 2u) return 1.;   // sin medir nada, cortar los primeros rebotes sale caro: a igual tiempo, un 15 % más de error
+  float p = reb > 2u ? min(EXACTO ? 1. : .95, min(g_empeno, 1.) * m) : clamp(g_empeno * m, .1, 1.);
   if ((CON_RULETA || CON_GUIA) && g_m < 0.) { g_m = m; g_p = p; g_recta = lum(L); }
-  if (p < 1.) { if (azar1() >= p) return false; T /= p; g_alza /= p; }
-  return true;
+  return p;
+}
+// Decide el corte con un número suelto, que solo se gasta si hay algo que decidir
+bool sigue(inout vec3 T, float m, uint reb, vec3 L) {
+  float p = probabilidad(m, reb, L); if (p >= 1.) return true;
+  if (azar1() >= p) return false;
+  T /= p; g_alza /= p; return true;
+}
+// Decide el corte con `u`, repartido entre 0 y 1. Si el camino sigue, lo que sobra de él vuelve a estarlo y sirve para otra cosa
+bool sigue(inout vec3 T, float m, uint reb, vec3 L, inout float u) {
+  float p = probabilidad(m, reb, L); if (p >= 1.) return true;
+  if (u >= p) return false;
+  u = sobrante(u, 0., p); T /= p; g_alza /= p; return true;
 }
 
 // Corta los puntos sueltos muy brillantes de la luz rebotada. Oscurece un poco: el modo exacto no lo hace.
@@ -264,9 +276,16 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       caustica = 1u;
     }
     if (++reb > T_.rebotes) break;
-    { vec3 r = T * color; if (!sigue(T, max(r.x, max(r.y, r.z)), reb, L)) break; }
-    // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va
-    vec2 u = azar2(); vec3 il; float dentro = ps > 0. ? c.pd * pt : 0., e = u.x;
+    vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
+    if (!EXACTO && !sigue(T, fuerza, reb, L)) break;
+    // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va.
+    // En el modo exacto `u.x` decide antes si se sigue, y pasados dos rebotes se corta con la raíz de la fuerza: con la fuerza a
+    // secas, de un suelo gris solo seguía uno de cada veinte caminos, y ese pesaba por veinte. En el normal no compensa: el camino
+    // suele acabar antes en la caché de luz. En metal quitaba un 5 % de error, pero en una T4 tardaba un 12 % más. En el pelo y el
+    // humo tampoco: dan decenas de saltos y la raíz tarda más de lo que quita.
+    vec2 u = azar2(); vec3 il;
+    if (EXACTO && !sigue(T, reb > 2u ? sqrt(fuerza) : fuerza, reb, L, u.x)) break;
+    float dentro = ps > 0. ? c.pd * pt : 0., e = u.x;
     bool entra = e < dentro, sorteada = CON_GUIA && g_guia > 0. && u.y < g_guia;   // entra: en el material, y sale por otro sitio
     if (entra) u.x = sobrante(e, 0., dentro);
     else if (sorteada) { u.x = sobrante(e, dentro, 1.); e = mix(dentro, 1., azar1()); }   // la tabla ya da la dirección: la capa va aparte
