@@ -13,7 +13,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - You can now [recreate the three shots in Blender, run Cycles and check both seed tables](benchmark/SHOTS.md). The Retina run will be reproducible when the CLI ships with 0.1.
 - Fine fur: `detalle: 2` keeps strands thinner than a pixel. It more than doubles the memory. Off by default.
 - Tracing through the Vulkan ray tracing pipeline, with shader execution reordering, on cards that have it.
-- Neighbour frames are merged before denoising too (`previos`).
+- Neighbour frames can be merged before denoising too (`previos`).
 - A light cache for rays that bounce on matte surfaces. It is an approximation. `cache: 0` turns it off.
 - Caustics through solid glass and water, with photons: `causticas: 163840`. Off by default.
 - `exacto: true` turns every approximation off.
@@ -24,14 +24,14 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Changed
 
-- With `exacto: true`, moving reflections smear less when Retina combines neighbouring frames. Normal mode keeps the previous weights.
+- With `exacto: true`, Retina gives neighbouring frames less weight when a glossy surface moves or turns. This reduces smearing on highlights. It misses motion confined to the reflected object and skips shadow-casting glass with transmission above 0.5. Normal mode keeps the previous weights.
 - Fast objects no longer look like a row of copies: each step inside the shutter fills its own stretch of the path. Their outer edges and shadows are clean too. Fur that moves very fast still shows copies.
 - The limit for bright bounced light goes from 12 to 100, and bounces from 6 to 12. Reflections and light through glass are brighter, with some more grain of their own.
 - Better choice of lamps when there are many.
 - Smoke has less noise and is faster.
 - Denoiser guides take less time.
 - Textures are Vulkan images, filtered by the hardware.
-- With `exacto: true`, rough plastic and glass follow Cycles more closely, small lamps cast exact shadows, and neighbour frames are not merged before denoising.
+- With `exacto: true`, rough plastic and glass follow Cycles more closely and small lamps cast exact shadows. `Render.nuevo` now defaults to zero neighbours before denoising in exact mode and one per side in normal mode. Explicit `previos` values still apply.
 - The engine is split into small modules, listed in [AGENTS.md](AGENTS.md).
 - The comparison with Cycles in the README measures both engines against the same reference. The first speed table did not, and is gone.
 

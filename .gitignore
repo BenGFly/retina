@@ -6,3 +6,5 @@ salida/
 *.spv
 package.lock.tmp
 escenas/
+runs/
+__pycache__/

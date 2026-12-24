@@ -2,7 +2,7 @@
 
 With the same **512 samples and two neighbours per side** on each shot, Retina had lower linear RGB error and less flicker than both Cycles settings in the second trial. The two interiors already did well. The change is on Spheres, where following a moving object used to drag its reflections along. The new weighting cuts the measured error there by 50.5% and flicker by 48.9%.
 
-This is a test of denoised video at a similar frame time on **one Tesla T4**, with eight output frames per shot. It says little about raw ray quality, arbitrary materials, long sequences or newer GPUs. In a separate [19-scene test](datos/shots/unfiltered.json) with both renderers at 4,096 samples per pixel and **no denoising**, Cycles had lower error in **all 19**. The median of Retina's error divided by Cycles' error was 1.97. A sample can cost different amounts of work in the two engines.
+This is a test of denoised video at a similar frame time on **one Tesla T4**, with eight output frames per shot. It says little about raw ray quality, arbitrary materials, long sequences or newer GPUs. In a separate [19-scene test](datos/shots/unfiltered.json) with both renderers at 4,096 samples per pixel and **no denoising**, Cycles had lower error in **all 19**. The median of Retina's error divided by Cycles' error was 1.97. The three highest ratios were 6.5 on `piel`, 8.2 on `metal07` and 20.2 on `textura`. A sample can cost different amounts of work in the two engines.
 
 ## Reproduce the tables
 
@@ -55,7 +55,9 @@ We fixed the reflection thresholds on **Spheres with Retina seed 3319** before t
 |  | Cycles adaptive | 146 | 93.21 | 0.00116566 | 0.00098823 |
 <!-- /held-out -->
 
-Compared with the **lower error** and **lower flicker** of the two Cycles runs, Retina reduced those quantities by 31.7% and 31.2% on Corridor, 26.5% and 26.2% on Gallery and 22.5% and 21.5% on Spheres. Each Cycles run took between 0.01% and 4.53% longer than the corresponding Retina run.
+Compared with the **lower error** and **lower flicker** of the two Cycles runs, Retina reduced those quantities by 31.7% and 31.2% on Corridor, 26.5% and 26.2% on Gallery and 22.5% and 21.5% on Spheres. The largest time difference in this table was 4.52% more per frame for fixed-sample Cycles on Corridor.
+
+Each timing is the mean of a single eight-frame run. The matching is approximate. In the [Spheres calibration](datos/shots/spheres/cycles.json) for Cycles seed 353, an adaptive limit of 128 samples took 84 ms per frame and a limit of 130 took 165 ms. Differences of a fraction of a millisecond in the selected runs do not establish a speed advantage.
 
 ## First seed, used during development
 
@@ -79,7 +81,9 @@ Retina used 3319 and Cycles used 353. These numbers include the shot used to cho
 
 ## What changed
 
-A motion vector locates the same surface on a neighbouring frame. It can miss the reflection on that surface. The new rule reduces the weight of neighbours when a glossy surface moves on screen or the view direction changes. It also checks whether the proposed colour shift follows a nearby colour gradient on the same surface. It only changes temporal weights. It never substitutes the neighbouring spatial pixels for the result.
+A motion vector locates the same surface on a neighbouring frame. It can miss the reflection on that surface. The new rule reduces the weight of neighbours when a glossy surface moves on screen or turns. It also checks whether the proposed colour shift follows a nearby colour gradient on the same surface. It only changes temporal weights. It never substitutes the neighbouring spatial pixels for the result.
+
+The test uses the motion of the reflecting surface. If that surface and the camera stay still and only the reflected object moves, the test misses it. It skips glass with transmission above 0.5 when the material casts shadows. Very small triangles far from the origin can show a spurious turn from rounding, even at rest. A CPU simulation with 1 mm triangles about 10 m from the origin flagged roughly 9% of them. That figure describes this synthetic test.
 
 The rule applies in `exacto` mode only. At low sample counts, suppressing neighbours can make noise and flicker worse. When tried in normal mode at 16 samples, the rule raised flicker by 9.2% on Metal, 12.1% on Window and 19.4% on Dark in a separate PNG test. We left normal mode unchanged, including for people who run it at high sample counts. A better decision would compare reflection travel with remaining noise per pixel.
 
@@ -104,7 +108,7 @@ These times omit export. The Moving and Static after runs used Vulkan validation
 
 - **Hardware and versions.** Linux on a Tesla T4, driver 580.82.07. Blender 5.3.1 (build `6dba84d904e6`) ran Cycles with OptiX. Retina used Vulkan. All headline times come from the same card with exclusive GPU access. A separate T4 ran the repeatability checks.
 - **Shots.** Corridor has forty emissive meshes. Gallery has a side window. Both interiors have diffuse surfaces, a moving camera and a moving box. Spheres has a moving camera, depth of field and a moving dielectric sphere. The default Spheres materials have no extra clearcoat. The inputs are deliberately small and use materials the exporter handles. Other scenes can lose features in translation.
-- **Sampling.** Frames 1 through 8 at 24 fps, a centred half-frame shutter, a Blackman–Harris filter of width 1.5, up to 16 bounces and no effective energy clamp. Retina used `exacto: true`, 32 shutter times × 16 samples, no Russian roulette, no light cache, zero neighbours before denoising and two per side afterwards. In the logs `previos: -1` means the default, which is zero in exact mode. Motion inside the shutter is sampled at discrete poses.
+- **Sampling.** Frames 1 through 8 at 24 fps, a centred half-frame shutter, a Blackman–Harris filter of width 1.5, up to 16 bounces and no effective energy clamp. Retina used `exacto: true`, 32 shutter times × 16 samples, no Russian roulette, no light cache, zero neighbours before denoising and two per side afterwards. In the logs `previos: -1` records an omitted setting. In Blood, omit `previos` or use `motor.PREVIOS_AUTO`. At render creation that selects zero in exact mode and one in normal mode. An explicit count overrides the default. Pre-denoising neighbours can smear moving highlights even in exact mode. They require `estabiliza` and are disabled when archiving. Both stages together use at most four neighbours per side. Motion inside the shutter is sampled at discrete poses.
 - **Cycles.** The light tree was enabled. Minimum light bounces were 0 for the interiors and 16 for Spheres. Fixed sampling uses the listed count. Adaptive sampling uses threshold 0.01 and automatic minimum (0). In both modes the frame seed is the base seed plus `1009 × frame`, with automatic seed animation disabled.
 - **Denoising.** Both engines used Open Image Denoise on the GPU with albedo and normal guides. Cycles requested High quality, Accurate prefiltering and `RGB_ALBEDO_NORMAL` for one frame at a time. Retina used the CUDA device, Medium prefiltering on the two guides and a High quality HDR RT filter with `cleanAux`, then merged denoised frames.
 - **Time.** Mean wall time for eight outputs, including frame preparation, tracing, denoising and writing. Retina also pays for neighbour preparation on its first output. Eleven frames were traced to produce eight with neighbours. We spread a single GLB export over the eight frames, adding 30.02 ms per frame on Corridor, 19.87 ms on Gallery and 12.05 ms on Spheres. Cycles used persistent data. Process startup, initial upload, shader loading, warm-up, sample calibration and shutdown are excluded. Loading and shutdown cost about 30 seconds in an earlier Corridor run.

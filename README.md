@@ -51,7 +51,7 @@ Thirteen small scenes, each built around one thing that usually goes wrong ([`sr
 What changed:
 
 - **The sun of a sky photo was being lost.** That is a bug fix, and the reason for the −95 %.
-- **Neighbour frames are merged before denoising too** (`previos`), so the denoiser gets less noise without tracing more rays. Next to a lamp in view this used to leave stray bright dots, so those pixels now skip it. Off with `exacto: true`.
+- **Merging before denoising** (`previos`) gives the denoiser less noise without tracing more rays per frame. Pixels next to a visible lamp skip this step to avoid stray bright dots. With temporal filtering enabled, `Render.nuevo` defaults to one neighbour per side in normal mode and zero with `exacto: true`. You can override either default, for example with `previos: 1`.
 - **A light cache** (`cache`): bounced rays read the light that other rays of the same frame already found on matte surfaces. It pays in interiors. In cheap scenes it costs a little more than it gives back, and it is an approximation: `cache: 0` or `exacto: true` turns it off.
 - **Real light is no longer cut off.** The limit for bright bounced light was so low that reflections and light through glass came out dull. It went from 12 to 100, and bounces from 6 to 12. The glass, the candle and the terrace have some more grain of their own in exchange (between 17 % and 37 %, already counted in the table).
 - **Better choice of lamps** when there are many, and cheaper denoiser guides (17 ms less per frame).
@@ -119,7 +119,7 @@ Point your agent at [AGENTS.md](AGENTS.md) and ask for a film.
 
 We rendered three eight-frame shots on a Tesla T4. Both engines used the same scene and the same reference for each frame, a 4,096-sample Cycles render without denoising. We set the reflection thresholds on the **first** Spheres seed. This table uses the **second** seed for all three shots, Retina 7757 and Cycles 5741.
 
-Retina used `exacto: true`, 512 samples and two neighbours on each side in all three shots. Both engines used Open Image Denoise on the GPU. Retina combined frames after denoising. Blender 5.3.1 ran Cycles with OptiX and denoised each frame separately. We chose the Cycles sample counts by time alone. Each Cycles run below had between 0.01% and 4.53% more time per frame than Retina. Adaptive counts are limits. Lower error and flicker are better.
+Retina used `exacto: true`, 512 samples and two neighbours on each side in all three shots. Both engines used Open Image Denoise on the GPU. Retina combined frames only after denoising. Blender 5.3.1 ran Cycles with OptiX and denoised each frame separately. We chose the Cycles sample counts by time alone. Each row is one eight-frame run. Average frame times varied between runs. In this table Cycles took up to 4.52% longer per frame. Adaptive counts are limits. Lower error and flicker are better.
 
 <!-- held-out -->
 | Shot | Engine | Samples | ms/frame | Error | Flicker |
@@ -135,11 +135,14 @@ Retina used `exacto: true`, 512 samples and two neighbours on each side in all t
 |  | Cycles adaptive | 146 | 93.21 | 0.00116566 | 0.00098823 |
 <!-- /held-out -->
 
-The previous table had Retina behind on Spheres. Tracking a surface across frames can smear a reflection that moves across it. Retina now gives those neighbours less weight in exact mode. On this seed the error fell from 0.00159881 to 0.00079174 and flicker from 0.00126807 to 0.00064808. Both interiors kept the same pixels.
+The previous table had Retina behind on Spheres. Tracking a surface across frames can smear a reflection that moves across it. In exact mode Retina now gives neighbours less weight when a glossy surface moves or turns relative to the camera. On this seed the error fell from 0.00159881 to 0.00079174 and flicker from 0.00126807 to 0.00064808. Both interiors kept the same pixels.
+
+This comparison covers three short shots on one older card. **It does not make Retina a faster Cycles.** In Blender's Classroom, 70 of 78 materials lost features on export.
 
 - In a separate shot with moving clearcoat and metal reflections, **768 samples without neighbours still gave less error and flicker**. The static version stayed identical.
-- A separate [test without denoising](benchmark/datos/shots/unfiltered.json) gave Cycles lower error in all 19 scenes at the same 4,096 samples per pixel. The median Retina-to-Cycles error ratio was 1.97. The table above measures denoised video at similar time budgets.
-- The timings include one GLB export spread over eight frames. Startup and loading are excluded. In an earlier Corridor run, loading and shutdown took about 30 seconds. Three shots on one card cannot establish a general speed ranking. Complex materials can lose features on export.
+- The new rule misses a reflection that changes only because the reflected object moves while the camera and reflecting surface stay still. It also skips ordinary glass with transmission above 0.5.
+- A separate [test without denoising](benchmark/datos/shots/unfiltered.json) gave Cycles lower error in all 19 scenes at the same 4,096 samples per pixel. The median Retina-to-Cycles error ratio was 1.97. It reached 6.5 on `piel`, 8.2 on `metal07` and a maximum of 20.2 on `textura`.
+- The timings include one GLB export spread over eight frames. Startup and loading are excluded. In an earlier Corridor run, loading and shutdown took about 30 seconds.
 
 [Method, both seeds, controls and GPU timings](benchmark/SHOTS.md) · [Per-frame data](benchmark/datos/shots) · [Earlier tests in Spanish](benchmark/RESULTADOS.md)
 

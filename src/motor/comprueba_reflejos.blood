@@ -44,7 +44,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let e = escena()
     let a = motor.Ajustes {
         ancho: 192, alto: 96, detalle: 2, trozos: 8, muestras: 2, rebotes: 2, obturador: 0.5,
-        estabiliza: 2, previos: 0, exacto, limpiar: true, validar: std.os.args().len() > 0
+        estabiliza: 2, exacto, limpiar: true, validar: std.os.args().len() > 0
     }
     let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
     let _ = r.fotograma(mut e, 5, mueve)?
@@ -54,6 +54,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let metal = 0u64
     let marcas = 0u64
     let errores = 0u64
+    // Sin fijar previos, F5 necesita F3 a F7 en exacto y F2 a F8 en normal.
+    let esperados = if exacto { 5u32 } else { 7u32 }
+    if r.cuenta.enteros != esperados {
+        std.sys.Stdio.write_out("Con exacto=$exacto se trazaron ${r.cuenta.enteros} fotogramas y se esperaban $esperados\n")?
+        errores += 1
+    }
     for i in 0..d.len() / 20 {
         let espera = std.bytes.load_u32_le(d, 20 * i + 8)
         let sitio = std.bytes.load_u32_le(d, 20 * i + 12)

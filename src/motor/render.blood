@@ -5,6 +5,9 @@
 // como en una cámara, sin guardar varias copias de la escena.
 namespace motor
 
+/// Render.nuevo elige los vecinos previos cuando ya conoce el modo de la toma.
+pub const PREVIOS_AUTO: u32 = 0xFFFF_FFFF
+
 @derive(Copy)
 pub struct Ajustes {
     /// Automático elige rayos con reordenación, rayos o cálculo, en ese orden.
@@ -53,10 +56,11 @@ pub struct Ajustes {
     pub detalle: u32 = 1
     /// Fotogramas vecinos de cada lado que se juntan con cada uno, hasta 4. Quita el temblor de las animaciones.
     pub estabiliza: u32 = 0
-    /// Cuántos vecinos más por lado se juntan antes de limpiar: el limpiador recibe menos ruido sin trazar más rayos. Solo cuenta
-    /// con `estabiliza` y sin `archivar`; entre los dos no pueden pasar de 4. Un fotograma suelto necesita trazar también esos
-    /// vecinos, y cada uno guardado ocupa 12 bytes más por píxel.
-    pub previos: u32 = 1
+    /// Vecinos por lado que se juntan antes de limpiar. PREVIOS_AUTO elige uno en modo normal
+    /// y cero en exacto para conservar los reflejos móviles. Se puede pedir otra cifra.
+    /// Solo cuenta con `estabiliza` y sin `archivar`. Entre ambos se admiten cuatro por lado.
+    /// Al usar previos, cada fotograma guardado ocupa 12 bytes más por píxel.
+    pub previos: u32 = PREVIOS_AUTO
     /// Veces más muestras donde la cámara mira a un cristal macizo. Sus brillos pequeños se encuentran por casualidad y,
     /// con pocas muestras, bailan de un fotograma a otro.
     pub cristal: u32 = 1
@@ -74,6 +78,19 @@ pub struct Ajustes {
     pub semilla_fija: bool = false
     /// Solo para pruebas: otros números al azar para los mismos fotogramas.
     pub semilla: u32 = 0
+}
+
+priv fn previos_de(a: Ajustes) -> u32 {
+    if a.previos != PREVIOS_AUTO { return a.previos }
+    if a.exacto { 0 } else { 1 }
+}
+
+test "el modo solo decide los vecinos previos si no se han pedido" {
+    assert previos_de(Ajustes {}) == 1
+    assert previos_de(Ajustes { exacto: true }) == 0
+    assert previos_de(Ajustes { previos: 0 }) == 0
+    assert previos_de(Ajustes { exacto: true, previos: 1 }) == 1
+    assert previos_de(Ajustes { exacto: true, previos: 2 }) == 2
 }
 
 /// En qué se ha ido el tiempo de un fotograma, en milisegundos.

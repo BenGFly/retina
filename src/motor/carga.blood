@@ -90,7 +90,7 @@ pub fn Render.nuevo(pide: Ajustes, e: Escena, spv: Shaders) -> Render
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env } fails { motor.gpu.Error } {
     // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
     let detalle = std.num.clamp(pide.detalle, 1, 4)
-    let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, ..pide }
+    let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, previos: previos_de(pide), ..pide }
     let opciones = funciones(e)
     let filtro = filtro_de_pixel(a.filtro_pixel, a.ancho_filtro)
     if filtro.len() != 0 { opciones = opciones | FILTRO_PIXEL }
