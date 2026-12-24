@@ -16,7 +16,7 @@ Thanks for looking. Issues and pull requests are welcome in English or Spanish.
 
    Compare only on the same GPU, one run right after the other.
 
-An improvement is less time for the same error, or less error for the same time. Trading one for the other is fine too, but say so.
+Quality and compatibility come first. An improvement is less error, or less time for the same error. A shortcut that changes the picture has to be optional and off by default.
 
 ## Where things are
 

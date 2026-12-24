@@ -64,7 +64,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     Estable {
         radio
         movimiento: g.tuberia_con_curvas(spv.movimiento, opciones, g.barridas)?
-        junta: g.tuberia(spv.estabiliza)?
+        junta: g.tuberia_especializada(spv.estabiliza, opciones)?
         subida, posturas, dobladas, huesos, formas, n_huesos, n_pesos, huecos, tiene, tomas, revelados
     }
 }

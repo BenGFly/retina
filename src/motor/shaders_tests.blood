@@ -1,0 +1,36 @@
+namespace motor
+
+// Cabecera y punto de entrada mínimos para probar el lector, sin llamar a Vulkan.
+priv fn codigo_calculo() -> Vec<u8> {
+    [
+        3, 2, 35, 7, 0, 0, 1, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0
+        15, 0, 5, 0, 5, 0, 0, 0, 1, 0, 0, 0, 109, 97, 105, 110, 0, 0, 0, 0
+    ]
+}
+
+test "un generador de rayos y un programa de cálculo no son intercambiables" {
+    let b = codigo_calculo()
+    assert corresponde(b.view_of(), .Calculo)
+    assert !corresponde(b.view_of(), .Rayos)
+    assert !corresponde(b.view_of()[0..36], .Calculo)
+    b[24] = 193
+    b[25] = 20  // RayGenerationKHR = 5313
+    assert corresponde(b.view_of(), .Rayos) && !corresponde(b.view_of(), .Calculo)
+    assert !corresponde(b.view_of(), .Ser)
+    for x in [194u8, 20, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0] { b.push(x) }
+    assert corresponde(b.view_of(), .Ser) && !corresponde(b.view_of(), .Rayos)
+    b[42] = 0
+    assert !corresponde(b.view_of(), .Ser)
+}
+
+test "falta un generador o se copió el de cálculo en su lugar" {
+    let b = codigo_calculo()
+    let spv = Shaders { trazador: b.clone(), rayos: b.clone(), piel: [], movimiento: [], revelado: [], estabiliza: [] }
+    let ausente = try { let _ = programas_para(spv, .Ser, false)?; false } catch {
+        motor.gpu.Error { donde, .. } => donde.contains("trazador_ser.spv")
+    }
+    let cambiado = try { let _ = programas_para(spv, .Rayos, false)?; false } catch {
+        motor.gpu.Error { donde, .. } => donde.contains("trazador_rayos.spv")
+    }
+    assert ausente && cambiado
+}

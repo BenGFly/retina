@@ -1,0 +1,132 @@
+// Materiales, imágenes incrustadas y modos de repetición del GLB.
+namespace motor.glb
+
+priv struct Imagenes {
+    fotos: Vec<JImagen>
+    texturas: Vec<JTextura>
+    muestreos: Vec<JMuestreo>
+    /// La misma foto puede pedirse con más de un modo de repetición.
+    cargadas: Vec<motor.Textura>
+}
+
+priv fn borde(n: u64) -> motor.Borde fails { Error } {
+    match n {
+        10497 => .Repite
+        33071 => .Sujeta
+        33648 => .Espejo
+        _ => fail Error { que: "modo de repetición desconocido en sampler: $n" }
+    }
+}
+
+priv fn abre_foto(b: [u8], tipo: str, i: u64) -> image.Image fails { Error } {
+    motor.descodifica(b, tipo) catch { motor.ErrorTextura { que } => fail Error { que: "imagen $i: $que" } }
+}
+
+priv fn lee_foto(d: Datos, foto: JImagen, i: u64) -> image.Image fails { Error } {
+    if foto.vista is .Some(k) {
+        let inicio = inicio_vista(d, k)?
+        let fin = inicio + d.vistas[k].largo
+        let tipo = match foto.tipo {
+            .Some(t) => t
+            .None => fail Error { que: "falta mimeType en la imagen $i" }
+        }
+        return abre_foto(d.b.view_of()[inicio..fin], tipo, i)?
+    }
+    if foto.uri is .Some(uri) {
+        let s: [u8] = uri
+        for tipo in ["image/png", "image/jpeg"] {
+            let prefijo = "data:$tipo;base64,"
+            if std.text.starts_with(uri, prefijo) {
+                let b = std.enc.base64_decode_vec(s[prefijo.len()..s.len], .Standard) catch {
+                    _ => fail Error { que: "imagen $i: datos base64 no válidos" }
+                }
+                return abre_foto(b, tipo, i)?
+            }
+        }
+    }
+    fail Error { que: "imagen $i: se necesita PNG o JPEG incrustado en el GLB" }
+}
+
+priv fn lee_mapa(d: Datos, mut im: Imagenes, mut e: motor.Escena, mapa: JMapa) -> motor.Textura fails { Error } {
+    if (mapa.canal ?? 0) != 0 { fail Error { que: "solo se admite TEXCOORD_0 en las texturas" } }
+    let k = mapa.index
+    if k >= im.texturas.len() { fail Error { que: "textura $k inexistente" } }
+    let i = match im.texturas[k].source {
+        .Some(x) => x
+        .None => fail Error { que: "textura $k sin imagen PNG o JPEG" }
+    }
+    if i >= im.fotos.len() { fail Error { que: "imagen $i inexistente en la textura $k" } }
+    if im.cargadas[i].imagen == 0 { im.cargadas[i] = e.imagen(lee_foto(d, im.fotos[i], i)?) }
+    let t = im.cargadas[i]
+    if im.texturas[k].sampler is .Some(j) {
+        if j >= im.muestreos.len() { fail Error { que: "sampler $j inexistente en la textura $k" } }
+        t.u = borde(im.muestreos[j].u ?? 10497)?
+        t.v = borde(im.muestreos[j].v ?? 10497)?
+    }
+    t
+}
+
+priv fn lee_material(j: JMaterial, d: Datos, mut im: Imagenes, mut e: motor.Escena) -> motor.Material fails { Error } {
+    let m = motor.Material {}
+    let nombre = j.name.clone() ?? "(sin nombre)"
+    if j.alfa is .Some(modo) {
+        if modo == "MASK" {
+            m.alfa = .Recorte
+            m.corte = (j.corte ?? 0.5).to_f32()
+            if !std.f32.is_finite(m.corte) || m.corte < 0.0 { fail Error { que: "alphaCutoff inválido en el material $nombre" } }
+        } else if modo == "BLEND" {
+            m.alfa = .Mezcla
+        } else if modo != "OPAQUE" {
+            fail Error { que: "material $nombre con alphaMode $modo. Se admite OPAQUE, MASK o BLEND" }
+        }
+    }
+    m.rugosidad = 1.0
+    m.metal = 1.0
+    m.base = math.Vec3.ONE
+    if j.pbr is .Some(p) {
+        if p.base is .Some(b) {
+            if b.len() < 3 { fail Error { que: "baseColorFactor incompleto" } }
+            m.base = math.Vec3.new(f(b, 0), f(b, 1), f(b, 2))
+            if m.usa_alfa() && b.len() > 3 {
+                m.opacidad = f(b, 3)
+                if !std.f32.is_finite(m.opacidad) || m.opacidad < 0.0 || m.opacidad > 1.0 {
+                    fail Error { que: "alfa de baseColorFactor fuera de 0..1 en el material $nombre" }
+                }
+            }
+        }
+        m.metal = (p.metal ?? 1.0).to_f32()
+        m.rugosidad = (p.rugosidad ?? 1.0).to_f32()
+        if p.mapa_base is .Some(b) { m.mapa_base = lee_mapa(d, mut im, mut e, b)? }
+        if p.mapa_metal_rugosidad is .Some(b) { m.mapa_metal_rugosidad = lee_mapa(d, mut im, mut e, b)? }
+    }
+    if j.emision is .Some(l) {
+        if l.len() < 3 { fail Error { que: "emissiveFactor incompleto" } }
+        m.emision = math.Vec3.new(f(l, 0), f(l, 1), f(l, 2))
+    }
+    if j.mapa_emision is .Some(b) { m.mapa_emision = lee_mapa(d, mut im, mut e, b)? }
+    if j.mapa_normal is .Some(b) {
+        m.mapa_normal = lee_mapa(d, mut im, mut e, b)?
+        m.escala_normal = (b.scale ?? 1.0).to_f32()
+    }
+    if j.extensions is .Some(x) {
+        if x.barniz is .Some(b) {
+            m.barniz = (b.cuanto ?? 0.0).to_f32()
+            m.barniz_rugosidad = (b.rugosidad ?? 0.0).to_f32()
+        }
+        if x.tela is .Some(t) {
+            let c: Vec<f64> = t.color ?? [0.0, 0.0, 0.0]
+            m.tela = math.Vec3.new(f(c, 0), f(c, 1), f(c, 2))
+            m.tela_rugosidad = (t.rugosidad ?? 0.0).to_f32()
+        }
+        if x.ior is .Some(i) { m.ior = (i.ior ?? 1.5).to_f32() }
+        if x.reflejo is .Some(r) {
+            // Retina solo tiene un índice de refracción: se busca el que refleja lo mismo de frente
+            let c: Vec<f64> = r.color ?? [1.0, 1.0, 1.0]
+            let raiz = (m.ior - 1.0) / (m.ior + 1.0)
+            let f0 = std.num.min(raiz * raiz * (f(c, 0) + f(c, 1) + f(c, 2)) / 3.0, 0.9) * (r.cuanto ?? 1.0).to_f32()
+            let q = std.f32.sqrt(f0)
+            m.ior = (1.0 + q) / (1.0 - q)
+        }
+    }
+    m
+}

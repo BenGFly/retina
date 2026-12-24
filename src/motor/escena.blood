@@ -75,6 +75,8 @@ pub enum Patron {
     /// Tornasol del cuerpo de la mosca, sobre sus imágenes, y de sus ojos, sobre el color de los vértices.
     Mosca
     OjoMosca
+    /// Piel de granitos mojados (ranas, trufas). Color de los vértices; `escala`: granos por metro; `relieve`: altura respecto al ancho del grano.
+    Granos
 }
 
 pub fn Patron.numero(p: Patron) -> u32 {
@@ -95,6 +97,7 @@ pub fn Patron.numero(p: Patron) -> u32 {
         .Iris => 14
         .Mosca => 15
         .OjoMosca => 16
+        .Granos => 17
     }
 }
 

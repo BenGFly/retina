@@ -1,0 +1,186 @@
+// Aplicación y deshacer de los retoques sobre la pose de la escena.
+namespace motor
+
+@derive(Copy, Eq)
+priv enum Donde { Material, Objeto, Camara, Revelado, Cielo, Bruma }
+
+/// De uno a tres números; los sí o no van como 1 o 0.
+@derive(Copy)
+priv struct Valor { x: f32, y: f32, z: f32, n: u32 }
+
+priv struct Retoque { donde: Donde, que: u64, campo: str, v: Valor }
+
+/// Cómo estaba la escena antes de tocar nada. La animación no vuelve a escribir lo que no mueve.
+priv struct Original {
+    materiales: Vec<Material>
+    sitios: Vec<math.Transform>
+    visibles: Vec<bool>
+    de_que: Vec<u32>
+    camara: Camara
+    revelado: Revelado
+    cielo: Cielo
+    bruma: Bruma
+}
+
+priv fn un(v: Valor) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
+
+priv fn pon_material(mut m: Material, c: str, v: Valor) -> bool {
+    if v.n == 3 {
+        if c == "base" { m.base = un(v); return true }
+        if c == "base2" { m.base2 = un(v); return true }
+        if c == "emision" { m.emision = un(v); return true }
+        if c == "alcance" { m.alcance = un(v); return true }
+        if c == "tela" { m.tela = un(v); return true }
+        return false
+    }
+    if v.n != 1 { return false }
+    if c == "rugosidad" { m.rugosidad = v.x; return true }
+    if c == "metal" { m.metal = v.x; return true }
+    if c == "translucido" { m.translucido = v.x; return true }
+    if c == "cristal" { m.cristal = v.x; return true }
+    if c == "opacidad" { m.opacidad = v.x; return true }
+    if c == "corte" { m.corte = v.x; return true }
+    if c == "ior" { m.ior = v.x; return true }
+    if c == "barniz" { m.barniz = v.x; return true }
+    if c == "barniz_rugosidad" { m.barniz_rugosidad = v.x; return true }
+    if c == "tela_rugosidad" { m.tela_rugosidad = v.x; return true }
+    if c == "relieve" { m.relieve = v.x; return true }
+    if c == "escala" { m.escala = v.x; return true }
+    if c == "a_la_vista" { m.a_la_vista = v.x; return true }
+    if c == "escala_normal" { m.escala_normal = v.x; return true }
+    if c == "fino" { m.fino = v.x != 0.0; return true }
+    if c == "llama" { m.llama = v.x != 0.0; return true }
+    if c == "sin_sombra" { m.sin_sombra = v.x != 0.0; return true }
+    false
+}
+
+priv fn pon_objeto(mut o: Objeto, c: str, v: Valor) -> bool {
+    if v.n == 3 {
+        if c == "mueve" { o.t = math.Transform.from_translation(un(v)).mul(o.t); return true }
+        if c == "escala" { o.t = o.t.mul(math.Transform.from_scale(un(v))); return true }
+        if c == "gira" {
+            let g = un(v).scale(0.017453292)
+            o.t = o.t.mul(math.Transform.from_rotation_y(g.y)).mul(math.Transform.from_rotation_x(g.x)).mul(math.Transform.from_rotation_z(g.z))
+            return true
+        }
+        return false
+    }
+    if v.n != 1 { return false }
+    if c == "escala" { o.t = o.t.mul(math.Transform.from_scale(math.Vec3.splat(v.x))); return true }
+    if c == "visible" { o.visible = v.x != 0.0; return true }
+    if c == "material" { o.material = v.x.to_u32(); return true }
+    false
+}
+
+priv fn pon_camara(mut m: Camara, c: str, v: Valor) -> bool {
+    if v.n == 3 {
+        if c == "ojo" { m.ojo = un(v); return true }
+        if c == "mira" { m.mira = un(v); return true }
+        return false
+    }
+    if v.n != 1 { return false }
+    if c == "giro" { m.giro = v.x; return true }
+    if c == "fov" { m.fov = v.x; return true }
+    if c == "lente" { m.lente = v.x; return true }
+    if c == "foco" { m.foco = v.x; return true }
+    false
+}
+
+priv fn pon_revelado(mut m: Revelado, c: str, v: Valor) -> bool {
+    if v.n == 3 {
+        if c == "tinte" { m.tinte = un(v); return true }
+        return false
+    }
+    if v.n != 1 { return false }
+    if c == "exposicion" { m.exposicion = v.x; return true }
+    if c == "contraste" { m.contraste = v.x; return true }
+    if c == "saturacion" { m.saturacion = v.x; return true }
+    if c == "resplandor" { m.resplandor = v.x; return true }
+    if c == "vineta" { m.vineta = v.x; return true }
+    if c == "grano" { m.grano = v.x; return true }
+    if c == "fundido" { m.fundido = v.x; return true }
+    false
+}
+
+priv fn pon_cielo(mut m: Cielo, c: str, v: Valor) -> bool {
+    if v.n == 3 {
+        if c == "cenit" { m.cenit = un(v); return true }
+        if c == "horizonte" { m.horizonte = un(v); return true }
+        if c == "suelo" { m.suelo = un(v); return true }
+        if c == "sol" { m.sol = un(v); return true }
+        if c == "luz_sol" { m.luz_sol = un(v); return true }
+        return false
+    }
+    if v.n != 1 { return false }
+    if c == "curva" { m.curva = v.x; return true }
+    if c == "estrellas" { m.estrellas = v.x; return true }
+    if c == "radio_sol" { m.radio_sol = v.x; return true }
+    if c == "sol_en_cristal" { m.sol_en_cristal = v.x; return true }
+    false
+}
+
+priv fn pon_bruma(mut m: Bruma, c: str, v: Valor) -> bool {
+    if v.n == 3 && c == "color" { m.color = un(v); return true }
+    if v.n == 1 && c == "densidad" { m.densidad = v.x; return true }
+    false
+}
+
+/// Aplica un retoque. Devuelve si ese campo existe y admite tantos números.
+priv fn aplica(mut e: Escena, r: Retoque) -> bool {
+    match r.donde {
+        .Material => pon_material(mut e.materiales[r.que], r.campo, r.v)
+        .Objeto => pon_objeto(mut e.objetos[r.que], r.campo, r.v)
+        .Camara => pon_camara(mut e.camara, r.campo, r.v)
+        .Revelado => pon_revelado(mut e.revelado, r.campo, r.v)
+        .Cielo => pon_cielo(mut e.cielo, r.campo, r.v)
+        .Bruma => pon_bruma(mut e.bruma, r.campo, r.v)
+    }
+}
+
+priv fn original(e: Escena) -> Original {
+    let sitios: Vec<math.Transform> = []
+    let visibles: Vec<bool> = []
+    let de_que: Vec<u32> = []
+    for o in e.objetos { sitios.push(o.t); visibles.push(o.visible); de_que.push(o.material) }
+    Original { materiales: e.materiales.clone(), sitios, visibles, de_que, camara: e.camara, revelado: e.revelado, cielo: e.cielo, bruma: e.bruma }
+}
+
+/// Devuelve a como estaba lo que toca este retoque.
+priv fn repon(o: Original, mut e: Escena, r: Retoque) {
+    match r.donde {
+        .Material => { e.materiales[r.que] = o.materiales[r.que] }
+        .Objeto => {
+            e.objetos[r.que].t = o.sitios[r.que]
+            e.objetos[r.que].visible = o.visibles[r.que]
+            e.objetos[r.que].material = o.de_que[r.que]
+        }
+        .Camara => { e.camara = o.camara }
+        .Revelado => { e.revelado = o.revelado }
+        .Cielo => { e.cielo = o.cielo }
+        .Bruma => { e.bruma = o.bruma }
+    }
+}
+
+/// Resume los cambios que afectan a lo que se traza. El revelado no: se puede cambiar sin un solo rayo.
+priv fn firma_de(cambios: Vec<Retoque>) -> u64 {
+    let s = ""
+    for c in cambios {
+        if c.donde == .Revelado { continue }
+        let d = match c.donde { .Material => 1u32, .Objeto => 2, .Camara => 3, .Revelado => 4, .Cielo => 5, .Bruma => 6 }
+        s.push("$d ${c.que} ${c.campo} ${std.f32.to_bits(c.v.x)} ${std.f32.to_bits(c.v.y)} ${std.f32.to_bits(c.v.z)};")
+    }
+    if s.len() == 0 { 0 } else { std.hash.crc32(std.bytes.of_str(s).view_of()).to_u64() + 1 }
+}
+
+priv fn restaura(o: Original, mut e: Escena) {
+    for i in 0..o.materiales.len() { e.materiales[i] = o.materiales[i] }
+    for i in 0..o.sitios.len() {
+        e.objetos[i].t = o.sitios[i]
+        e.objetos[i].visible = o.visibles[i]
+        e.objetos[i].material = o.de_que[i]
+    }
+    e.camara = o.camara
+    e.revelado = o.revelado
+    e.cielo = o.cielo
+    e.bruma = o.bruma
+}

@@ -1,0 +1,116 @@
+// Creación, especialización y despacho de las tuberías de cómputo.
+namespace motor.gpu
+
+@derive(Copy)
+pub struct Tuberia {
+    id: u64
+    /// Tabla de programas; solo la llevan las de rayos (gpu_rayos.blood).
+    tabla: u64 = 0
+    memoria: Bufer = SIN_BUFER
+}
+
+// Vulkan solo necesita el código hasta que crea el módulo. Reutiliza el
+// espacio de trabajo de la gráfica también al especializar una escena abierta.
+priv fn modulo_de(mut g: Gpu, spirv: [u8]) -> u64
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.z.vacia()
+    let tam = spirv.len() + 128
+    if tam > g.z.capacidad() { g.z = motor.nativo.Zona.nueva(tam) }
+    let c = g.z.ceros(spirv.len())
+    let _ = motor.nativo.Win.copia_u8(c, spirv, spirv.len())
+    let sal = g.z.ceros(8)
+    let m = g.z.st(motor.vk.ST_SHADER_MODULE_CREATE_INFO, 0)
+    g.z.u32(0)
+    g.z.u64(spirv.len())
+    g.z.u64(c)
+    mira("vkCreateShaderModule", motor.nativo.Llama.a4(g.f.crea_modulo, g.disp, m, 0, sal))?
+    let modulo = motor.nativo.lee_u64(sal)
+    g.z.vacia()
+    modulo
+}
+
+priv fn suelta_modulo(g: Gpu, modulo: u64) needs { motor.nativo.Llama } {
+    let _ = motor.nativo.Llama.a3(g.f.suelta_modulo, g.disp, modulo, 0)
+}
+
+/// Solo antes de cambiar tuberías. Los fotogramas normales se sincronizan con sus vallas.
+pub fn Gpu.termina_envios(g: Gpu) needs { motor.nativo.Llama } fails { Error } {
+    mira("vkDeviceWaitIdle", motor.nativo.Llama.a1(g.f.quieta, g.disp))?
+}
+
+/// La tubería y su tabla se retiran juntas, una vez terminados sus envíos.
+pub fn Gpu.suelta_tuberia(mut g: Gpu, t: Tuberia) needs { std.Unsafe, motor.nativo.Llama } {
+    let _ = motor.nativo.Llama.a3(g.f.suelta_tuberia, g.disp, t.id, 0)
+    g.suelta(t.memoria)
+}
+
+pub fn Gpu.tuberia(mut g: Gpu, spirv: [u8]) -> Tuberia
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.tuberia_con_opcion(spirv, false)?
+}
+
+/// Activa la constante de especialización 0 al crear la tubería. Con la opción apagada
+/// el controlador puede descartar por completo la lectura de texturas del trazador.
+pub fn Gpu.tuberia_con_opcion(mut g: Gpu, spirv: [u8], activa: bool) -> Tuberia
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.tuberia_especializada(spirv, if activa { 1u32 } else { 0 })?
+}
+
+/// Máscara de funciones en la constante de especialización 0. El controlador elimina
+/// las ramas desactivadas antes de ejecutar el primer rayo.
+pub fn Gpu.tuberia_especializada(mut g: Gpu, spirv: [u8], opciones: u32) -> Tuberia
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.tuberia_con_curvas(spirv, opciones, false)?
+}
+
+pub fn Gpu.tuberia_con_curvas(mut g: Gpu, spirv: [u8], opciones: u32, barridas: bool) -> Tuberia
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let modulo = modulo_de(mut g, spirv)?
+    defer suelta_modulo(g, modulo)
+    let sal = g.z.ceros(8)
+    let entrada = g.z.texto("main")
+    let especializacion: u64 = 0
+    if opciones != 0 {
+        let dato = g.z.alinea(4)
+        g.z.u32(opciones)
+        let campo = g.z.alinea(8)
+        g.z.u32(0) // constantID
+        g.z.u32(0) // offset
+        g.z.u64(4) // sizeof(uint32_t)
+        especializacion = g.z.alinea(8)
+        g.z.u32(1)
+        g.z.u64(campo)
+        g.z.u64(4)
+        g.z.u64(dato)
+    }
+    let anterior: u64 = 0
+    if barridas {
+        anterior = g.z.st(ST_BANDERAS2, 0)
+        g.z.u64(PERMITE_BARRIDAS)
+    }
+    let p = g.z.st(motor.vk.ST_COMPUTE_PIPELINE_CREATE_INFO, anterior)
+    g.z.u32(0)
+    let _ = g.z.st(motor.vk.ST_PIPELINE_SHADER_STAGE_CREATE_INFO, 0)
+    g.z.u32(0)
+    g.z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
+    g.z.u64(modulo)
+    g.z.u64(entrada)
+    g.z.u64(especializacion)
+    g.z.u64(g.trazado)
+    g.z.u64(0)
+    g.z.u32(0)
+    assert g.z.alinea(8) - p == motor.vk.TAM_ComputePipelineCreateInfo
+    mira("vkCreateComputePipelines", motor.nativo.Llama.a6(g.f.crea_tuberia, g.disp, 0, 1, p, 0, sal))?
+    Tuberia { id: motor.nativo.lee_u64(sal) }
+}
+
+/// Ejecuta un shader con `datos` como parámetros (hasta 32 enteros).
+pub fn Gpu.despacha(mut g: Gpu, t: Tuberia, datos: [u32], x: u32, y: u32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    assert datos.len() <= 32
+    let d = g.z.ceros(128)
+    let _ = motor.nativo.Win.copia_u32(d, datos, datos.len() * 4)
+    let _ = motor.nativo.Llama.a3(g.f.usa_tuberia, g.orden, motor.vk.PIPELINE_BIND_POINT_COMPUTE.to_u64(), t.id)
+    let _ = motor.nativo.Llama.a6(g.f.empuja, g.orden, g.trazado, etapas(g), 0, 128, d)
+    let _ = motor.nativo.Llama.a4(g.f.despacha, g.orden, x.to_u64(), y.to_u64(), 1)
+}

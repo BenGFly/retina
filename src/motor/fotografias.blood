@@ -179,7 +179,7 @@ priv fn cambia_imagen(mut g: Gpu, im: CapasFoto, capa: u32, antes: bool) needs {
     assert g.z.alinea(8) - b == 72
     let copia = motor.vk.PIPELINE_STAGE_TRANSFER_BIT.to_u64()
     let de: u64 = if antes { 1 } else { copia }
-    let a = if antes { copia } else { motor.vk.PIPELINE_STAGE_COMPUTE_SHADER_BIT.to_u64() }
+    let a = if antes { copia } else { motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64() }
     let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, de, a, 0, 0, 0, 0, 0, 1, b)
 }
 
@@ -230,7 +230,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     g.z.u32(0)
     g.z.u32(SAMPLER_CON_IMAGEN)
     g.z.u32(n)
-    g.z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
+    g.z.u32(etapas(g).to_u32())
     g.z.u64(0)
     assert g.z.alinea(8) - campo == 24
     let es = g.z.st(32, 0)  // VkDescriptorSetLayoutCreateInfo
@@ -243,7 +243,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let esquemas = g.z.alinea(8)
     g.z.u64(esquema)
     let rango = g.z.alinea(4)
-    g.z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
+    g.z.u32(etapas(g).to_u32())
     g.z.u32(0)
     g.z.u32(128)
     let tr = g.z.st(motor.vk.ST_PIPELINE_LAYOUT_CREATE_INFO, 0)
@@ -307,4 +307,6 @@ pub fn Gpu.vincula(mut g: Gpu, b: BancoFoto) needs { std.Unsafe, motor.nativo.Ll
     let p = g.z.alinea(8)
     g.z.u64(b.conjunto)
     let _ = motor.nativo.Llama.a8(b.usa, g.orden, motor.vk.PIPELINE_BIND_POINT_COMPUTE.to_u64(), g.trazado, 0, 1, p, 0, 0)
+    // Los enlaces de cálculo (movimiento) y de rayos tienen estado independiente.
+    if g.camino != .Calculo { let _ = motor.nativo.Llama.a8(b.usa, g.orden, PUNTO_RAYOS, g.trazado, 0, 1, p, 0, 0) }
 }

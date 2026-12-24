@@ -1,4 +1,4 @@
-// La tarjeta gráfica: dispositivo, memoria, órdenes y estructuras de aceleración (Vulkan).
+// Apertura del dispositivo y la cola de Vulkan.
 namespace motor.gpu
 
 /// Fallo de la gráfica: qué se estaba haciendo y el código de Vulkan (0 si no lo dio él).
@@ -7,52 +7,12 @@ pub struct Error {
     pub codigo: i32
 }
 
-/// Direcciones de las funciones de Vulkan.
-@derive(Copy)
-pub struct Funciones {
-    /// vkGetDeviceProcAddr: para que otro módulo busque lo que le falte.
-    consulta: u64
-    cola_de: u64
-    crea_deposito: u64
-    reparte_ordenes: u64
-    empieza: u64
-    acaba: u64
-    envia: u64
-    crea_valla: u64
-    espera_valla: u64
-    baja_valla: u64
-    crea_bufer: u64
-    pide_bufer: u64
-    reserva: u64
-    une: u64
-    mapea: u64
-    direccion: u64
-    suelta_bufer: u64
-    suelta_memoria: u64
-    crea_modulo: u64
-    crea_trazado: u64
-    crea_tuberia: u64
-    usa_tuberia: u64
-    empuja: u64
-    despacha: u64
-    barrera: u64
-    copia: u64
-    crea_as: u64
-    mide_as: u64
-    construye_as: u64
-    direccion_as: u64
-    suelta_as: u64
-    asa: u64
-    crea_relojes: u64
-    borra_relojes: u64
-    marca_reloj: u64
-    lee_relojes: u64
-    quieta: u64
-}
-
 pub struct Gpu {
     pub nombre: str
     pub barridas: bool = false
+    /// Camino elegido para el trazador de la escena. Nunca queda en Automatico.
+    pub camino: Camino
+    rayos: FuncionesRayos = FuncionesRayos {}
     disp: u64
     cola: u64
     orden: u64
@@ -74,59 +34,6 @@ pub struct Gpu {
     pub pico_local: u64 = 0
 }
 
-/// Dónde vive un búfer.
-@derive(Copy, Eq)
-pub enum Lugar {
-    /// Solo en la gráfica: lo más rápido.
-    Grafica
-    /// En la memoria del PC, para mandar datos a la gráfica.
-    Subida
-    /// En la memoria del PC, para leer resultados.
-    Lectura
-    /// En la gráfica y visible para otras bibliotecas (el limpiador de ruido).
-    Exportable
-}
-
-@derive(Copy)
-pub struct Bufer {
-    pub id: u64
-    pub mem: u64
-    /// Dirección para los shaders.
-    pub dir: u64
-    /// Dirección para el procesador (0 si no es accesible).
-    pub mapa: u64
-    pub tam: u64
-    /// Vulkan puede pedir más memoria que el tamaño útil del búfer por la alineación.
-    reserva: u64
-    local: bool
-}
-
-/// Estructura de aceleración: el índice con el que los núcleos RT encuentran los triángulos.
-@derive(Copy)
-pub struct Acel {
-    pub id: u64
-    pub dir: u64
-    bufer: Bufer
-    vertices: u64
-    paso: u32
-    n_vertices: u32
-    indices: u64
-    n: u32
-    superior: bool
-    movil: bool
-    barridas: bool = false
-    pub taller_construir: u64
-    pub taller_ajustar: u64
-}
-
-@derive(Copy)
-pub struct Tuberia { id: u64 }
-
-// Para prestar memoria al limpiador de ruido, Windows da un asa y Linux un descriptor de archivo.
-priv const WINDOWS: bool = std.os.target() is .Windows
-priv const TIPO_ASA: u32 = if WINDOWS { motor.vk.EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT } else { 1 }
-priv const ST_MEMORY_GET_FD_INFO_KHR: u32 = 1000074002
-
 priv fn mira(donde: str, r: i32) fails { Error } {
     if r != 0 { fail Error { donde: donde.clone(), codigo: r } }
 }
@@ -143,7 +50,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     Gpu.abre_con_curvas(validar, false)?
 }
 
-// Vulkan 1.3. Las extensiones solo se consultan y activan en escenas con curvas.
+// Extensiones para representar las hebras con esferas barridas.
 priv const ST_BARRIDAS: u32 = 1000429008 // VkPhysicalDeviceRayTracingLinearSweptSpheresFeaturesNV
 priv const ST_DATOS_BARRIDAS: u32 = 1000429009 // VkAccelerationStructureGeometryLinearSweptSpheresDataNV
 priv const TIPO_BARRIDAS: u32 = 1000429005 // VK_GEOMETRY_TYPE_LINEAR_SWEPT_SPHERES_NV
@@ -151,35 +58,12 @@ priv const ST_MANTENIMIENTO5: u32 = 1000470000
 priv const ST_BANDERAS2: u32 = 1000470005
 priv const PERMITE_BARRIDAS: u64 = 0x200000000
 
-priv fn admite_barridas(gipa: u64, inst: u64, fis: u64, mut z: motor.nativo.Zona) -> bool
+pub fn Gpu.abre_con_curvas(validar: bool, curvas: bool) -> Gpu
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    let enumera = coge(gipa, inst, "vkEnumerateDeviceExtensionProperties", mut z)?
-    let n = z.ceros(4)
-    mira("contar extensiones", motor.nativo.Llama.a4(enumera, fis, 0, n, 0))?
-    let lista = z.ceros(motor.nativo.lee_u32(n).to_u64() * 260)
-    mira("leer extensiones", motor.nativo.Llama.a4(enumera, fis, 0, n, lista))?
-    let curva = false
-    let tuberia = false
-    let extra = false
-    for i in 0..motor.nativo.lee_u32(n).to_u64() {
-        let nombre = motor.nativo.lee_texto(lista + i * 260, 256)
-        if nombre == "VK_NV_ray_tracing_linear_swept_spheres" { curva = true }
-        if nombre == "VK_KHR_ray_tracing_pipeline" { tuberia = true }
-        if nombre == "VK_KHR_maintenance5" { extra = true }
-    }
-    if !curva || !tuberia || !extra { return false }
-    let nv = z.st(ST_BARRIDAS, 0)
-    z.u64(0)
-    let m5 = z.st(ST_MANTENIMIENTO5, nv)
-    z.u64(0)
-    let q = z.ceros(motor.vk.TAM_PhysicalDeviceFeatures2)
-    std.ffi.MutPtr.from_raw<u32>(q).write(motor.vk.ST_PHYSICAL_DEVICE_FEATURES_2)
-    std.ffi.MutPtr.from_raw<u64>(q + 8).write(m5)
-    let _ = motor.nativo.Llama.a2(coge(gipa, inst, "vkGetPhysicalDeviceFeatures2", mut z)?, fis, q)
-    motor.nativo.lee_u32(nv + 20) != 0 && motor.nativo.lee_u32(m5 + 16) != 0
+    Gpu.abre_con_camino(validar, curvas, .Automatico)?
 }
 
-pub fn Gpu.abre_con_curvas(validar: bool, curvas: bool) -> Gpu
+pub fn Gpu.abre_con_camino(validar: bool, curvas: bool, pedido: Camino) -> Gpu
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let z = motor.nativo.Zona.nueva(4_194_304)
     let dll = motor.nativo.Win.carga_dll(if WINDOWS { c"vulkan-1.dll" } else { c"libvulkan.so.1" })
@@ -251,7 +135,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     z.u32(familia)
     z.u32(1)
     z.u64(uno)
-    let barridas = if curvas { admite_barridas(gipa, inst, fis, mut z)? } else { false }
+    let equipo = equipo_de(gipa, inst, fis, curvas, pedido, mut z)?
+    let barridas = equipo.barridas
+    let trazador_rayos = equipo.camino != .Calculo
+    let reordena = equipo.camino == .Ser
     let previo: u64 = 0
     if barridas {
         let nv = z.st(ST_BARRIDAS, 0)
@@ -259,6 +146,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         z.u32(1)
         previo = z.st(ST_MANTENIMIENTO5, nv)
         z.u32(1)
+    }
+    if reordena {
+        previo = z.st(ST_REORDENA_FUNCIONES, previo)
+        z.u32(1)
+    }
+    if trazador_rayos {
+        previo = z.st(ST_TUBERIA_RAYOS_FUNCIONES, previo)
+        z.u32(1)
+        z.u32(0)
+        z.u32(0)
+        z.u32(0)
+        z.u32(0)
     }
     let rq = z.st(motor.vk.ST_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, previo)
     z.u32(1)
@@ -281,22 +180,25 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let e2 = z.texto("VK_KHR_ray_query")
     let e3 = z.texto("VK_KHR_deferred_host_operations")
     let e4 = z.texto(if WINDOWS { "VK_KHR_external_memory_win32" } else { "VK_KHR_external_memory_fd" })
-    let e5 = if barridas { z.texto("VK_KHR_ray_tracing_pipeline") } else { 0 }
+    let e5 = if barridas || trazador_rayos { z.texto("VK_KHR_ray_tracing_pipeline") } else { 0 }
     let e6 = if barridas { z.texto("VK_NV_ray_tracing_linear_swept_spheres") } else { 0 }
     let e7 = if barridas { z.texto("VK_KHR_maintenance5") } else { 0 }
+    let e8 = if reordena { z.texto("VK_EXT_ray_tracing_invocation_reorder") } else { 0 }
     let ext = z.alinea(8)
     z.u64(e1)
     z.u64(e2)
     z.u64(e3)
     z.u64(e4)
-    if barridas { z.u64(e5); z.u64(e6); z.u64(e7) }
+    if barridas || trazador_rayos { z.u64(e5) }
+    if barridas { z.u64(e6); z.u64(e7) }
+    if reordena { z.u64(e8) }
     let cd = z.st(motor.vk.ST_DEVICE_CREATE_INFO, f2)
     z.u32(0)
     z.u32(1)
     z.u64(cq)
     z.u32(0)
     z.u64(0)
-    z.u32(if barridas { 7 } else { 4 })
+    z.u32(4 + (if barridas || trazador_rayos { 1u32 } else { 0 }) + (if barridas { 2u32 } else { 0 }) + (if reordena { 1u32 } else { 0 }))
     z.u64(ext)
     z.u64(0)
     assert z.alinea(8) - cd == motor.vk.TAM_DeviceCreateInfo
@@ -325,6 +227,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         suelta_bufer: coge(g, disp, "vkDestroyBuffer", mut z)?
         suelta_memoria: coge(g, disp, "vkFreeMemory", mut z)?
         crea_modulo: coge(g, disp, "vkCreateShaderModule", mut z)?
+        suelta_modulo: coge(g, disp, "vkDestroyShaderModule", mut z)?
+        suelta_tuberia: coge(g, disp, "vkDestroyPipeline", mut z)?
         crea_trazado: coge(g, disp, "vkCreatePipelineLayout", mut z)?
         crea_tuberia: coge(g, disp, "vkCreateComputePipelines", mut z)?
         usa_tuberia: coge(g, disp, "vkCmdBindPipeline", mut z)?
@@ -369,7 +273,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
 
     // Todos los shaders comparten trazado: 128 bytes empujados, sin descriptores.
     let rango = z.alinea(4)
-    z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
+    z.u32(etapas_de(equipo.camino))
     z.u32(0)
     z.u32(128)
     let cl = z.st(motor.vk.ST_PIPELINE_LAYOUT_CREATE_INFO, 0)
@@ -387,449 +291,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     z.u32(0)
     mira("vkCreateQueryPool", motor.nativo.Llama.a4(f.crea_relojes, disp, qr, 0, sal))?
     let relojes = motor.nativo.lee_u64(sal)
-    z.vacia()
-    Gpu { nombre, barridas, disp, cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
-}
-
-/// El primer tipo de memoria que cumple `quiero` o, si no hay, el primero que cumple `o_si_no`.
-priv fn tipo_memoria(g: Gpu, validos: u32, quiero: u32, o_si_no: u32) -> Option<u32> {
-    for pide in [quiero, o_si_no] {
-        for i in 0..g.tipos.len() {
-            if (validos >> i.to_u32()) & 1 == 1 && g.tipos[i] & pide == pide { return .Some(i.to_u32()) }
+    let rayos = if trazador_rayos {
+        FuncionesRayos {
+            equipo
+            crea: coge(g, disp, "vkCreateRayTracingPipelinesKHR", mut z)?
+            asas: coge(g, disp, "vkGetRayTracingShaderGroupHandlesKHR", mut z)?
+            lanza: coge(g, disp, "vkCmdTraceRaysKHR", mut z)?
         }
-    }
-    .None
+    } else { FuncionesRayos {} }
+    z.vacia()
+    Gpu { nombre, barridas, camino: equipo.camino, rayos, disp, cola, orden: ordenes[0], valla: vallas[0], ordenes, vallas, trazado, relojes, ns_por_tic: periodo, tipos, f, z }
 }
-
-pub fn Gpu.bufer(mut g: Gpu, tam: u64, lugar: Lugar) -> Bufer
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.z.vacia()
-    let bytes = (std.num.max(tam, 16) + 15) / 16 * 16
-    let sal = g.z.ceros(8)
-    let exporta = lugar == .Exportable
-    let ext = if exporta {
-        let p = g.z.st(motor.vk.ST_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, 0)
-        g.z.u32(TIPO_ASA)
-        p
-    } else { 0 }
-    let ci = g.z.st(motor.vk.ST_BUFFER_CREATE_INFO, ext)
-    g.z.u32(0)
-    g.z.u64(bytes)
-    let uso = motor.vk.BUFFER_USAGE_TRANSFER_SRC_BIT | motor.vk.BUFFER_USAGE_TRANSFER_DST_BIT | motor.vk.BUFFER_USAGE_STORAGE_BUFFER_BIT | motor.vk.BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-    let uso_as = motor.vk.BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | motor.vk.BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR
-    g.z.u32(if exporta || lugar == .Lectura { uso } else { uso | uso_as })
-    g.z.u32(0)
-    g.z.u32(0)
-    g.z.u64(0)
-    assert g.z.alinea(8) - ci == motor.vk.TAM_BufferCreateInfo
-    mira("vkCreateBuffer", motor.nativo.Llama.a4(g.f.crea_bufer, g.disp, ci, 0, sal))?
-    let id = motor.nativo.lee_u64(sal)
-    let req = g.z.ceros(24)
-    let _ = motor.nativo.Llama.a3(g.f.pide_bufer, g.disp, id, req)
-    let pide = motor.nativo.lee_u64(req)
-    let validos = motor.nativo.lee_u32(req + 16)
-    let loc = motor.vk.MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-    let vis = motor.vk.MEMORY_PROPERTY_HOST_VISIBLE_BIT | motor.vk.MEMORY_PROPERTY_HOST_COHERENT_BIT
-    let tipo = match lugar {
-        .Grafica | .Exportable => tipo_memoria(g, validos, loc, loc)
-        .Subida => tipo_memoria(g, validos, vis, vis)
-        .Lectura => tipo_memoria(g, validos, vis | motor.vk.MEMORY_PROPERTY_HOST_CACHED_BIT, vis)
-    }
-    let .Some(elegido) = tipo else { fail Error { donde: "no hay memoria adecuada", codigo: 0 } }
-    let sig: u64 = 0
-    if exporta {
-        sig = g.z.st(motor.vk.ST_MEMORY_DEDICATED_ALLOCATE_INFO, 0)
-        g.z.u64(0)
-        g.z.u64(id)
-        let e = g.z.st(motor.vk.ST_EXPORT_MEMORY_ALLOCATE_INFO, sig)
-        g.z.u32(TIPO_ASA)
-        sig = e
-    }
-    let marca = g.z.st(motor.vk.ST_MEMORY_ALLOCATE_FLAGS_INFO, sig)
-    g.z.u32(motor.vk.MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT)
-    g.z.u32(0)
-    let ai = g.z.st(motor.vk.ST_MEMORY_ALLOCATE_INFO, marca)
-    g.z.u64(pide)
-    g.z.u32(elegido)
-    mira("vkAllocateMemory", motor.nativo.Llama.a4(g.f.reserva, g.disp, ai, 0, sal))?
-    let mem = motor.nativo.lee_u64(sal)
-    mira("vkBindBufferMemory", motor.nativo.Llama.a4(g.f.une, g.disp, id, mem, 0))?
-    let di = g.z.st(motor.vk.ST_BUFFER_DEVICE_ADDRESS_INFO, 0)
-    g.z.u64(id)
-    let dir = motor.nativo.Llama.r2(g.f.direccion, g.disp, di)
-    let mapa: u64 = 0
-    if lugar == .Subida || lugar == .Lectura {
-        mira("vkMapMemory", motor.nativo.Llama.a6(g.f.mapea, g.disp, mem, 0, bytes, 0, sal))?
-        mapa = motor.nativo.lee_u64(sal)
-    }
-    let local = (g.tipos[elegido.to_u64()] & loc) != 0
-    g.reservado += pide
-    g.pico_reservado = std.num.max(g.pico_reservado, g.reservado)
-    if local {
-        g.reservado_local += pide
-        g.pico_local = std.num.max(g.pico_local, g.reservado_local)
-    }
-    Bufer { id, mem, dir, mapa, tam: bytes, reserva: pide, local }
-}
-
-pub fn Gpu.suelta(mut g: Gpu, b: Bufer) needs { std.Unsafe, motor.nativo.Llama } {
-    if b.id == 0 { return }
-    let _ = motor.nativo.Llama.a3(g.f.suelta_bufer, g.disp, b.id, 0)
-    let _ = motor.nativo.Llama.a3(g.f.suelta_memoria, g.disp, b.mem, 0)
-    g.reservado -= b.reserva
-    if b.local { g.reservado_local -= b.reserva }
-}
-
-/// Asa de Windows con la que otra biblioteca puede abrir la misma memoria.
-pub fn Gpu.asa(mut g: Gpu, b: Bufer) -> u64
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.z.vacia()
-    let sal = g.z.ceros(8)
-    let i = g.z.st(if WINDOWS { motor.vk.ST_MEMORY_GET_WIN32_HANDLE_INFO_KHR } else { ST_MEMORY_GET_FD_INFO_KHR }, 0)
-    g.z.u64(b.mem)
-    g.z.u32(TIPO_ASA)
-    mira("compartir memoria", motor.nativo.Llama.a3(g.f.asa, g.disp, i, sal))?
-    motor.nativo.lee_u64(sal)
-}
-
-// ---------------------------------------------------------------------------------------------
-// Órdenes
-
-/// Selecciona cuál de las dos ranuras de órdenes, valla y relojes se usa.
-pub fn Gpu.usa_ranura(mut g: Gpu, i: u64) {
-    g.ranura = i & 1
-    g.orden = g.ordenes[g.ranura]
-    g.valla = g.vallas[g.ranura]
-}
-
-/// Empieza a apuntar trabajo para la gráfica.
-pub fn Gpu.empieza(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.z.vacia()
-    let i = g.z.st(motor.vk.ST_COMMAND_BUFFER_BEGIN_INFO, 0)
-    g.z.u32(motor.vk.COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
-    g.z.u64(0)
-    mira("vkBeginCommandBuffer", motor.nativo.Llama.a2(g.f.empieza, g.orden, i))?
-    let q = g.ranura * 2
-    let _ = motor.nativo.Llama.a4(g.f.borra_relojes, g.orden, g.relojes, q, 2)
-    let _ = motor.nativo.Llama.a4(g.f.marca_reloj, g.orden, 1, g.relojes, q)
-}
-
-/// Igual que `empieza`, pero espera en la gráfica a lo enviado antes de abrir el cronómetro.
-pub fn Gpu.empieza_tras(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.z.vacia()
-    let i = g.z.st(motor.vk.ST_COMMAND_BUFFER_BEGIN_INFO, 0)
-    g.z.u32(motor.vk.COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
-    g.z.u64(0)
-    mira("vkBeginCommandBuffer", motor.nativo.Llama.a2(g.f.empieza, g.orden, i))?
-    g.barrera()
-    let q = g.ranura * 2
-    let _ = motor.nativo.Llama.a4(g.f.borra_relojes, g.orden, g.relojes, q, 2)
-    let _ = motor.nativo.Llama.a4(g.f.marca_reloj, g.orden, motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64(), g.relojes, q)
-}
-
-/// Lanza lo apuntado y no espera: el procesador puede ir preparando lo siguiente.
-pub fn Gpu.lanza(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    let _ = motor.nativo.Llama.a4(g.f.marca_reloj, g.orden, motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64(), g.relojes, g.ranura * 2 + 1)
-    mira("vkEndCommandBuffer", motor.nativo.Llama.a1(g.f.acaba, g.orden))?
-    let lista = g.z.alinea(8)
-    g.z.u64(g.orden)
-    let s = g.z.st(motor.vk.ST_SUBMIT_INFO, 0)
-    g.z.u32(0)
-    g.z.u64(0)
-    g.z.u64(0)
-    g.z.u32(1)
-    g.z.u64(lista)
-    g.z.u32(0)
-    g.z.u64(0)
-    assert g.z.alinea(8) - s == motor.vk.TAM_SubmitInfo
-    mira("vkQueueSubmit", motor.nativo.Llama.a4(g.f.envia, g.cola, 1, s, g.valla))?
-}
-
-/// Espera a que acabe lo lanzado. Devuelve los milisegundos que ha tardado la gráfica.
-pub fn Gpu.espera(mut g: Gpu) -> f32 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.z.vacia()
-    let v = g.z.alinea(8)
-    g.z.u64(g.valla)
-    mira("vkWaitForFences", motor.nativo.Llama.a5(g.f.espera_valla, g.disp, 1, v, 1, 20_000_000_000))?
-    mira("vkResetFences", motor.nativo.Llama.a3(g.f.baja_valla, g.disp, 1, v))?
-    let t = g.z.ceros(16)
-    let _ = motor.nativo.Llama.a8(g.f.lee_relojes, g.disp, g.relojes, g.ranura * 2, 2, 16, t, 8, 1)
-    let tics = motor.nativo.lee_u64(t + 8).wrapping_sub(motor.nativo.lee_u64(t))
-    (tics.to_f64() * g.ns_por_tic.to_f64() / 1.0e6).to_f32()
-}
-
-/// Lo de después no empieza hasta que lo de antes haya acabado de escribir.
-pub fn Gpu.barrera(mut g: Gpu) needs { std.Unsafe, motor.nativo.Llama } {
-    let b = g.z.st(motor.vk.ST_MEMORY_BARRIER, 0)
-    g.z.u32(motor.vk.ACCESS_MEMORY_WRITE_BIT)
-    g.z.u32(motor.vk.ACCESS_MEMORY_READ_BIT | motor.vk.ACCESS_MEMORY_WRITE_BIT)
-    let t = motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64()
-    let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, t, t, 0, 1, b, 0, 0, 0, 0)
-}
-
-pub fn Gpu.copia(mut g: Gpu, de: Bufer, a: Bufer, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
-    g.copia_desde(de, 0, a, tam)
-}
-
-pub fn Gpu.copia_desde(mut g: Gpu, de: Bufer, inicio: u64, a: Bufer, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
-    g.copia_entre(de, inicio, a, 0, tam)
-}
-
-/// Para enviar los planos y la guía de movimiento en una sola transferencia de la memoria del PC.
-pub fn Gpu.copia_entre(mut g: Gpu, de: Bufer, inicio: u64, a: Bufer, destino: u64, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
-    assert inicio <= de.tam && tam <= de.tam - inicio && destino <= a.tam && tam <= a.tam - destino
-    let r = g.z.alinea(8)
-    g.z.u64(inicio)
-    g.z.u64(destino)
-    g.z.u64(tam)
-    let _ = motor.nativo.Llama.a5(g.f.copia, g.orden, de.id, a.id, 1, r)
-}
-
-pub fn Gpu.tuberia(mut g: Gpu, spirv: [u8]) -> Tuberia
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.tuberia_con_opcion(spirv, false)?
-}
-
-/// Activa la constante de especialización 0 al crear la tubería. Con la opción apagada
-/// el controlador puede descartar por completo la lectura de texturas del trazador.
-pub fn Gpu.tuberia_con_opcion(mut g: Gpu, spirv: [u8], activa: bool) -> Tuberia
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.tuberia_especializada(spirv, if activa { 1u32 } else { 0 })?
-}
-
-/// Máscara de funciones en la constante de especialización 0. El controlador elimina
-/// las ramas desactivadas antes de ejecutar el primer rayo.
-pub fn Gpu.tuberia_especializada(mut g: Gpu, spirv: [u8], opciones: u32) -> Tuberia
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    g.tuberia_con_curvas(spirv, opciones, false)?
-}
-
-pub fn Gpu.tuberia_con_curvas(mut g: Gpu, spirv: [u8], opciones: u32, barridas: bool) -> Tuberia
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    let codigo = motor.nativo.Zona.nueva(spirv.len() + 64)
-    let c = codigo.ceros(spirv.len())
-    let _ = motor.nativo.Win.copia_u8(c, spirv, spirv.len())
-    g.z.vacia()
-    let sal = g.z.ceros(8)
-    let m = g.z.st(motor.vk.ST_SHADER_MODULE_CREATE_INFO, 0)
-    g.z.u32(0)
-    g.z.u64(spirv.len())
-    g.z.u64(c)
-    mira("vkCreateShaderModule", motor.nativo.Llama.a4(g.f.crea_modulo, g.disp, m, 0, sal))?
-    let modulo = motor.nativo.lee_u64(sal)
-    let entrada = g.z.texto("main")
-    let especializacion: u64 = 0
-    if opciones != 0 {
-        let dato = g.z.alinea(4)
-        g.z.u32(opciones)
-        let campo = g.z.alinea(8)
-        g.z.u32(0) // constantID
-        g.z.u32(0) // offset
-        g.z.u64(4) // sizeof(uint32_t)
-        especializacion = g.z.alinea(8)
-        g.z.u32(1)
-        g.z.u64(campo)
-        g.z.u64(4)
-        g.z.u64(dato)
-    }
-    let anterior: u64 = 0
-    if barridas {
-        anterior = g.z.st(ST_BANDERAS2, 0)
-        g.z.u64(PERMITE_BARRIDAS)
-    }
-    let p = g.z.st(motor.vk.ST_COMPUTE_PIPELINE_CREATE_INFO, anterior)
-    g.z.u32(0)
-    let _ = g.z.st(motor.vk.ST_PIPELINE_SHADER_STAGE_CREATE_INFO, 0)
-    g.z.u32(0)
-    g.z.u32(motor.vk.SHADER_STAGE_COMPUTE_BIT)
-    g.z.u64(modulo)
-    g.z.u64(entrada)
-    g.z.u64(especializacion)
-    g.z.u64(g.trazado)
-    g.z.u64(0)
-    g.z.u32(0)
-    assert g.z.alinea(8) - p == motor.vk.TAM_ComputePipelineCreateInfo
-    mira("vkCreateComputePipelines", motor.nativo.Llama.a6(g.f.crea_tuberia, g.disp, 0, 1, p, 0, sal))?
-    Tuberia { id: motor.nativo.lee_u64(sal) }
-}
-
-/// Ejecuta un shader con `datos` como parámetros (hasta 32 enteros).
-pub fn Gpu.despacha(mut g: Gpu, t: Tuberia, datos: [u32], x: u32, y: u32)
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
-    assert datos.len() <= 32
-    let d = g.z.ceros(128)
-    let _ = motor.nativo.Win.copia_u32(d, datos, datos.len() * 4)
-    let _ = motor.nativo.Llama.a3(g.f.usa_tuberia, g.orden, motor.vk.PIPELINE_BIND_POINT_COMPUTE.to_u64(), t.id)
-    let _ = motor.nativo.Llama.a6(g.f.empuja, g.orden, g.trazado, motor.vk.SHADER_STAGE_COMPUTE_BIT.to_u64(), 0, 128, d)
-    let _ = motor.nativo.Llama.a4(g.f.despacha, g.orden, x.to_u64(), y.to_u64(), 1)
-}
-
-// ---------------------------------------------------------------------------------------------
-// Estructuras de aceleración
-
-priv fn banderas(a: Acel) -> u32 {
-    if a.superior { return motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR }
-    if a.movil {
-        motor.vk.BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR | motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-    } else {
-        motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
-    }
-}
-
-/// Escribe la geometría de una estructura de aceleración y devuelve su dirección.
-priv fn escribe_geo(mut z: motor.nativo.Zona, a: Acel) -> u64 needs { std.Unsafe } {
-    let siguiente: u64 = 0
-    if a.barridas {
-        // Cada índice k representa el tramo entre los puntos k y k + 1. El radio
-        // va junto a la posición en el hueco de U y no cambia al doblar los huesos.
-        siguiente = z.st(ST_DATOS_BARRIDAS, 0)
-        z.u32(motor.vk.FORMAT_R32G32B32_SFLOAT)
-        z.u64(a.vertices)
-        z.u64(a.paso.to_u64())
-        z.u32(100) // VK_FORMAT_R32_SFLOAT
-        z.u64(a.vertices + 12)
-        z.u64(a.paso.to_u64())
-        z.u32(motor.vk.INDEX_TYPE_UINT32)
-        z.u64(a.indices)
-        z.u64(4)
-        z.u32(1) // SUCCESSIVE
-        z.u32(1) // CHAINED, tapa el inicio de la curva y el final de cada tramo
-        assert z.alinea(8) - siguiente == 96
-    }
-    let geo = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_GEOMETRY_KHR, siguiente)
-    if a.barridas {
-        z.u32(TIPO_BARRIDAS)
-        for _ in 0..8 { z.u64(0) }
-    } else if a.superior {
-        z.u32(motor.vk.GEOMETRY_TYPE_INSTANCES_KHR)
-        let _ = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR, 0)
-        z.u32(0)
-        z.u64(a.vertices)
-        for _i in 0..4 { z.u64(0) }
-    } else {
-        z.u32(motor.vk.GEOMETRY_TYPE_TRIANGLES_KHR)
-        let _ = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR, 0)
-        z.u32(motor.vk.FORMAT_R32G32B32_SFLOAT)
-        z.u64(a.vertices)
-        z.u64(a.paso.to_u64())
-        z.u32(a.n_vertices - 1)
-        z.u32(motor.vk.INDEX_TYPE_UINT32)
-        z.u64(a.indices)
-        z.u64(0)
-    }
-    // opaca, y cada triángulo se visita una sola vez
-    z.u32(3)
-    assert z.alinea(8) - geo == motor.vk.TAM_AccelerationStructureGeometryKHR
-    geo
-}
-
-/// Escribe la petición de construcción en la posición actual de `z`.
-priv fn escribe_peticion(mut z: motor.nativo.Zona, a: Acel, ajustar: bool, geo: u64, taller: u64) -> u64 needs { std.Unsafe } {
-    let p = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, 0)
-    z.u32(if a.superior { motor.vk.ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR } else { motor.vk.ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR })
-    z.u32(banderas(a))
-    z.u32(if ajustar { motor.vk.BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR } else { motor.vk.BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR })
-    z.u64(if ajustar { a.id } else { 0 })
-    z.u64(a.id)
-    z.u32(1)
-    z.u64(geo)
-    z.u64(0)
-    z.u64(taller)
-    assert z.alinea(8) - p == motor.vk.TAM_AccelerationStructureBuildGeometryInfoKHR
-    p
-}
-
-/// Escribe la geometría y la petición de construcción; devuelve la dirección de la petición.
-priv fn peticion(mut z: motor.nativo.Zona, a: Acel, ajustar: bool, taller: u64) -> u64 needs { std.Unsafe } {
-    let geo = escribe_geo(mut z, a)
-    escribe_peticion(mut z, a, ajustar, geo, taller)
-}
-
-priv fn crea_acel(mut g: Gpu, base: Acel) -> Acel
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    let a = base
-    g.z.vacia()
-    let p = peticion(mut g.z, a, false, 0)
-    let cuenta = g.z.alinea(4)
-    g.z.u32(a.n)
-    let t = g.z.ceros(motor.vk.TAM_AccelerationStructureBuildSizesInfoKHR)
-    std.ffi.MutPtr.from_raw<u32>(t).write(motor.vk.ST_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR)
-    let _ = motor.nativo.Llama.a5(g.f.mide_as, g.disp, motor.vk.ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR.to_u64(), p, cuenta, t)
-    let tam = motor.nativo.lee_u64(t + 16)
-    a.taller_ajustar = motor.nativo.lee_u64(t + 24)
-    a.taller_construir = motor.nativo.lee_u64(t + 32)
-    a.bufer = g.bufer(tam, .Grafica)?
-    let sal = g.z.ceros(8)
-    let c = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, 0)
-    g.z.u32(0)
-    g.z.u64(a.bufer.id)
-    g.z.u64(0)
-    g.z.u64(tam)
-    g.z.u32(if a.superior { motor.vk.ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR } else { motor.vk.ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR })
-    g.z.u64(0)
-    assert g.z.alinea(8) - c == motor.vk.TAM_AccelerationStructureCreateInfoKHR
-    mira("vkCreateAccelerationStructureKHR", motor.nativo.Llama.a4(g.f.crea_as, g.disp, c, 0, sal))?
-    a.id = motor.nativo.lee_u64(sal)
-    let d = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, 0)
-    g.z.u64(a.id)
-    a.dir = motor.nativo.Llama.r2(g.f.direccion_as, g.disp, d)
-    a
-}
-
-priv const SIN_BUFER: Bufer = Bufer { id: 0, mem: 0, dir: 0, mapa: 0, tam: 0, reserva: 0, local: false }
-
-/// Índice de una malla. `paso` son los bytes entre un vértice y el siguiente.
-pub fn Gpu.acel_malla(mut g: Gpu, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_triangulos: u32, movil: bool) -> Acel
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_triangulos, superior: false, movil, taller_construir: 0, taller_ajustar: 0 })?
-}
-
-/// Tramos de esferas barridas con radio distinto en cada extremo.
-pub fn Gpu.acel_curvas(mut g: Gpu, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_tramos: u32, movil: bool) -> Acel
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    if !g.barridas { fail Error { donde: "no hay soporte para esferas barridas", codigo: 0 } }
-    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_tramos, superior: false, movil, barridas: true, taller_construir: 0, taller_ajustar: 0 })?
-}
-
-/// Índice de la escena: hasta `n` objetos descritos en `lista`.
-pub fn Gpu.acel_escena(mut g: Gpu, lista: u64, n: u32) -> Acel
-needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices: lista, paso: 0, n_vertices: 0, indices: 0, n, superior: true, movil: false, taller_construir: 0, taller_ajustar: 0 })?
-}
-
-/// Apunta la construcción (o el ajuste rápido, si la malla solo se ha deformado).
-pub fn Gpu.construye(mut g: Gpu, a: Acel, ajustar: bool, taller: u64) needs { std.Unsafe, motor.nativo.Llama } {
-    let p = peticion(mut g.z, a, ajustar, taller)
-    let r = g.z.alinea(8)
-    g.z.u32(a.n)
-    g.z.u32(0)
-    g.z.u32(0)
-    g.z.u32(0)
-    let rr = g.z.alinea(8)
-    g.z.u64(r)
-    let _ = motor.nativo.Llama.a4(g.f.construye_as, g.orden, 1, p, rr)
-}
-
-/// Construye o ajusta varias estructuras de aceleración a la vez, cada una con su propio trozo de taller.
-pub fn Gpu.construye_lote(mut g: Gpu, acels: [Acel], ajustar: [bool], talleres: [u64]) needs { std.Unsafe, motor.nativo.Llama } {
-    let n = acels.len()
-    if n == 0 { return }
-    assert ajustar.len() == n && talleres.len() == n
-    let geos: Vec<u64> = Vec.with_capacity(n)
-    for i in 0..n { geos.push(escribe_geo(mut g.z, acels[i])) }
-    let infos = g.z.alinea(8)
-    for i in 0..n { let _ = escribe_peticion(mut g.z, acels[i], ajustar[i], geos[i], talleres[i]) }
-    let rangos = g.z.alinea(8)
-    for i in 0..n {
-        g.z.u32(acels[i].n)
-        g.z.u32(0)
-        g.z.u32(0)
-        g.z.u32(0)
-    }
-    let rr = g.z.alinea(8)
-    for i in 0..n { g.z.u64(rangos + i * 16) }
-    let _ = motor.nativo.Llama.a4(g.f.construye_as, g.orden, n, infos, rr)
-}
-
-/// La misma estructura leyendo sus datos de otra dirección.
-pub fn Acel.con_datos(a: Acel, datos: u64) -> Acel { Acel { vertices: datos, ..a } }

@@ -409,6 +409,7 @@ fn camara(cual: u64, u: f32, vt: f32, canica: f32, mut e: motor.Escena) {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     // feria abierta [ancho]: se queda con la escena cargada y atiende órdenes (motor/abierto.blood)
     // feria [tramos: 0-287 o 19-23,58-62] [ancho] [instantes] [muestras] [carpeta] [vecinos] [cristal]
+    // Para el banco de pruebas: FERIA_SEMILLA=n cambia los números al azar, FERIA_CRUDO=1 no limpia y FERIA_DETALLE=2 traza al doble y reduce.
     // Cada línea de la salida es JSON: primero la escena y luego un fotograma por línea.
     let t0 = std.perf.now_ns()
     let args = std.os.args()
@@ -421,7 +422,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     let vecinos = if args.len() > 5 { std.num.parse_u64(args[5]) ?? 3 } else { 3 }
     let cristal = if args.len() > 6 { std.num.parse_u64(args[6]) ?? 8 } else { 8 }
     let ancho = n[0].to_u32()
-    let a = motor.Ajustes { archivar: abierta, ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos: n[1].to_u32(), muestras: n[2].to_u32(), estabiliza: vecinos.to_u32(), cristal: cristal.to_u32() }
+    let pide = std.sys.Env.var("FERIA_CAMINO") ?? "automatico"
+    let camino: motor.gpu.Camino = if pide == "automatico" { .Automatico } else if pide == "calculo" { .Calculo }
+        else if pide == "rayos" { .Rayos } else if pide == "rayos+ser" { .Ser } else {
+            std.sys.Stdio.eprintln("FERIA_CAMINO debe ser automatico, calculo, rayos o rayos+ser")
+            return 2
+        }
+    let a = motor.Ajustes { archivar: abierta, camino, ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos: n[1].to_u32(), muestras: n[2].to_u32(), estabiliza: vecinos.to_u32(), cristal: cristal.to_u32(), limpiar: std.sys.Env.var("FERIA_CRUDO") is .None, semilla: (std.num.parse_u64(std.sys.Env.var("FERIA_SEMILLA") ?? "0") ?? 0).to_u32(), detalle: (std.num.parse_u64(std.sys.Env.var("FERIA_DETALLE") ?? "1") ?? 1).to_u32() }
     let e = motor.Escena.nueva()
     let r = monta(mut e) catch {
         motor.ErrorTextura { que } => {
@@ -447,7 +454,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     motor.atiende(mut m, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => pose(s, r, mut x) })?
                     return 0
                 }
-                std.sys.Stdio.write_out("{\"version\":$VERSION,\"grafica\":\"${m.g.nombre}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":${a.trozos},\"muestras\":${a.muestras},\"cristal\":${a.cristal},\"vecinos\":${a.estabiliza},\"triangulos\":$tri,\"hebras\":$tramos,\"objetos\":${e.objetos.len()},\"carga_ms\":${(std.perf.now_ns() - t0) / 1000000}}\n")?
+                std.sys.Stdio.write_out("{\"version\":$VERSION,\"grafica\":\"${m.g.nombre}\",\"camino\":\"${m.g.camino.nombre()}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":${a.trozos},\"muestras\":${a.muestras},\"cristal\":${a.cristal},\"vecinos\":${a.estabiliza},\"triangulos\":$tri,\"hebras\":$tramos,\"objetos\":${e.objetos.len()},\"carga_ms\":${(std.perf.now_ns() - t0) / 1000000}}\n")?
                 for tramo in tramos_f.split(",") {
                     let lados: Vec<str> = [x.clone() for x in tramo.split("-")]
                     let f = std.num.parse_u64(lados[0]) ?? 0

@@ -18,6 +18,28 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.luz_en(8, 8, 16)?
 }
 
+// Sección transversal de 1,5 píxeles. La normal de la guía vale +Z en los
+// aciertos y cero en los fallos. Dividir por esa cobertura aísla la media
+// condicional de la luz, sin medir también el ruido de la silueta.
+priv fn seccion(mut r: motor.Render, mut e: motor.Escena, obj: u64, h: f32, frente: f32, tras: f32) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } fails { std.sys.IoError, motor.gpu.Error } {
+    let paso = 2.0 * e.camara.ojo.z * std.f32.tan(e.camara.fov * 0.008726646) / 32.0
+    let escala = math.Transform.from_scale(math.Vec3.splat(0.75 * paso / 0.2))
+    e.objetos[obj].t = math.Transform.from_translation(v3((0.5 + 0.75 * h) * paso, 0.0, 0.0)).mul(escala)
+    let mal: u8 = 0
+    for i in 0..2 {
+        e.cielo.sol = if i == 0 { math.Vec3.Z } else { math.Vec3.NEG_Z }
+        let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+        let luz = r.luz_en(16, 16, 1)?
+        let cobertura = r.plano_en(.Normal, 16, 16, 1)?.z
+        let integral = if i == 0 { frente } else { tras }
+        let relativo = luz.scale(1.0 / (integral * std.num.max(1.0e-8, cobertura)))
+        // Los tres canales son iguales. La distancia vectorial lleva sqrt(3).
+        mal += cerca("sección h=$h, ${if i == 0 { "reflejo" } else { "transmisión" }} / integral", relativo, math.Vec3.ONE, 0.008660254)?
+    }
+    mal
+}
+
 priv fn prueba(geometria: motor.GeometriaPelo, minimo: bool) -> (u8, bool)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, motor.gpu.Error } {
     let blanco = math.Vec3.ONE
@@ -46,7 +68,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let m_velo = e.material(motor.Material { base: negro, ior: 1.0, opacidad: 0.5 })
     let velo = e.objeto(panel, m_velo, math.Transform.from_translation(v3(0.0, 0.0, -0.5)).mul(math.Transform.from_rotation_x(1.57079633)))
     e.objetos[velo].visible = false
-    let aj = motor.Ajustes { ancho: 32, alto: 32, trozos: 1, muestras: 1, rebotes: 1, limpiar: false, validar: true, hebras: geometria }
+    // `detalle` 2 enciende lo del pelo fino. Por dentro son los 32 × 32 de siempre
+    let aj = motor.Ajustes { ancho: 16, alto: 16, detalle: 2, trozos: 1, muestras: 1, rebotes: 1, limpiar: false, validar: true, hebras: geometria }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
     std.sys.Stdio.write_out("Geometría de prueba   ${if r.g.barridas { "esferas barridas" } else { "tubos" }}\n")?
     let mal: u8 = 0
@@ -82,6 +105,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[velo].visible = false
     e.cielo.sol = v3(0.3, 0.2, 0.93)
     mal += cerca("luz oblicua", traza(mut r, mut e)?, blanco.scale(0.0531115), 0.001)?
+    // Referencias en doble precisión con 131072 intervalos en h entre -1 y 1,
+    // gaussianas de sigma 0,42 / 0,75 y centros en 0, 0,5 y 1, sin pigmento.
+    e.camara.ojo.z = 300.0
+    e.camara.fov = 0.1
+    r.a.trozos = 32
+    r.a.muestras = 64
+    mal += seccion(mut r, mut e, obj, 0.0, 0.08207678, 2.796770)?
+    mal += seccion(mut r, mut e, obj, 0.5, 0.07654151, 2.317667)?
+    mal += seccion(mut r, mut e, obj, 1.0, 0.07047652, 1.440684)?
+    e.objetos[obj].t = math.Transform.IDENTITY
+    e.camara.ojo.z = 3.0
+    e.camara.fov = 0.01
+    r.a.trozos = 1
     r.a.rebotes = 1
     r.a.muestras = 32
     e.cielo = cielo

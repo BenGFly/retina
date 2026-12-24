@@ -7,7 +7,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let h = r.a.alto
     let plano = w.to_u64() * h.to_u64() * 12
     let limpia = if r.limpiador is .Some(_) { r.planos.dir + plano * 3 } else { r.planos.dir }
-    let niveles: u64 = 7
+    let (sale_w, sale_h) = r.mide()
+    // Al trazar más grande hay que encoger más veces para que el resplandor ocupe lo mismo en la imagen
+    let base: u64 = if r.a.detalle >= 4 { 3 } else if r.a.detalle >= 2 { 2 } else { 1 }
+    let niveles = base + 6
     let dirs: Vec<u64> = [limpia]
     let ws: Vec<u32> = [w]
     let hs: Vec<u32> = [h]
@@ -26,21 +29,24 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         let baja = p < niveles
         let de = if final_ { 0 } else if baja { p } else { pasos - p }
         let a = if final_ { 0 } else if baja { p + 1 } else { pasos - p - 1 }
-        if !final_ && v.resplandor <= 0.0 { continue }
-        let lejos = if final_ { 1 } else { de }
-        let d: Vec<u32> = Vec.with_capacity(24)
+        if !final_ && (v.resplandor <= 0.0 || !baja && a < base) { continue }
+        let lejos = if final_ { base } else { de }
+        let aw = if final_ { sale_w } else { ws[a] }
+        let ah = if final_ { sale_h } else { hs[a] }
+        let d: Vec<u32> = Vec.with_capacity(25)
         par(mut d, dirs[de])
         par(mut d, if final_ { r.salida.dir } else { dirs[a] })
-        par(mut d, dirs[1])
+        par(mut d, dirs[base])
         d.push(ws[lejos])
         d.push(hs[lejos])
-        d.push(ws[a])
-        d.push(hs[a])
+        d.push(aw)
+        d.push(ah)
         d.push(if final_ { 2 } else if baja { 0 } else { 1 })
         for x in [v.resplandor, v.exposicion, v.contraste, v.saturacion, v.vineta, v.grano] { d.push(std.f32.to_bits(x)) }
         d.push(fotograma)
         for x in [v.tinte.x, v.tinte.y, v.tinte.z, v.fundido] { d.push(std.f32.to_bits(x)) }
-        r.g.despacha(r.revelador, d, (ws[a] + 7) / 8, (hs[a] + 7) / 8)
+        d.push(r.a.detalle)
+        r.g.despacha(r.revelador, d, (aw + 7) / 8, (ah + 7) / 8)
         r.g.barrera()
     }
     r.g.lanza()?

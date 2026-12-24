@@ -36,7 +36,7 @@ void main() {
   vec3 p[2]; vec2 giro = vec2(0.); float z = 6e4; uint quien = BRILLA;   // el cielo, como lo que solo brilla, no tiene color que separar de la luz
   if (hay) {
     int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true); uint k = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
-    Inst I = Insts(T_.insts).d[i]; Uints ix = Uints(I.indices); quien = 1u + uint(i) % 32767u;
+    Inst I = Insts(T_.insts).d[i]; Uints ix = Uints(I.indices); quien = I.luz == -2 ? PELO : 1u + uint(i) % 32766u;
     Mat mat = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[k] : I.material];
     if (max(mat.base.x, max(mat.base.y, mat.base.z)) < 1e-3 && lum(mat.emision) > 0. && (mat.marcas & M_MAPAS) == 0u) quien |= BRILLA;
     // El color de lo que se ve a través de un cristal tiene tanto ruido como su luz: se juntan los dos a la vez

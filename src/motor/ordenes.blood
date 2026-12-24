@@ -1,0 +1,139 @@
+// Lectura de los cambios y consultas de nombres y valores desde JSON.
+namespace motor
+
+priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, rugosidad, metal, translucido, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, fino, llama, sin_sombra"
+priv const CAMPOS_OBJETO: str = "visible, material, mueve [x,y,z] en metros, gira [x,y,z] en grados, escala"
+priv const CAMPOS_CAMARA: str = "ojo, mira, giro, fov, lente, foco"
+priv const CAMPOS_REVELADO: str = "exposicion, contraste, saturacion, resplandor, vineta, grano, tinte, fundido"
+priv const CAMPOS_CIELO: str = "cenit, horizonte, suelo, curva, estrellas, sol, luz_sol, radio_sol, sol_en_cristal"
+priv const CAMPOS_BRUMA: str = "color, densidad"
+
+/// Todos los que se llaman así. También vale su número.
+priv fn busca_nombre(nombres: Vec<Nombre>, cuantos: u64, nombre: str) -> Vec<u64> {
+    let v: Vec<u64> = []
+    for x in nombres { if x.nombre == nombre { v.push(x.que) } }
+    if v.len() == 0 {
+        let k = std.num.parse_u64(nombre) catch { _ => cuantos }
+        if k < cuantos { v.push(k) }
+    }
+    v
+}
+
+priv fn de_json(e: Escena, campo: str, c: std.json.Cursor) -> Valor fails { Queja, std.json.Bad } {
+    match c.kind()? {
+        .Bool => Valor { x: if c.as_bool()? { 1.0 } else { 0.0 }, y: 0.0, z: 0.0, n: 1 }
+        .Number => Valor { x: c.as_f64()?.to_f32(), y: 0.0, z: 0.0, n: 1 }
+        .Str => {
+            let nombre = c.as_str()?
+            let k = busca_nombre(e.nombres_material, e.materiales.len(), nombre)
+            if campo != "material" || k.len() == 0 { fail Queja { que: "«$campo» no admite «$nombre»" } }
+            Valor { x: k[0].to_f32(), y: 0.0, z: 0.0, n: 1 }
+        }
+        .Array => {
+            let v: Vec<f32> = []
+            let resto = c
+            while resto.next_elem()? is .Some(x) { v.push(x.as_f64()?.to_f32()) }
+            if v.len() != 3 { fail Queja { que: "«$campo» espera un número o tres" } }
+            Valor { x: v[0], y: v[1], z: v[2], n: 3 }
+        }
+        _ => fail Queja { que: "«$campo» espera un número, tres o sí/no" }
+    }
+}
+
+priv fn campos_de(d: Donde) -> str {
+    match d {
+        .Material => CAMPOS_MATERIAL.clone()
+        .Objeto => CAMPOS_OBJETO.clone()
+        .Camara => CAMPOS_CAMARA.clone()
+        .Revelado => CAMPOS_REVELADO.clone()
+        .Cielo => CAMPOS_CIELO.clone()
+        .Bruma => CAMPOS_BRUMA.clone()
+    }
+}
+
+/// Añade a `sale` los cambios de `{campo: valor, ...}` para cada uno de `cuales`.
+priv fn lee_campos(mut e: Escena, d: Donde, cuales: Vec<u64>, c: std.json.Cursor, mut sale: Vec<Retoque>) fails { Queja, std.json.Bad } {
+    let resto = c
+    while resto.next_field()? is .Some(f) {
+        let campo = f.key_str()?
+        let v = de_json(e, campo, f.value)?
+        for que in cuales {
+            let r = Retoque { donde: d, que, campo: campo.clone(), v }
+            if !aplica(mut e, r) { fail Queja { que: "«$campo» no existe o no lleva ${v.n} números. Hay: ${campos_de(d)}" } }
+            sale.push(r)
+        }
+    }
+}
+
+/// Lee una orden `cambia` entera. Si algo está mal no se queda nada a medias.
+priv fn lee_cambios(mut e: Escena, orden: std.json.Cursor) -> Vec<Retoque> fails { Queja, std.json.Bad } {
+    let sale: Vec<Retoque> = []
+    let resto = orden
+    while resto.next_field()? is .Some(f) {
+        let clave = f.key_str()?
+        if clave == "orden" { continue }
+        if clave == "material" || clave == "objeto" {
+            let d: Donde = if clave == "material" { .Material } else { .Objeto }
+            let dentro = f.value
+            while dentro.next_field()? is .Some(g) {
+                let nombre = g.key_str()?
+                let cuales = if clave == "material" { busca_nombre(e.nombres_material, e.materiales.len(), nombre) } else { busca_nombre(e.nombres_objeto, e.objetos.len(), nombre) }
+                if cuales.len() == 0 { fail Queja { que: "no hay ningún $clave llamado «$nombre». Pide {\"orden\":\"lista\"}" } }
+                lee_campos(mut e, d, cuales, g.value, mut sale)?
+            }
+            continue
+        }
+        let d: Donde = if clave == "camara" { .Camara } else if clave == "revelado" { .Revelado } else if clave == "cielo" { .Cielo } else if clave == "bruma" { .Bruma }
+            else { fail Queja { que: "no sé cambiar «$clave». Hay: material, objeto, camara, revelado, cielo, bruma" } }
+        lee_campos(mut e, d, [0], f.value, mut sale)?
+    }
+    sale
+}
+
+priv fn cita(s: str) -> str { std.json.encode(s) }
+
+priv fn tres(v: math.Vec3) -> str { "[${v.x},${v.y},${v.z}]" }
+
+priv fn cuenta_material(m: Material) -> str {
+    "{\"base\":${tres(m.base)},\"base2\":${tres(m.base2)},\"emision\":${tres(m.emision)},\"rugosidad\":${m.rugosidad},\"metal\":${m.metal},\"translucido\":${m.translucido},\"alcance\":${tres(m.alcance)},\"cristal\":${m.cristal},\"ior\":${m.ior},\"barniz\":${m.barniz},\"barniz_rugosidad\":${m.barniz_rugosidad},\"tela\":${tres(m.tela)},\"tela_rugosidad\":${m.tela_rugosidad},\"relieve\":${m.relieve},\"escala\":${m.escala},\"opacidad\":${m.opacidad},\"a_la_vista\":${m.a_la_vista},\"patron\":${m.patron.numero()},\"fino\":${m.fino},\"llama\":${m.llama},\"sin_sombra\":${m.sin_sombra}}"
+}
+
+priv fn nombre_de(nombres: Vec<Nombre>, que: u64) -> str {
+    for x in nombres { if x.que == que { return x.nombre.clone() } }
+    "$que"
+}
+
+/// Nombres sin repetir, y cuántas cosas se han quedado sin nombre.
+priv fn lista(nombres: Vec<Nombre>, cuantos: u64) -> str {
+    let vistos: Vec<str> = []
+    let con_nombre: Vec<bool> = Vec.filled(cuantos, false)
+    let s = "["
+    for x in nombres {
+        con_nombre[x.que] = true
+        if vistos.any({ v => v == x.nombre }) { continue }
+        if vistos.len() > 0 { s.push(",") }
+        s.push(cita(x.nombre))
+        vistos.push(x.nombre.clone())
+    }
+    s.push("]")
+    let sin: u64 = 0
+    for c in con_nombre { if !c { sin += 1 } }
+    "{\"nombres\":$s,\"sin_nombre\":$sin,\"total\":$cuantos}"
+}
+
+priv fn mira(e: Escena, orden: std.json.Cursor) -> str fails { Queja, std.json.Bad } {
+    if orden.opt_str("material")? is .Some(nombre) {
+        let k = busca_nombre(e.nombres_material, e.materiales.len(), nombre)
+        if k.len() == 0 { fail Queja { que: "no hay ningún material llamado «$nombre»" } }
+        return "{\"ok\":true,\"material\":${cuenta_material(e.materiales[k[0]])}}"
+    }
+    if orden.opt_str("objeto")? is .Some(nombre) {
+        let k = busca_nombre(e.nombres_objeto, e.objetos.len(), nombre)
+        if k.len() == 0 { fail Queja { que: "no hay ningún objeto llamado «$nombre»" } }
+        let o = e.objetos[k[0]]
+        return "{\"ok\":true,\"objeto\":{\"piezas\":${k.len()},\"material\":${cita(nombre_de(e.nombres_material, o.material.to_u64()))},\"visible\":${o.visible},\"sitio\":${tres(o.t.translation)},\"triangulos\":${e.mallas[o.malla].n_triangulos()}}}"
+    }
+    let c = e.camara
+    let v = e.revelado
+    "{\"ok\":true,\"camara\":{\"ojo\":${tres(c.ojo)},\"mira\":${tres(c.mira)},\"giro\":${c.giro},\"fov\":${c.fov},\"lente\":${c.lente},\"foco\":${c.foco}},\"revelado\":{\"exposicion\":${v.exposicion},\"contraste\":${v.contraste},\"saturacion\":${v.saturacion},\"resplandor\":${v.resplandor},\"vineta\":${v.vineta},\"grano\":${v.grano},\"fundido\":${v.fundido}}}"
+}

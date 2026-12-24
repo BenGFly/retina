@@ -27,7 +27,7 @@ void salida_paseo(rayQueryEXT q, vec3 d, bool fino, out vec3 p, out vec3 ng, out
   }
   ng = dot(ng, d) > 0. ? ng : -ng;
   ns = dot(ns, ng) > 0. ? ns : -ns;
-  if (fino && (m.patron == 11u || m.patron == 12u)) {
+  if (fino && (m.patron == 11u || m.patron == 12u || (CON_GRANOS && m.patron == 17u))) {
     Golpe g; g.p = p;
     vec3 ra = Verts(I.reposo).d[t.x].p, rb = Verts(I.reposo).d[t.y].p, rc = Verts(I.reposo).d[t.z].p;
     g.pr = w * ra + b.x * rb + b.y * rc;
@@ -35,7 +35,7 @@ void salida_paseo(rayQueryEXT q, vec3 d, bool fino, out vec3 p, out vec3 ng, out
     g.r1 = rb - ra; g.r2 = rc - ra;
     g.uv = vec2(0., w * A.v + b.x * B.v + b.y * C.v);
     g.col = w * color_de(A.u) + b.x * color_de(B.u) + b.y * color_de(C.u);
-    ns = normal_piel(ns, g, m.patron == 12u);
+    ns = CON_GRANOS && m.patron == 17u ? normal_granos(ns, g, m) : normal_piel(ns, g, m.patron == 12u);
   }
 }
 

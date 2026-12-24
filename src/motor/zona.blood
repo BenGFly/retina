@@ -1,0 +1,109 @@
+// Encuadre y márgenes de los fotogramas que se rehacen con cada calidad.
+namespace motor
+
+/// En qué píxeles cae un objeto, con el margen del desenfoque. `None` si queda fuera de la imagen.
+priv fn caja_de(e: Escena, cuales: Vec<u64>, ancho: u32, alto: u32) -> Option<Caja> {
+    let c = e.camara
+    let frente = c.mira.sub(c.ojo).normalize_or_zero()
+    let (lado, arriba) = ejes_de(c)
+    let foco = if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }
+    let por = alto.to_f32() * 0.5 / std.f32.tan(c.fov * 0.5 * 0.017453292)
+    let x0: f32 = 1.0e9
+    let y0: f32 = 1.0e9
+    let x1: f32 = -1.0e9
+    let y1: f32 = -1.0e9
+    for i in cuales {
+        let o = e.objetos[i]
+        if !o.visible { continue }
+        let m = e.mallas[o.malla]
+        let n = m.n_vertices()
+        let paso = std.num.max(n / 4000, 1)
+        let k: u64 = 0
+        while k < n {
+            let p = m.punto(k)
+            // Con huesos basta el primero de cada vértice: solo se busca dónde cae la pieza
+            if m.con_huesos() { p = o.huesos[(m.huesos[k] & 255).to_u64()].transform_point3(p) }
+            let q = o.t.transform_point3(p).sub(c.ojo)
+            let z = q.dot(frente)
+            if z > 0.01 {
+                let x = ancho.to_f32() * 0.5 + q.dot(lado) / z * por
+                let y = alto.to_f32() * 0.5 - q.dot(arriba) / z * por
+                let r = c.lente * std.f32.abs(1.0 / foco - 1.0 / z) * por + 4.0
+                x0 = std.f32.min(x0, x - r)
+                y0 = std.f32.min(y0, y - r)
+                x1 = std.f32.max(x1, x + r)
+                y1 = std.f32.max(y1, y + r)
+            }
+            k += paso
+        }
+    }
+    let ax = std.f32.clamp(x0, 0.0, ancho.to_f32()).to_u32()
+    let ay = std.f32.clamp(y0, 0.0, alto.to_f32()).to_u32()
+    let bx = std.f32.clamp(x1 + 1.0, 0.0, ancho.to_f32()).to_u32()
+    let by = std.f32.clamp(y1 + 1.0, 0.0, alto.to_f32()).to_u32()
+    if x1 < x0 || bx <= ax || by <= ay { return .None }
+    .Some(Caja { x0: ax, y0: ay, x1: bx, y1: by })
+}
+
+priv fn junta(a: Caja, b: Caja) -> Caja {
+    Caja { x0: std.num.min(a.x0, b.x0), y0: std.num.min(a.y0, b.y0), x1: std.num.max(a.x1, b.x1), y1: std.num.max(a.y1, b.y1) }
+}
+
+/// La limpieza mira alrededor de cada píxel: se rehace algo más de lo que se pide.
+priv const MARGEN: u32 = 24
+priv fn con_margen(z: Caja, a: Ajustes) -> Caja {
+    Caja { x0: z.x0 - std.num.min(z.x0, MARGEN), y0: z.y0 - std.num.min(z.y0, MARGEN), x1: std.num.min(z.x1 + MARGEN, a.ancho), y1: std.num.min(z.y1 + MARGEN, a.alto) }
+}
+
+/// Un trozo de la salida, en los píxeles a los que se traza.
+priv fn por_dentro(z: Caja, detalle: u32) -> Caja { Caja { x0: z.x0 * detalle, y0: z.y0 * detalle, x1: z.x1 * detalle, y1: z.y1 * detalle } }
+
+/// Elige la calidad y el trozo que pide la orden para los fotogramas de `desde` a `hasta`. Devuelve qué trozo se enseña.
+priv fn prepara(mut r: Render, mut e: Escena, orden: std.json.Cursor, serie: Ajustes, calidad_normal: str, antes: Original, cambios: Vec<Retoque>, desde: u32, hasta: u32, pose: (f32, mut Escena) -> ()) -> Caja
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Queja, std.json.Bad, motor.gpu.Error } {
+    let calidad = orden.str_or("calidad", calidad_normal)?
+    let (tz, mu, cr, es) = if calidad == "boceto" { (4u32, 2u32, 1u32, 0u32) } else if calidad == "prueba" { (serie.trozos, serie.muestras, serie.cristal, 0u32) }
+        else if calidad == "final" { (serie.trozos, serie.muestras, serie.cristal, serie.estabiliza) } else { fail Queja { que: "calidad: boceto, prueba (un fotograma suelto) o final (con sus vecinos)" } }
+    tz = orden.u64_or("instantes", tz.to_u64())?.to_u32()
+    mu = orden.u64_or("muestras", mu.to_u64())?.to_u32()
+    cr = orden.u64_or("cristal", cr.to_u64())?.to_u32()
+    es = orden.u64_or("estabiliza", es.to_u64())?.to_u32()
+    if tz != r.a.trozos || mu != r.a.muestras || cr != r.a.cristal || es.to_u64() != r.estable.radio { r.calidad(tz, mu, cr, es) }
+    let (w, h) = r.mide()
+    let z = Caja { x0: 0, y0: 0, x1: w, y1: h }
+    r.zona = .None
+    if orden.opt_str("objeto")? is .Some(nombre) {
+        let k = busca_nombre(e.nombres_objeto, e.objetos.len(), nombre)
+        if k.len() == 0 { fail Queja { que: "no hay ningún objeto llamado «$nombre»" } }
+        // Hay que rehacer donde está y donde estaría sin los cambios, en estos fotogramas y en los que se juntan con ellos
+        let cubre: Option<Caja> = .None
+        let ensena: Option<Caja> = .None
+        let radio = r.estable.radio.to_u32()
+        for j in (desde - std.num.min(desde, radio))..hasta + radio + 1 {
+            let t = segundo_de(r.a, j, r.a.trozos / 2)
+            for c in cambios { repon(antes, mut e, c) }
+            pose(t, mut e)
+            if caja_de(e, k, w, h) is .Some(c) { cubre = .Some(if cubre is .Some(q) { junta(q, c) } else { c }) }
+            for c in cambios { let _ = aplica(mut e, c) }
+            if caja_de(e, k, w, h) is .Some(c) {
+                cubre = .Some(if cubre is .Some(q) { junta(q, c) } else { c })
+                if j >= desde && j <= hasta { ensena = .Some(if ensena is .Some(q) { junta(q, c) } else { c }) }
+            }
+        }
+        if ensena is .Some(q) { z = q } else { fail Queja { que: "«$nombre» no sale en el fotograma $desde" } }
+        if cubre is .Some(q) { r.zona = .Some(con_margen(por_dentro(q, r.a.detalle), r.a)) }
+    } else if orden.opt_field("zona")? is .Some(c) {
+        let v: Vec<u32> = []
+        let resto = c
+        while resto.next_elem()? is .Some(x) { v.push(x.as_u64()?.to_u32()) }
+        if v.len() != 4 || v[0] >= v[2] || v[1] >= v[3] || v[2] > w || v[3] > h { fail Queja { que: "zona: [x0,y0,x1,y1] en píxeles, dentro de ${w}x${h}" } }
+        z = Caja { x0: v[0], y0: v[1], x1: v[2], y1: v[3] }
+        r.zona = .Some(con_margen(por_dentro(z, r.a.detalle), r.a))
+    }
+    if orden.bool_or("entera", false)? { r.zona = .None }
+    r.cuenta = Cuenta {}
+    for c in cambios { repon(antes, mut e, c) }
+    for c in cambios { let _ = aplica(mut e, c) }
+    r.adapta(e)?
+    z
+}

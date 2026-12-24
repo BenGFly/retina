@@ -1,0 +1,187 @@
+// Índices de aceleración de mallas, curvas y escenas.
+namespace motor.gpu
+
+/// Estructura de aceleración: el índice con el que los núcleos RT encuentran los triángulos.
+@derive(Copy)
+pub struct Acel {
+    pub id: u64
+    pub dir: u64
+    bufer: Bufer
+    vertices: u64
+    paso: u32
+    n_vertices: u32
+    indices: u64
+    n: u32
+    superior: bool
+    movil: bool
+    barridas: bool = false
+    pub taller_construir: u64
+    pub taller_ajustar: u64
+}
+
+priv fn banderas(a: Acel) -> u32 {
+    if a.superior { return motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR }
+    if a.movil {
+        motor.vk.BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR | motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+    } else {
+        motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
+    }
+}
+
+/// Escribe la geometría de una estructura de aceleración y devuelve su dirección.
+priv fn escribe_geo(mut z: motor.nativo.Zona, a: Acel) -> u64 needs { std.Unsafe } {
+    let siguiente: u64 = 0
+    if a.barridas {
+        // Cada índice k representa el tramo entre los puntos k y k + 1. El radio
+        // va junto a la posición en el hueco de U y no cambia al doblar los huesos.
+        siguiente = z.st(ST_DATOS_BARRIDAS, 0)
+        z.u32(motor.vk.FORMAT_R32G32B32_SFLOAT)
+        z.u64(a.vertices)
+        z.u64(a.paso.to_u64())
+        z.u32(100) // VK_FORMAT_R32_SFLOAT
+        z.u64(a.vertices + 12)
+        z.u64(a.paso.to_u64())
+        z.u32(motor.vk.INDEX_TYPE_UINT32)
+        z.u64(a.indices)
+        z.u64(4)
+        z.u32(1) // SUCCESSIVE
+        z.u32(1) // CHAINED, tapa el inicio de la curva y el final de cada tramo
+        assert z.alinea(8) - siguiente == 96
+    }
+    let geo = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_GEOMETRY_KHR, siguiente)
+    if a.barridas {
+        z.u32(TIPO_BARRIDAS)
+        for _ in 0..8 { z.u64(0) }
+    } else if a.superior {
+        z.u32(motor.vk.GEOMETRY_TYPE_INSTANCES_KHR)
+        let _ = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR, 0)
+        z.u32(0)
+        z.u64(a.vertices)
+        for _i in 0..4 { z.u64(0) }
+    } else {
+        z.u32(motor.vk.GEOMETRY_TYPE_TRIANGLES_KHR)
+        let _ = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR, 0)
+        z.u32(motor.vk.FORMAT_R32G32B32_SFLOAT)
+        z.u64(a.vertices)
+        z.u64(a.paso.to_u64())
+        z.u32(a.n_vertices - 1)
+        z.u32(motor.vk.INDEX_TYPE_UINT32)
+        z.u64(a.indices)
+        z.u64(0)
+    }
+    // opaca, y cada triángulo se visita una sola vez
+    z.u32(3)
+    assert z.alinea(8) - geo == motor.vk.TAM_AccelerationStructureGeometryKHR
+    geo
+}
+
+/// Escribe la petición de construcción en la posición actual de `z`.
+priv fn escribe_peticion(mut z: motor.nativo.Zona, a: Acel, ajustar: bool, geo: u64, taller: u64) -> u64 needs { std.Unsafe } {
+    let p = z.st(motor.vk.ST_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR, 0)
+    z.u32(if a.superior { motor.vk.ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR } else { motor.vk.ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR })
+    z.u32(banderas(a))
+    z.u32(if ajustar { motor.vk.BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR } else { motor.vk.BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR })
+    z.u64(if ajustar { a.id } else { 0 })
+    z.u64(a.id)
+    z.u32(1)
+    z.u64(geo)
+    z.u64(0)
+    z.u64(taller)
+    assert z.alinea(8) - p == motor.vk.TAM_AccelerationStructureBuildGeometryInfoKHR
+    p
+}
+
+/// Escribe la geometría y la petición de construcción; devuelve la dirección de la petición.
+priv fn peticion(mut z: motor.nativo.Zona, a: Acel, ajustar: bool, taller: u64) -> u64 needs { std.Unsafe } {
+    let geo = escribe_geo(mut z, a)
+    escribe_peticion(mut z, a, ajustar, geo, taller)
+}
+
+priv fn crea_acel(mut g: Gpu, base: Acel) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let a = base
+    g.z.vacia()
+    let p = peticion(mut g.z, a, false, 0)
+    let cuenta = g.z.alinea(4)
+    g.z.u32(a.n)
+    let t = g.z.ceros(motor.vk.TAM_AccelerationStructureBuildSizesInfoKHR)
+    std.ffi.MutPtr.from_raw<u32>(t).write(motor.vk.ST_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR)
+    let _ = motor.nativo.Llama.a5(g.f.mide_as, g.disp, motor.vk.ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR.to_u64(), p, cuenta, t)
+    let tam = motor.nativo.lee_u64(t + 16)
+    a.taller_ajustar = motor.nativo.lee_u64(t + 24)
+    a.taller_construir = motor.nativo.lee_u64(t + 32)
+    a.bufer = g.bufer(tam, .Grafica)?
+    let sal = g.z.ceros(8)
+    let c = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_CREATE_INFO_KHR, 0)
+    g.z.u32(0)
+    g.z.u64(a.bufer.id)
+    g.z.u64(0)
+    g.z.u64(tam)
+    g.z.u32(if a.superior { motor.vk.ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR } else { motor.vk.ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR })
+    g.z.u64(0)
+    assert g.z.alinea(8) - c == motor.vk.TAM_AccelerationStructureCreateInfoKHR
+    mira("vkCreateAccelerationStructureKHR", motor.nativo.Llama.a4(g.f.crea_as, g.disp, c, 0, sal))?
+    a.id = motor.nativo.lee_u64(sal)
+    let d = g.z.st(motor.vk.ST_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR, 0)
+    g.z.u64(a.id)
+    a.dir = motor.nativo.Llama.r2(g.f.direccion_as, g.disp, d)
+    a
+}
+
+priv const SIN_BUFER: Bufer = Bufer { id: 0, mem: 0, dir: 0, mapa: 0, tam: 0, reserva: 0, local: false }
+
+/// Índice de una malla. `paso` son los bytes entre un vértice y el siguiente.
+pub fn Gpu.acel_malla(mut g: Gpu, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_triangulos: u32, movil: bool) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_triangulos, superior: false, movil, taller_construir: 0, taller_ajustar: 0 })?
+}
+
+/// Tramos de esferas barridas con radio distinto en cada extremo.
+pub fn Gpu.acel_curvas(mut g: Gpu, vertices: u64, paso: u32, n_vertices: u32, indices: u64, n_tramos: u32, movil: bool) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    if !g.barridas { fail Error { donde: "no hay soporte para esferas barridas", codigo: 0 } }
+    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices, paso, n_vertices, indices, n: n_tramos, superior: false, movil, barridas: true, taller_construir: 0, taller_ajustar: 0 })?
+}
+
+/// Índice de la escena: hasta `n` objetos descritos en `lista`.
+pub fn Gpu.acel_escena(mut g: Gpu, lista: u64, n: u32) -> Acel
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices: lista, paso: 0, n_vertices: 0, indices: 0, n, superior: true, movil: false, taller_construir: 0, taller_ajustar: 0 })?
+}
+
+/// Apunta la construcción (o el ajuste rápido, si la malla solo se ha deformado).
+pub fn Gpu.construye(mut g: Gpu, a: Acel, ajustar: bool, taller: u64) needs { std.Unsafe, motor.nativo.Llama } {
+    let p = peticion(mut g.z, a, ajustar, taller)
+    let r = g.z.alinea(8)
+    g.z.u32(a.n)
+    g.z.u32(0)
+    g.z.u32(0)
+    g.z.u32(0)
+    let rr = g.z.alinea(8)
+    g.z.u64(r)
+    let _ = motor.nativo.Llama.a4(g.f.construye_as, g.orden, 1, p, rr)
+}
+
+/// Construye o ajusta varias estructuras de aceleración a la vez, cada una con su propio trozo de taller.
+pub fn Gpu.construye_lote(mut g: Gpu, acels: [Acel], ajustar: [bool], talleres: [u64]) needs { std.Unsafe, motor.nativo.Llama } {
+    let n = acels.len()
+    if n == 0 { return }
+    assert ajustar.len() == n && talleres.len() == n
+    let geos: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n { geos.push(escribe_geo(mut g.z, acels[i])) }
+    let infos = g.z.alinea(8)
+    for i in 0..n { let _ = escribe_peticion(mut g.z, acels[i], ajustar[i], geos[i], talleres[i]) }
+    let rangos = g.z.alinea(8)
+    for i in 0..n {
+        g.z.u32(acels[i].n)
+        g.z.u32(0)
+        g.z.u32(0)
+        g.z.u32(0)
+    }
+    let rr = g.z.alinea(8)
+    for i in 0..n { g.z.u64(rangos + i * 16) }
+    let _ = motor.nativo.Llama.a4(g.f.construye_as, g.orden, n, infos, rr)
+}
+
+/// La misma estructura leyendo sus datos de otra dirección.
+pub fn Acel.con_datos(a: Acel, datos: u64) -> Acel { Acel { vertices: datos, ..a } }

@@ -1,0 +1,145 @@
+// Carga y especialización de los programas que necesita cada escena.
+namespace motor
+
+/// Los programas de la gráfica ya compilados (`shaders.ps1`).
+pub struct Shaders {
+    trazador: Vec<u8>
+    rayos: Vec<u8> = []
+    ser: Vec<u8> = []
+    piel: Vec<u8>
+    revelado: Vec<u8>
+    movimiento: Vec<u8>
+    estabiliza: Vec<u8>
+}
+
+pub fn Shaders.lee(carpeta: str) -> Shaders needs { std.sys.Fs } fails { std.sys.IoError } {
+    Shaders {
+        trazador: std.sys.Fs.read("$carpeta/trazador.spv")?
+        // Un paquete de cálculo no necesita los generadores de rayos.
+        // Si falta el elegido, programas_para falla con el nombre del archivo.
+        rayos: std.sys.Fs.read("$carpeta/trazador_rayos.spv") ?? []
+        ser: std.sys.Fs.read("$carpeta/trazador_ser.spv") ?? []
+        piel: std.sys.Fs.read("$carpeta/piel.spv")?
+        revelado: std.sys.Fs.read("$carpeta/revelado.spv")?
+        movimiento: std.sys.Fs.read("$carpeta/movimiento.spv")?
+        estabiliza: std.sys.Fs.read("$carpeta/estabiliza.spv")?
+    }
+}
+
+// Comprueba OpEntryPoint y la instrucción de reordenación. Copiar un SPIR-V
+// distinto con el nombre correcto falsearía los tiempos y la clave del crudo.
+priv fn corresponde(b: [u8], camino: motor.gpu.Camino) -> bool {
+    if b.len() < 20 || b.len() % 4 != 0 || palabra_spv(b, 0) != 0x07230203 { return false }
+    let i: u64 = 20
+    let entrada = false
+    let ser = false
+    while i < b.len() {
+        let op = palabra_spv(b, i)
+        let tam = (op >> 16).to_u64() * 4
+        if tam == 0 || tam > b.len() - i { return false }
+        let codigo = op & 65535
+        if codigo == 15 && tam >= 16 {  // OpEntryPoint, GLCompute o RayGenerationKHR
+            entrada = palabra_spv(b, i + 4) == (if camino == .Calculo { 5u32 } else { 5313u32 })
+        }
+        if codigo == 5314 { ser = true }  // OpReorderThreadWithHintEXT
+        i += tam
+    }
+    entrada && ser == (camino == .Ser)
+}
+
+// Solo se guarda el trazador efectivo para adaptar la escena o calcular su clave.
+priv fn programas_para(spv: Shaders, camino: motor.gpu.Camino, archivar: bool) -> Shaders fails { motor.gpu.Error } {
+    let (archivo, codigo) = match camino {
+        .Calculo => ("trazador.spv", spv.trazador.clone())
+        .Rayos => ("trazador_rayos.spv", spv.rayos.clone())
+        .Ser => ("trazador_ser.spv", spv.ser.clone())
+        .Automatico => { fail motor.gpu.Error { donde: "no se eligió el trazador al abrir la gráfica", codigo: 0 } }
+    }
+    if codigo.len() == 0 {
+        fail motor.gpu.Error { donde: "no se ha podido leer $archivo para ${camino.nombre()}. Recompila con ./shaders.ps1", codigo: 0 }
+    }
+    if !corresponde(codigo.view_of(), camino) {
+        fail motor.gpu.Error { donde: "$archivo no corresponde al camino ${camino.nombre()}. Recompila con ./shaders.ps1", codigo: 0 }
+    }
+    Shaders { trazador: move codigo, movimiento: spv.movimiento.clone(), piel: if archivar { spv.piel.clone() } else { [] }, revelado: [], estabiliza: [] }
+}
+
+// Mismos bits que en geometria.glsl.
+priv const IMAGENES: u32 = 1
+priv const ALFA: u32 = 2
+priv const SIN_SOMBRA: u32 = 4
+priv const HUMO: u32 = 8
+priv const SUELO: u32 = 16
+priv const TELA: u32 = 32
+priv const PELO: u32 = 64
+priv const TUBOS: u32 = 128
+priv const CAJAS: u32 = 256
+priv const CORNEA_MIXTA: u32 = 512
+priv const IMAGENES_VK: u32 = 1024
+priv const PATRONES_BASE: u32 = 2048
+priv const FINO_LLAMA: u32 = 4096
+priv const EMISION_MAPA: u32 = 8192
+priv const FAROLES: u32 = 65536
+priv const GRANOS: u32 = 131072
+/// Pelo más fino que un píxel: se enciende con `detalle` 2 o más. Sin ello, el programa es el de siempre y no cuesta nada.
+priv const PELO_FINO: u32 = 262144
+
+/// Lo que un material necesita que lleve el trazador.
+priv fn funciones_de(m: Material) -> u32 {
+    let bits: u32 = 0
+    let patron = m.patron.numero()
+    if m.con_texturas() { bits = bits | IMAGENES }
+    if m.usa_alfa() { bits = bits | ALFA }
+    if m.sin_sombra { bits = bits | SIN_SOMBRA }
+    if m.farol { bits = bits | FAROLES }
+    if patron >= 13 && patron <= 16 { bits = bits | SUELO }
+    if patron == 17 { bits = bits | GRANOS }
+    if m.tela.x > 0.0 || m.tela.y > 0.0 || m.tela.z > 0.0 { bits = bits | TELA }
+    if (patron >= 1 && patron <= 8) || (m.relieve > 0.0 && patron != 17) { bits = bits | PATRONES_BASE }
+    if m.fino || m.llama || patron == 9 { bits = bits | FINO_LLAMA }
+    if m.mapa_emision.imagen != 0 { bits = bits | EMISION_MAPA }
+    bits
+}
+
+priv fn funciones(e: Escena) -> u32 {
+    let bits: u32 = if e.humos.len() > 0 || e.bruma.densidad != 0.0 { HUMO } else { 0 }
+    if e.humos.len() > 0 { bits = bits | CAJAS }
+    for m in e.materiales { bits = bits | funciones_de(m) }
+    for m in e.mallas {
+        if m.curvas { bits = bits | PELO }
+        // Si hay varios materiales en una instancia, la visibilidad de la córnea
+        // se decide por triángulo. Con un solo material basta la máscara de Vulkan.
+        if m.mats.len() > 0 && (bits & SIN_SOMBRA) != 0 { bits = bits | CORNEA_MIXTA }
+    }
+    bits
+}
+
+/// Lo que se puede añadir con la escena ya cargada. El resto (texturas, alfa, faroles, humos, pelo) necesita sitio reservado.
+priv const ADAPTABLES: u32 = SIN_SOMBRA | HUMO | SUELO | TELA | CORNEA_MIXTA | PATRONES_BASE | FINO_LLAMA | GRANOS
+
+/// Rehace el trazador si la escena `e` usa algo que no llevaba. No quita nada: volver atrás no cuesta.
+pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let faltan = funciones(e) & ADAPTABLES & (r.r.opciones ^ 0xFFFF_FFFF)
+    if faltan == 0 { return }
+    let t0 = std.perf.now_ns()
+    let todas = r.r.opciones | faltan
+    r.g.termina_envios()?
+    let nuevo = trazador_de(mut r.g, r.spv, todas)?
+    let movimiento = r.g.tuberia_con_curvas(r.spv.movimiento, todas, r.g.barridas) catch { err => {
+        r.g.suelta_tuberia(nuevo)
+        fail err
+    } }
+    r.g.suelta_tuberia(r.trazador)
+    r.g.suelta_tuberia(r.estable.movimiento)
+    r.trazador = nuevo
+    r.estable.movimiento = movimiento
+    r.r.opciones = todas
+    r.cuenta.adapta_ms = ms_desde(t0)
+}
+
+/// El trazador que mejor le va a esta gráfica.
+priv fn trazador_de(mut g: motor.gpu.Gpu, spv: Shaders, opciones: u32) -> motor.gpu.Tuberia
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if g.camino != .Calculo { return g.tuberia_rayos(spv.trazador, opciones, g.barridas)? }
+    g.tuberia_con_curvas(spv.trazador, opciones, g.barridas)?
+}

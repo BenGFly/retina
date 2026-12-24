@@ -1,0 +1,122 @@
+// El camino se elige una vez por dispositivo. La escena abierta conserva esa
+// elección aunque un cambio de material obligue a rehacer la tubería.
+namespace motor.gpu
+
+@derive(Copy, Eq)
+pub enum Camino { Automatico, Calculo, Rayos, Ser }
+
+pub fn Camino.nombre(c: Camino) -> str {
+    match c {
+        .Automatico => "automatico"
+        .Calculo => "calculo"
+        .Rayos => "rayos"
+        .Ser => "rayos+ser"
+    }
+}
+
+priv fn elige_camino(pedido: Camino, tuberia: bool, reordena: bool) -> Camino fails { Error } {
+    if pedido == .Calculo { return .Calculo }
+    if !tuberia {
+        if pedido == .Automatico { return .Calculo }
+        fail Error { donde: "la gráfica no admite la tubería de rayos solicitada. Usa calculo", codigo: 0 }
+    }
+    if pedido == .Rayos { return .Rayos }
+    if reordena { return .Ser }
+    if pedido == .Ser { fail Error { donde: "la gráfica no anuncia reordenación de rayos. Usa rayos o calculo", codigo: 0 } }
+    .Rayos
+}
+
+priv const ST_TUBERIA_RAYOS_PROPIEDADES: u32 = 1000347001
+
+// VkPhysicalDeviceRayTracingPipelinePropertiesKHR, en bytes salvo el límite de invocaciones.
+@derive(Copy)
+priv struct Equipo {
+    camino: Camino = .Calculo
+    barridas: bool = false
+    asa: u64 = 0
+    base: u64 = 0
+    paso: u64 = 0
+    maximo: u64 = 0
+}
+
+priv fn equipo_de(gipa: u64, inst: u64, fis: u64, curvas: bool, pedido: Camino, mut z: motor.nativo.Zona) -> Equipo
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    if pedido == .Calculo && !curvas { return Equipo {} }
+    let enumera = coge(gipa, inst, "vkEnumerateDeviceExtensionProperties", mut z)?
+    let n = z.ceros(4)
+    mira("contar extensiones", motor.nativo.Llama.a4(enumera, fis, 0, n, 0))?
+    let lista = z.ceros(motor.nativo.lee_u32(n).to_u64() * 260)
+    mira("leer extensiones", motor.nativo.Llama.a4(enumera, fis, 0, n, lista))?
+    let curva = false
+    let extra = false
+    let tuberia = false
+    let ser = false
+    for i in 0..motor.nativo.lee_u32(n).to_u64() {
+        let nombre = motor.nativo.lee_texto(lista + i * 260, 256)
+        if nombre == "VK_NV_ray_tracing_linear_swept_spheres" { curva = true }
+        if nombre == "VK_KHR_maintenance5" { extra = true }
+        if nombre == "VK_KHR_ray_tracing_pipeline" { tuberia = true }
+        if nombre == "VK_EXT_ray_tracing_invocation_reorder" { ser = true }
+    }
+    if !tuberia { return Equipo { camino: elige_camino(pedido, false, false)? } }
+    // Tener el nombre de la extensión no garantiza que esté disponible la función.
+    let previo: u64 = 0
+    let nv: u64 = 0
+    let m5: u64 = 0
+    if curvas && curva && extra {
+        nv = z.st(ST_BARRIDAS, 0)
+        z.u64(0)
+        m5 = z.st(ST_MANTENIMIENTO5, nv)
+        z.u64(0)
+        previo = m5
+    }
+    let se: u64 = 0
+    if ser && (pedido == .Automatico || pedido == .Ser) {
+        se = z.st(ST_REORDENA_FUNCIONES, previo)
+        z.u64(0)
+        previo = se
+    }
+    let rt = z.st(ST_TUBERIA_RAYOS_FUNCIONES, previo)
+    z.u64(0)
+    z.u64(0)
+    z.u64(0)
+    let q = z.ceros(motor.vk.TAM_PhysicalDeviceFeatures2)
+    std.ffi.MutPtr.from_raw<u32>(q).write(motor.vk.ST_PHYSICAL_DEVICE_FEATURES_2)
+    std.ffi.MutPtr.from_raw<u64>(q + 8).write(rt)
+    let _ = motor.nativo.Llama.a2(coge(gipa, inst, "vkGetPhysicalDeviceFeatures2", mut z)?, fis, q)
+    let barridas = nv != 0 && motor.nativo.lee_u32(nv + 20) != 0 && motor.nativo.lee_u32(m5 + 16) != 0
+    if pedido == .Calculo || motor.nativo.lee_u32(rt + 16) == 0 {
+        return Equipo { camino: elige_camino(pedido, false, false)?, barridas }
+    }
+    // La extensión puede estar expuesta aunque el controlador no reordene.
+    let aviso: u64 = 0
+    if se != 0 && motor.nativo.lee_u32(se + 16) != 0 {
+        aviso = z.st(ST_REORDENA_PROPIEDADES, 0)
+        z.u64(0)
+    }
+    let tabla = z.st(ST_TUBERIA_RAYOS_PROPIEDADES, aviso)
+    z.u64(0)
+    z.u64(0)
+    z.u64(0)
+    z.u64(0)
+    let p = z.ceros(motor.vk.TAM_PhysicalDeviceProperties2)
+    std.ffi.MutPtr.from_raw<u32>(p).write(motor.vk.ST_PHYSICAL_DEVICE_PROPERTIES_2)
+    std.ffi.MutPtr.from_raw<u64>(p + 8).write(tabla)
+    let _ = motor.nativo.Llama.a2(coge(gipa, inst, "vkGetPhysicalDeviceProperties2", mut z)?, fis, p)
+    let camino = elige_camino(pedido, true, aviso != 0 && motor.nativo.lee_u32(aviso + 16) == 1)?
+    let asa = motor.nativo.lee_u32(tabla + 16).to_u64()
+    let base = motor.nativo.lee_u32(tabla + 28).to_u64()
+    let maximo = motor.nativo.lee_u32(tabla + 36).to_u64()
+    let unidad = motor.nativo.lee_u32(tabla + 40).to_u64()
+    if asa == 0 || base == 0 || unidad == 0 || maximo == 0 {
+        fail Error { donde: "la gráfica no da los límites de la tabla de rayos. Usa calculo", codigo: 0 }
+    }
+    let paso = (asa + unidad - 1) / unidad * unidad
+    Equipo { camino, barridas, asa, base, paso, maximo }
+}
+
+pub fn Gpu.comprueba_tamano(g: Gpu, ancho: u32, alto: u32) fails { Error } {
+    if g.camino != .Calculo && ancho.to_u64() * alto.to_u64() > g.rayos.equipo.maximo {
+        fail Error { donde: "la imagen supera el límite de rayos por envío. Reduce la resolución o usa calculo", codigo: 0 }
+    }
+}

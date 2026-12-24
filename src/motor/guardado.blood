@@ -271,7 +271,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { E
             if f.vecinas != clave_movimiento(r) { fail ErrorCrudo { que: "en $ruta no coincide la clave de movimiento de los vecinos de $n" } }
         }
         pose(t, mut e)
-        let luces = escribe_instante(mut r, e, if r.a.semilla_fija { 0u32 } else { n }, k, t)?
+        let luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t)?
         suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces)
     }
     if f.dinamica != clave.valor { fail ErrorCrudo { que: "en $ruta no coincide la clave de escena para $n. Comprueba la cámara, los materiales, las luces y la postura" } }

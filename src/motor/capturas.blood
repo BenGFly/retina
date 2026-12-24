@@ -1,0 +1,89 @@
+// Render y comparación de imágenes y tiras en una sesión abierta.
+namespace motor
+
+/// Imágenes que se recuerdan para poder decir qué ha cambiado.
+priv const RECUERDA: u64 = 12
+
+priv struct Recuerdo { n: u32, pixeles: Vec<u8> }
+
+/// Lo que dio una tira, para compararla consigo misma después de un cambio.
+priv struct Medido { cual: str, media: f32, alto: f32 }
+
+/// Lo que todas las respuestas dicen al final: cuánto se ha trazado y cuánto ha tardado.
+priv fn gasto(r: Render, cola: f32, trazado: f32, t0: u64) -> str {
+    let adapta = if r.cuenta.adapta_ms > 0.0 { "\"adapta_ms\":${r.cuenta.adapta_ms}," } else { "" }
+    "$adapta\"enteros\":${r.cuenta.enteros},\"trozos\":${r.cuenta.trozos},\"rescatados\":${r.cuenta.rescatados},\"cola_ms\":$cola,\"trazado_ms\":$trazado,\"todo_ms\":${ms_desde(t0)}"
+}
+
+/// La orden `imagen`: hace el fotograma `n`, guarda el trozo pedido y dice qué ha cambiado desde la última vez que se hizo.
+priv fn imagen(mut r: Render, mut e: Escena, orden: std.json.Cursor, serie: Ajustes, antes: Original, cambios: Vec<Retoque>, mut recuerdos: Vec<Recuerdo>, cola: f32, pose: (f32, mut Escena) -> ()) -> str
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Queja, std.json.Bad, motor.gpu.Error, image.Error, std.sys.IoError } {
+    let t0 = std.perf.now_ns()
+    let n = orden.u64_or("n", 0)?.to_u32()
+    let z = prepara(mut r, mut e, orden, serie, "prueba", antes, cambios, n, n, { s, mut x => pose(s, mut x) })?
+    let t = hace(mut r, mut e, n, antes, cambios, { s, mut x => pose(s, mut x) })?
+    let aproximada = false
+    for c in r.crudos {
+        if c.a_trozos && c.n != NADIE && c.n + r.estable.radio >= n.to_u64() && c.n <= n.to_u64() + r.estable.radio { aproximada = true }
+    }
+    let amplia = std.num.clamp(orden.u64_or("amplia", 1)?.to_u32(), 1, 8)
+    let s = "{\"ok\":true,\"n\":$n,\"zona\":[${z.x0},${z.y0},${z.x1},${z.y1}]"
+    for x in recuerdos {
+        if x.n == n { s.push(",\"cambia\":${diferencia(x.pixeles.view_of(), r.imagen.view_of(), r.mide().0, z)}") }
+    }
+    recuerdos.retain({ x => x.n != n })
+    // el más antiguo deja sitio
+    if recuerdos.len() >= RECUERDA {
+        let viejo = recuerdos[0].n
+        recuerdos.retain({ x => x.n != viejo })
+    }
+    recuerdos.push(Recuerdo { n, pixeles: r.imagen.clone() })
+    let sale = orden.str_or("sale", "")?
+    if sale.len() > 0 {
+        let trozo = recorta(r.imagen.view_of(), r.mide().0, z, amplia)
+        std.sys.Fs.write(sale, motor.png.codifica_rgb((z.x1 - z.x0) * amplia, (z.y1 - z.y0) * amplia, trozo.view_of())?)?
+        s.push(",\"sale\":${cita(sale)}")
+    }
+    s.push(",\"aproximada\":$aproximada,${gasto(r, cola, t.trazado, t0)}}")
+    s
+}
+
+/// La orden `tira`: hace `cuantos` fotogramas desde `n`, mide lo que tiemblan en el trozo pedido y los guarda en fila.
+priv fn mide_tira(mut r: Render, mut e: Escena, orden: std.json.Cursor, serie: Ajustes, antes: Original, cambios: Vec<Retoque>, mut medidos: Vec<Medido>, cola: f32, pose: (f32, mut Escena) -> ()) -> str
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { Queja, std.json.Bad, motor.gpu.Error, image.Error, std.sys.IoError } {
+    let t0 = std.perf.now_ns()
+    let n = orden.u64_or("n", 0)?.to_u32()
+    let cuantos = std.num.clamp(orden.u64_or("cuantos", 5)?.to_u32(), 3, 16)
+    let z = prepara(mut r, mut e, orden, serie, "final", antes, cambios, n, n + cuantos - 1, { s, mut x => pose(s, mut x) })?
+    let trozos: Vec<Vec<u8>> = []
+    let trazado: f32 = 0.0
+    for j in n..n + cuantos {
+        trazado += hace(mut r, mut e, j, antes, cambios, { s, mut x => pose(s, mut x) })?.trazado
+        trozos.push(recorta(r.imagen.view_of(), r.mide().0, z, 1))
+    }
+    let w = z.x1 - z.x0
+    let h = z.y1 - z.y0
+    let t = tiembla(trozos, w, h)
+    let s = "{\"ok\":true,\"n\":$n,\"cuantos\":$cuantos,\"zona\":[${z.x0},${z.y0},${z.x1},${z.y1}],\"temblor\":${t.media},\"alto\":${t.alto}"
+    // Con un objeto la zona puede cambiar al moverlo: cuenta lo que se pidió, no dónde ha caído
+    let cual = "$n $cuantos ${orden.str_or("objeto", "")?} ${r.a.trozos} ${r.a.muestras} ${r.a.cristal} ${r.estable.radio}"
+    if orden.opt_str("objeto")? is .None { cual.push(" ${z.x0} ${z.y0} ${z.x1} ${z.y1}") }
+    for x in medidos { if x.cual == cual { s.push(",\"antes\":{\"temblor\":${x.media},\"alto\":${x.alto}}") } }
+    medidos.retain({ x => x.cual != cual })
+    medidos.push(Medido { cual, media: t.media, alto: t.alto })
+    s.push(",\"peores\":[")
+    for i in 0..t.peores.len() {
+        let c = t.peores[i].caja
+        if i > 0 { s.push(",") }
+        s.push("{\"zona\":[${z.x0 + c.x0},${z.y0 + c.y0},${z.x0 + c.x1},${z.y0 + c.y1}],\"temblor\":${t.peores[i].temblor}}")
+    }
+    s.push("]")
+    let sale = orden.str_or("sale", "")?
+    if sale.len() > 0 {
+        let l = monta_tira(trozos, w, h)
+        std.sys.Fs.write(sale, motor.png.codifica_rgb(l.ancho, l.alto, l.pixeles.view_of())?)?
+        s.push(",\"sale\":${cita(sale)}")
+    }
+    s.push(",${gasto(r, cola, trazado, t0)}}")
+    s
+}

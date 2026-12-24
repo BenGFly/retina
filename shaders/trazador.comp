@@ -1,8 +1,21 @@
 #version 460
+// El mismo trazador se ejecuta como cálculo o generador de rayos. Solo la
+// variante SER necesita la extensión para juntar los que van a hacer lo mismo.
 #extension GL_EXT_ray_query : require
+#ifdef RAYOS
+#extension GL_EXT_ray_tracing : require
+#endif
+#ifdef SER
+#extension GL_EXT_shader_invocation_reorder : require
+#endif
 #extension GL_GOOGLE_include_directive : require
 #include "comun.glsl"
+#ifdef RAYOS
+#define PIXEL gl_LaunchIDEXT.xy
+#else
 layout(local_size_x = 8, local_size_y = 8) in;
+#define PIXEL gl_GlobalInvocationID.xy
+#endif
 layout(push_constant, scalar) uniform P { uint64_t toma; uvec2 desde; } pc;   // desde: esquina del trozo que se rehace
 Toma T_;
 #include "azar.glsl"
@@ -12,6 +25,7 @@ Toma T_;
 #include "materiales/camaleon.glsl"
 #include "materiales/suelo.glsl"
 #include "materiales/bichos.glsl"
+#include "materiales/granos.glsl"
 #include "materiales/patrones.glsl"
 #include "reflejo.glsl"
 #include "materiales/pelo.glsl"
@@ -53,6 +67,15 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
         rayQueryConfirmIntersectionEXT(q);
       }
     }
+#ifdef SER
+    // Tras cada choque, los rayos se juntan por lo que les toca hacer: cielo, pelo o el material de lo que han encontrado
+    { uint clase = 0u;
+      if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
+        clase = 1u + (I.mats != 0ul ? Uints(I.mats).d[uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true))] : I.material);
+      }
+      reorderThreadEXT(clase, 6u); }
+#endif
     bool al_cielo = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; float largo = al_cielo ? 1e6 : rayQueryGetIntersectionTEXT(q, true);
     if (CON_HUMO) {
       HumoG h; float t = -1.; if (CON_CAJAS) { if (fin) T *= cruza_humo(o, d, largo); else t = choca_humo(o, d, largo, h); }
@@ -77,8 +100,11 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       if (I.luz == -2) {
         if (CON_HUMO && fin) break;
         Mat m = Mats(T_.mats).d[I.material];
+        g_frontal = recto && reb == 0u;
         Fibra h = fibra(q, I, m, -d);
-        if (!hecho) { alb = talb * m.base; nor = h.normal; hecho = true; }
+        // En pelo fino la guía sigue el eje. La normal de la sección oscilaría
+        // de un extremo a otro al mover la cámara una fracción de píxel.
+        if (!hecho) { alb = talb * m.base; nor = fibra_fina() ? h.ejes[1] : h.normal; hecho = true; }
         Capas sin_capas;
         vec3 dl = luz_directa(h.p, vec3(0.), mat3(1.), -d, sin_capas, 3, 0., 0., h) * T;
         if (reb > 0u) dl *= min(1., T_.tope / max(lum(dl), 1e-6));
@@ -173,20 +199,27 @@ bool ve_cristal(uvec2 px) {
   return false;
 }
 
+const uint EXPLORA = 3u;   // instantes iguales para todos antes de repartir
+
 void main() {
-  T_ = Toma(pc.toma); uvec2 px = gl_GlobalInvocationID.xy + pc.desde; if (any(greaterThanEqual(px, T_.res))) return;
+  T_ = Toma(pc.toma); uvec2 px = PIXEL + pc.desde; if (any(greaterThanEqual(px, T_.res))) return;
   uint k = px.y * T_.res.x + px.x; vec3 C = vec3(0.), A = vec3(0.), N = vec3(0.);
   vec2 forma = vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov; uint n_f = 0u, resto = 0u, cuales[MAX_FAROLES_PIXEL];
   if (CON_FAROLES) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
-  uint veces = T_.cristal > 1u && ve_cristal(px) ? T_.cristal : 1u, muestras = T_.muestras * veces;
+  uint veces = T_.cristal > 1u && ve_cristal(px) ? T_.cristal : 1u, tope = max(T_.cristal, 1u); Vec3s D = Vec3s(T_.color + 36ul * uint64_t(T_.res.x) * uint64_t(T_.res.y));
+  // Reparto: tras los primeros instantes, cada píxel pide tantas muestras como ruido lleva visto. El plano donde luego escribe el
+  // limpiador guarda mientras tanto cuánto se apartan unos instantes de otros, medido en lo que se nota ya revelado.
+  if (T_.reparto > 1u) { tope = max(tope, T_.reparto); if (T_.trozo >= EXPLORA) veces = max(veces, uint(clamp(ceil(D.d[k].x / (float(T_.trozo - 1u) * float(T_.n_trozos) * T_.fallo * T_.fallo)), 1., float(T_.reparto)))); }
+  uint muestras = T_.muestras * veces;
   for (uint m = 0u; m < muestras; m++) {
     // las de más van detrás de las de todos los instantes: así ninguna repite números
-    g_i = T_.muestra + m; if (m >= T_.muestras) g_i += (T_.n_trozos - 1u) * T_.muestras + T_.muestra * (veces - 2u); g_sem = mezcla(mezcla(px.x, px.y), T_.semilla); g_dim = 0u; g_pcg = mezcla(g_sem, g_i);
+    g_i = T_.muestra + m; if (m >= T_.muestras) g_i += (T_.n_trozos - 1u) * T_.muestras + T_.muestra * (tope - 2u); g_sem = mezcla(mezcla(px.x, px.y), T_.semilla); g_dim = 0u; g_pcg = mezcla(g_sem, g_i);
     vec2 u = azar2(), l = azar2();
     float r = .42 * sqrt(-2. * log(1. - u.x)); vec2 f = vec2(px) + .5 + r * vec2(cos(2. * PI * u.y), sin(2. * PI * u.y));
     vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
     vec3 d = T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z, o = T_.cam;
     if (T_.lente > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * T_.lente; vec3 w = q * (cos(a) * T_.cam_x + sin(a) * T_.cam_y); o += w; d = d * T_.foco - w; }
+    g_subpixel = f - (vec2(px) + .5);
     vec3 al, no, c = camino(o, normalize(d), al, no);
     if (CON_FAROLES) for (uint i = 0u; i < n_f + T_.n_faroles - resto; i++) { g_dim = 4096u + i; c += luz_de_farol(Faroles(T_.faroles).d[i < n_f ? cuales[i] : resto + i - n_f], s, azar2()); }
     if (any(isnan(c)) || any(isinf(c))) c = vec3(0.);
@@ -194,6 +227,11 @@ void main() {
   }
   float q = 1. / float(muestras), w = 1. / float(T_.trozo + 1u);
   Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
+  if (T_.reparto > 1u) {
+    float x = lum(C) * q; x /= x + T_.blanco;
+    if (T_.trozo == 0u) D.d[k] = vec3(0., x, 0.);
+    else { float d = x - D.d[k].y; D.d[k].y += d * w; D.d[k].x += float(veces) * d * (x - D.d[k].y); }   // varianza de un instante sin refuerzo
+  }
   if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q; }
   else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); n.d[k] = mix(n.d[k], N * q, w); }
 }

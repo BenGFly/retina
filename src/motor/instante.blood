@@ -240,7 +240,7 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
         if (r.r.opciones & SIN_SOMBRA) == 0 && m.sin_sombra {
             fail motor.gpu.Error { donde: "activa sin_sombra antes de Render.nuevo", codigo: 0 }
         }
-        if (r.r.opciones & SUELO) == 0 && m.patron.numero() >= 13 {
+        if (r.r.opciones & SUELO) == 0 && m.patron.numero() >= 13 && m.patron.numero() <= 16 {
             fail motor.gpu.Error { donde: "asigna los patrones Suelo, Iris y Mosca antes de Render.nuevo", codigo: 0 }
         }
         // El trazador se compila solo con lo que la escena usa: lo que falte no fallaría, se vería mal.
@@ -356,6 +356,9 @@ priv fn escribe_instante(mut r: Render, e: Escena, fotograma: u32, trozo: u32, t
     z.u32(n_faroles)
     z.f32(std.f32.cos(std.f32.min(e.cielo.radio_sol * e.cielo.sol_en_cristal, 90.0) * 0.017453292))
     z.u32(r.a.cristal)
-    assert z.uso == 308
+    z.u32(r.a.reparto)
+    z.f32(0.18 / std.f32.max(e.revelado.exposicion, 0.0001))
+    z.f32(r.a.fallo)
+    assert z.uso == 320
     n_luces
 }

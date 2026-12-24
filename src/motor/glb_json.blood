@@ -1,0 +1,188 @@
+// Esquema de la parte JSON del GLB que lee el importador.
+namespace motor.glb
+
+@derive(std.Json)
+priv struct JAtributos {
+    @std.Json(rename: "POSITION") p: Option<u64>
+    @std.Json(rename: "NORMAL") n: Option<u64>
+    @std.Json(rename: "COLOR_0") c: Option<u64>
+    @std.Json(rename: "TEXCOORD_0") uv: Option<u64>
+    @std.Json(rename: "JOINTS_0") j: Option<u64>
+    @std.Json(rename: "WEIGHTS_0") w: Option<u64>
+    /// Radio de la hebra en cada punto, en metros. Solo en primitivas de líneas.
+    @std.Json(rename: "_RADIO") radio: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JParte {
+    attributes: JAtributos
+    indices: Option<u64>
+    material: Option<u64>
+    targets: Option<Vec<JAtributos>>
+    mode: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JMalla { name: Option<str>, primitives: Vec<JParte>, weights: Option<Vec<f64>> }
+
+@derive(std.Json)
+priv struct JNodo {
+    name: Option<str>
+    mesh: Option<u64>
+    skin: Option<u64>
+    camera: Option<u64>
+    children: Option<Vec<u64>>
+    translation: Option<Vec<f64>>
+    rotation: Option<Vec<f64>>
+    scale: Option<Vec<f64>>
+    matrix: Option<Vec<f64>>
+}
+
+@derive(std.Json)
+priv struct JPiel {
+    joints: Vec<u64>
+    @std.Json(rename: "inverseBindMatrices") inversas: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JIndicesDispersos {
+    @std.Json(rename: "bufferView") vista: u64
+    @std.Json(rename: "byteOffset") salto: Option<u64>
+    @std.Json(rename: "componentType") numero: u64
+}
+
+@derive(std.Json)
+priv struct JValoresDispersos {
+    @std.Json(rename: "bufferView") vista: u64
+    @std.Json(rename: "byteOffset") salto: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JDisperso { count: u64, indices: JIndicesDispersos, values: JValoresDispersos }
+
+@derive(std.Json)
+priv struct JAcceso {
+    @std.Json(rename: "bufferView") vista: Option<u64>
+    @std.Json(rename: "byteOffset") salto: Option<u64>
+    @std.Json(rename: "componentType") numero: u64
+    count: u64
+    @std.Json(rename: "type") forma: str
+    normalized: Option<bool>
+    sparse: Option<JDisperso>
+}
+
+@derive(std.Json)
+priv struct JVista {
+    buffer: Option<u64>
+    target: Option<u64>
+    @std.Json(rename: "byteOffset") salto: Option<u64>
+    @std.Json(rename: "byteLength") largo: u64
+    @std.Json(rename: "byteStride") paso: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JDestino { node: Option<u64>, path: str }
+
+@derive(std.Json)
+priv struct JCanal { sampler: u64, target: JDestino }
+
+@derive(std.Json)
+priv struct JCurva { input: u64, output: u64, interpolation: Option<str> }
+
+@derive(std.Json)
+priv struct JAnimacion { channels: Vec<JCanal>, samplers: Vec<JCurva> }
+
+@derive(std.Json)
+priv struct JImagen {
+    @std.Json(rename: "bufferView") vista: Option<u64>
+    @std.Json(rename: "mimeType") tipo: Option<str>
+    uri: Option<str>
+}
+
+@derive(std.Json)
+priv struct JMuestreo {
+    @std.Json(rename: "wrapS") u: Option<u64>
+    @std.Json(rename: "wrapT") v: Option<u64>
+}
+
+@derive(std.Json)
+priv struct JTextura { source: Option<u64>, sampler: Option<u64> }
+
+@derive(std.Json)
+priv struct JMapa {
+    index: u64
+    @std.Json(rename: "texCoord") canal: Option<u64>
+    scale: Option<f64>
+}
+
+@derive(std.Json)
+priv struct JPbr {
+    @std.Json(rename: "baseColorFactor") base: Option<Vec<f64>>
+    @std.Json(rename: "metallicFactor") metal: Option<f64>
+    @std.Json(rename: "roughnessFactor") rugosidad: Option<f64>
+    @std.Json(rename: "baseColorTexture") mapa_base: Option<JMapa>
+    @std.Json(rename: "metallicRoughnessTexture") mapa_metal_rugosidad: Option<JMapa>
+}
+
+@derive(std.Json)
+priv struct JBarniz {
+    @std.Json(rename: "clearcoatFactor") cuanto: Option<f64>
+    @std.Json(rename: "clearcoatRoughnessFactor") rugosidad: Option<f64>
+}
+
+@derive(std.Json)
+priv struct JReflejo {
+    @std.Json(rename: "specularFactor") cuanto: Option<f64>
+    @std.Json(rename: "specularColorFactor") color: Option<Vec<f64>>
+}
+
+@derive(std.Json)
+priv struct JIor { ior: Option<f64> }
+
+@derive(std.Json)
+priv struct JTela {
+    @std.Json(rename: "sheenColorFactor") color: Option<Vec<f64>>
+    @std.Json(rename: "sheenRoughnessFactor") rugosidad: Option<f64>
+}
+
+@derive(std.Json)
+priv struct JExtras {
+    @std.Json(rename: "KHR_materials_sheen") tela: Option<JTela>
+    @std.Json(rename: "KHR_materials_clearcoat") barniz: Option<JBarniz>
+    @std.Json(rename: "KHR_materials_specular") reflejo: Option<JReflejo>
+    @std.Json(rename: "KHR_materials_ior") ior: Option<JIor>
+}
+
+@derive(std.Json)
+priv struct JMaterial {
+    name: Option<str>
+    @std.Json(rename: "alphaMode") alfa: Option<str>
+    @std.Json(rename: "alphaCutoff") corte: Option<f64>
+    @std.Json(rename: "pbrMetallicRoughness") pbr: Option<JPbr>
+    @std.Json(rename: "emissiveFactor") emision: Option<Vec<f64>>
+    @std.Json(rename: "emissiveTexture") mapa_emision: Option<JMapa>
+    @std.Json(rename: "normalTexture") mapa_normal: Option<JMapa>
+    extensions: Option<JExtras>
+}
+
+@derive(std.Json)
+priv struct JPerspectiva { yfov: f64 }
+
+@derive(std.Json)
+priv struct JCamara { perspective: Option<JPerspectiva> }
+
+@derive(std.Json)
+priv struct JTodo {
+    @std.Json(rename: "extensionsRequired") requeridas: Option<Vec<str>>
+    nodes: Option<Vec<JNodo>>
+    meshes: Option<Vec<JMalla>>
+    skins: Option<Vec<JPiel>>
+    accessors: Option<Vec<JAcceso>>
+    @std.Json(rename: "bufferViews") vistas: Option<Vec<JVista>>
+    animations: Option<Vec<JAnimacion>>
+    materials: Option<Vec<JMaterial>>
+    images: Option<Vec<JImagen>>
+    textures: Option<Vec<JTextura>>
+    samplers: Option<Vec<JMuestreo>>
+    cameras: Option<Vec<JCamara>>
+}

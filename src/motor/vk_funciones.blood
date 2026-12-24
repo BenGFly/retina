@@ -1,0 +1,47 @@
+// Puntos de entrada de Vulkan que se resuelven al abrir el dispositivo.
+namespace motor.gpu
+
+/// Direcciones de las funciones de Vulkan.
+@derive(Copy)
+pub struct Funciones {
+    /// vkGetDeviceProcAddr: para que otro módulo busque lo que le falte.
+    consulta: u64
+    cola_de: u64
+    crea_deposito: u64
+    reparte_ordenes: u64
+    empieza: u64
+    acaba: u64
+    envia: u64
+    crea_valla: u64
+    espera_valla: u64
+    baja_valla: u64
+    crea_bufer: u64
+    pide_bufer: u64
+    reserva: u64
+    une: u64
+    mapea: u64
+    direccion: u64
+    suelta_bufer: u64
+    suelta_memoria: u64
+    crea_modulo: u64
+    suelta_modulo: u64
+    suelta_tuberia: u64
+    crea_trazado: u64
+    crea_tuberia: u64
+    usa_tuberia: u64
+    empuja: u64
+    despacha: u64
+    barrera: u64
+    copia: u64
+    crea_as: u64
+    mide_as: u64
+    construye_as: u64
+    direccion_as: u64
+    suelta_as: u64
+    asa: u64
+    crea_relojes: u64
+    borra_relojes: u64
+    marca_reloj: u64
+    lee_relojes: u64
+    quieta: u64
+}

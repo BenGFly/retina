@@ -1,0 +1,122 @@
+// Recorrido del obturador, limpieza y revelado de un fotograma.
+namespace motor
+
+priv fn ms_desde(t: u64) -> f32 { (std.perf.now_ns() - t).to_f32() / 1.0e6 }
+
+/// Traza el fotograma `n`. `pose` coloca la escena en un instante, en segundos.
+pub fn Render.fotograma(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> ()) -> Tiempos
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let t0 = std.perf.now_ns()
+    if r.solo_lectura {
+        fail motor.gpu.Error { donde: "captura de solo lectura. Usa revela_crudo o vacia_crudos antes de volver a trazar", codigo: 0 }
+    }
+    r.limpio = NADIE
+    if r.estable.radio > 0 {
+        let (t, v) = fotograma_estable(mut r, mut e, n, pose)?
+        let revelado = revela(mut r, v, n)?
+        return Tiempos { revelado, total: ms_desde(t0), ..t }
+    }
+    let (trazado, luces) = traza(mut r, mut e, n, pose)?
+    let t1 = std.perf.now_ns()
+    if r.limpiador is .Some(l) { l.pasa()? }
+    let limpieza = ms_desde(t1)
+    if r.claves is .Some(_) { r.limpio = n.to_u64() }
+    let revelado = revela(mut r, e.revelado, n)?
+    Tiempos { trazado, limpieza, revelado, total: ms_desde(t0), luces }
+}
+
+/// Deja en los planos la luz, el color y las normales del fotograma, sin limpiar. Devuelve lo que ha tardado y las luces.
+priv fn traza(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> ()) -> (f32, u32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let crudo: Option<u64> = if r.crudos.len() > 0 { .Some(n.to_u64() % r.crudos.len()) } else { .None }
+    let que: Que = .Todo
+    if crudo is .Some(c) {
+        if r.crudos[c].n == n.to_u64() {
+            if r.zona is .Some(z) {
+                que = .Trozo(z)
+                if r.crudos[c].firma != r.firma { r.crudos[c].a_trozos = true }
+                r.cuenta.trozos += 1
+            } else if r.crudos[c].firma == r.firma && !r.crudos[c].a_trozos {
+                r.cuenta.rescatados += 1
+                return rescata(mut r, mut e, n, c, pose)?
+            }
+        }
+        if que is .Todo {
+            r.crudos[c].n = NADIE
+            if r.zona is .Some(z) && r.a.trozos > APOYO { que = .Nuevo(z); r.cuenta.trozos += 1 }
+        }
+    }
+    if que is .Todo { r.cuenta.enteros += 1 }
+    let trazado: f32 = 0.0
+    let luces: u32 = 0
+    let subidas: [motor.gpu.Bufer; 2] = [r.subida, r.subida2]
+    let clave = Clave {}
+    let archiva = r.claves is .Some(_) && !(que is .Nuevo(_))
+    for k in 0..r.a.trozos {
+        let ranura = (k & 1).to_u64()
+        if k >= 2 {
+            r.g.usa_ranura(ranura)
+            trazado += r.g.espera()?
+        }
+        r.subida = subidas[ranura]
+        let t = segundo_de(r.a, n, k)
+        let hueco: Option<u64> = .None
+        if r.estable.radio > 0 && k == r.a.trozos / 2 {
+            hueco = .Some(n.to_u64() % (2 * r.estable.radio + 1))
+            escribe_vecinas(r, mut e, n, t, pose)
+        }
+        pose(t, mut e)
+        luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t) catch { err => {
+            // Si se corrige la escena y se vuelve a intentar, las dos subidas
+            // deben seguir separadas y el envío anterior ha de estar retirado.
+            r.subida = subidas[0]
+            if k > 0 {
+                r.g.usa_ranura(((k - 1) & 1).to_u64())
+                let _ = r.g.espera()?
+            }
+            r.g.usa_ranura(0)
+            fail err
+        } }
+        if archiva { suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces) }
+        r.g.usa_ranura(ranura)
+        envia_instante(mut r, e, k, luces, hueco, que, crudo)?
+    }
+    if r.a.trozos >= 2 {
+        r.g.usa_ranura(((r.a.trozos - 2) & 1).to_u64())
+        trazado += r.g.espera()?
+    }
+    if r.a.trozos >= 1 {
+        r.g.usa_ranura(((r.a.trozos - 1) & 1).to_u64())
+        trazado += r.g.espera()?
+    }
+    r.subida = subidas[0]
+    r.g.usa_ranura(0)
+    if crudo is .Some(c) {
+        match que {
+            .Todo => { r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: n.to_u64(), firma: r.firma } }
+            .Nuevo(_) => { r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: n.to_u64(), firma: r.firma, a_trozos: true } }
+            _ => {}
+        }
+        if archiva && !r.crudos[c].a_trozos { anota_crudo(mut r, e, n, c, clave.valor) }
+    }
+    (trazado, luces)
+}
+
+/// Las posturas del fotograma anterior y del siguiente, vistas desde el segundo `t` del fotograma `n`.
+priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mut Escena) -> ()) needs { std.Unsafe } {
+    pose(t, mut e)
+    let ahora = e.camara
+    // antes del primer fotograma no hay nada: `pose` no tiene por qué admitir tiempos negativos
+    if n > 0 { pose(t - 1.0 / r.a.fps, mut e) }
+    escribe_postura(r, e, ahora, 0)
+    pose(t + 1.0 / r.a.fps, mut e)
+    escribe_postura(r, e, ahora, 1)
+}
+
+priv fn semilla_de(a: Ajustes, n: u32) -> u32 { if a.semilla_fija { 0 } else { n + a.semilla * 65536 } }
+
+/// En qué segundo cae el instante `k` del fotograma `n`.
+priv fn segundo_de(a: Ajustes, n: u32, k: u32) -> f32 {
+    let dentro = (k.to_f32() + 0.5) / a.trozos.to_f32() * a.obturador
+    (n.to_f32() + dentro) / a.fps
+}

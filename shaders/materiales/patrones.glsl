@@ -47,10 +47,11 @@ Sup superficie(Golpe g, vec3 d) {
     if ((!CON_ALFA || (m.marcas & M_ALFA) == 0u) && g.uv.y >= 0.) s.rug = g.uv.y;
   }
   else if (m.patron == 11u || m.patron == 12u) piel(s, g, m.patron == 12u);
+  else if (CON_GRANOS && m.patron == 17u) granos(s, g, m);
   else if (CON_SUELO && m.patron == 13u) suelo(s, g);
   else if (CON_SUELO && m.patron == 14u) iris(s, g, m.escala);
   else if (CON_SUELO && m.patron == 16u) ojo_mosca(s, g, d);
-  if (CON_PATRONES_BASE && m.relieve > 0.) {
+  if (CON_PATRONES_BASE && m.relieve > 0. && m.patron != 17u) {
     // Cuatro muestras en el mismo orden (centro, X, Y, Z). El bucle evita que el
     // compilador copie cuatro veces todas las funciones de ruido en el trazador.
     const float e = .004;

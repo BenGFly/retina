@@ -2,6 +2,7 @@
 // Dónde estaba y dónde estará el punto (en píxeles), a qué profundidad, profundidad y objeto de ahora, y cuánto gira la superficie
 struct Paso { uint antes, despues, espera, sitio, giro; };
 const uint BRILLA = 0x8000u;   // marca que acompaña al número de objeto
+const uint PELO = 0x7FFFu;     // todas las hebras son el mismo objeto: un rayo por píxel cae en una distinta cada vez, a menudo de otro tono y otra malla
 layout(buffer_reference, scalar) buffer Pasos { Paso d[]; };
 // Cada hueco guarda tres planos seguidos: luz (8 bytes por píxel), color (8) y pasos (20). Los pasos van al final porque son los
 // únicos que se conforman con estar alineados a 4 bytes: con un número impar de píxeles, detrás de ellos no cabe nada de 8.

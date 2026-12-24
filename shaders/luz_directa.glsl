@@ -34,7 +34,7 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
   vec3 L = vec3(0.); vec3 o = wo * B;
   if (lum(T_.sol_color) > 0.) {
     vec2 u = azar2(); float z = 1. - u.x * (1. - T_.sol_cos), r = sqrt(max(0., 1. - z * z)); vec3 d = base(T_.sol_dir) * vec3(r * cos(2. * PI * u.y), r * sin(2. * PI * u.y), z);
-    float pb; vec3 f = CON_PELO && modo == 3 ? evalua_fibra(h, d, pb) : modo == 2 ? vec3(fase(-dot(wo, d), entra)) : modo == 1 ? vec3(max(dot(B[2], d), 0.) / PI) : evalua(c, o, d * B, sin_difuso, pb);
+    float pb; vec3 f = CON_PELO && modo == 3 ? evalua_fibra(h, d, pb, true) : modo == 2 ? vec3(fase(-dot(wo, d), entra)) : modo == 1 ? vec3(max(dot(B[2], d), 0.) / PI) : evalua(c, o, d * B, sin_difuso, pb);
     if (lum(f) > 0. && (modo >= 2 || dot(ng, d) > 0.)) L += f * T_.sol_color * paso(modo >= 2 ? p : aparta(p, ng), d, 1e5);
   }
   if (T_.n_luces > 0u) {

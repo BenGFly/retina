@@ -1,6 +1,6 @@
 // Puente con el sistema y con las funciones que entregan los controladores en marcha.
 // Los nombres son los de Windows; en Linux los pone `linux.c`.
-// Todo lo que toca memoria a mano está aquí y en `gpu.blood`; el resto del motor no lo necesita.
+// Los módulos de motor.gpu usan estas llamadas para escribir las estructuras de Vulkan.
 namespace motor.nativo
 
 pub extern service Win {
@@ -28,6 +28,7 @@ pub extern service Llama {
     @indirect fn a4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32;
     @indirect fn a5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32;
     @indirect fn a6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32;
+    @indirect fn a7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32;
     @indirect fn a8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> i32;
     @indirect fn a9(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64) -> i32;
     @indirect fn a10(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64, k: u64) -> i32;
@@ -49,6 +50,8 @@ pub fn Zona.nueva(tam: u64) -> Zona needs { Win } {
     assert base != 0
     Zona { base, uso: 0, tam }
 }
+
+pub fn Zona.capacidad(z: Zona) -> u64 { z.tam }
 
 pub fn Zona.vacia(mut z: Zona) {
     z.uso = 0

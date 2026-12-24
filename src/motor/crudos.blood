@@ -1,0 +1,92 @@
+// Reserva, recuperación y lectura de los planos sin limpiar.
+namespace motor
+
+/// Rectángulo en píxeles; el borde final queda fuera.
+@derive(Copy, Eq)
+priv struct Caja { x0: u32, y0: u32, x1: u32, y1: u32 }
+
+/// Los tres planos de un fotograma antes de limpiarlos: luz, color y normales.
+@derive(Copy)
+priv struct Crudo {
+    planos: motor.gpu.Bufer
+    /// Qué fotograma es, o NADIE.
+    n: u64 = NADIE
+    /// Con qué escena se trazó entero.
+    firma: u64 = 0
+    /// Si solo vale un trozo: lo de fuera es un boceto o es de antes de un cambio.
+    a_trozos: bool = false
+    ficha: Option<FichaCrudo> = .None
+}
+
+/// Qué parte de la imagen hay que trazar. `Trozo` conserva lo que ya había fuera; `Nuevo` no tiene nada, y fuera hace un boceto.
+@derive(Copy)
+priv enum Que { Todo, Nada, Trozo(Caja), Nuevo(Caja) }
+
+/// Instantes que se trazan enteros cuando solo interesa un trozo: bastan para el resplandor y para que el limpiador acierte el tono.
+priv const APOYO: u32 = 2
+
+/// Lo mismo que `traza`, sin un solo rayo de luz: los planos salen de la ranura `c`.
+priv fn rescata(mut r: Render, mut e: Escena, n: u32, c: u64, pose: (f32, mut Escena) -> ()) -> (f32, u32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let ms: f32 = 0.0
+    let luces: u32 = 0
+    if r.estable.radio > 0 {
+        let k = r.a.trozos / 2
+        let t = segundo_de(r.a, n, k)
+        escribe_vecinas(r, mut e, n, t, pose)
+        pose(t, mut e)
+        luces = escribe_instante(mut r, e, semilla_de(r.a, n), 0, t)?
+        envia_instante(mut r, e, 0, luces, .Some(n.to_u64() % (2 * r.estable.radio + 1)), .Nada, .Some(c))?
+        ms = r.g.espera()?
+    } else {
+        r.g.empieza()?
+        r.g.copia(r.crudos[c].planos, r.planos, r.a.ancho.to_u64() * r.a.alto.to_u64() * 36)
+        r.g.barrera()
+        r.g.lanza()?
+        ms = r.g.espera()?
+    }
+    // el revelado y la toma se leen de la escena tal como queda en el último instante
+    pose(segundo_de(r.a, n, r.a.trozos - 1), mut e)
+    (ms, luces)
+}
+
+/// Reserva sitio para lo trazado de `cuantos` fotogramas seguidos: 36 bytes por píxel cada uno.
+pub fn Render.guarda_crudos(mut r: Render, cuantos: u32) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    // Al cambiar el divisor, n ya no cae en la misma ranura.
+    if cuantos.to_u64() > r.crudos.len() && r.crudos.len() != 0 { r.vacia_crudos() }
+    while r.crudos.len() < cuantos.to_u64() {
+        r.crudos.push(Crudo { planos: r.g.bufer(r.a.ancho.to_u64() * r.a.alto.to_u64() * 36, .Grafica)? })
+    }
+}
+
+/// Luz media de una ventana de la imagen trazada, antes de limpiar y revelar. Para comprobaciones.
+pub fn Render.luz_en(mut r: Render, x0: u32, y0: u32, lado: u32) -> math.Vec3
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    r.plano_en(.Luz, x0, y0, lado)?
+}
+
+pub enum Plano { Luz, Albedo, Normal }
+
+/// Media de la luz o de uno de los dos auxiliares que recibe el limpiador.
+pub fn Render.plano_en(mut r: Render, plano: Plano, x0: u32, y0: u32, lado: u32) -> math.Vec3
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let n = r.a.ancho.to_u64() * r.a.alto.to_u64() * 12
+    let b = r.g.bufer(n, .Lectura)?
+    r.g.empieza()?
+    let inicio = match plano { .Luz => 0u64, .Albedo => n, .Normal => 2 * n }
+    r.g.copia_desde(r.planos, inicio, b, n)
+    r.g.barrera()
+    r.g.lanza()?
+    let _ = r.g.espera()?
+    let v: Vec<f32> = Vec.filled(n / 4, 0.0)
+    let _ = motor.nativo.Win.trae_f32(mut v, b.mapa, n)
+    r.g.suelta(b)
+    let s = math.Vec3.ZERO
+    for y in y0..y0 + lado {
+        for x in x0..x0 + lado {
+            let i = (y.to_u64() * r.a.ancho.to_u64() + x.to_u64()) * 3
+            s = s.add(math.Vec3.new(v[i], v[i + 1], v[i + 2]))
+        }
+    }
+    s.scale(1.0 / (lado * lado).to_f32())
+}

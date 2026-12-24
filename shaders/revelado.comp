@@ -4,7 +4,7 @@
 #include "comun.glsl"
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(push_constant, scalar) uniform P {
-  uint64_t de, a, brillo; uvec2 rde, ra; uint modo; float fuerza, exposicion, contraste, saturacion, vineta, grano; uint semilla; vec3 tinte; float fundido;
+  uint64_t de, a, brillo; uvec2 rde, ra; uint modo; float fuerza, exposicion, contraste, saturacion, vineta, grano; uint semilla; vec3 tinte; float fundido; uint detalle;
 } pc;
 vec3 toma(uint64_t b, uvec2 r, vec2 uv) {
   vec2 p = clamp(uv * vec2(r) - .5, vec2(0.), vec2(r) - 1.); uvec2 i = uvec2(p), j = min(i + 1u, r - 1u); vec2 f = p - vec2(i); Vec3s s = Vec3s(b);
@@ -32,10 +32,16 @@ void main() {
     vec3 c = .25 * toma(pc.de, pc.rde, uv); for (int i = 0; i < 4; i++) { vec2 s = vec2(i & 1, i >> 1) * 2. - 1.; c += .0625 * toma(pc.de, pc.rde, uv + s * t) + .125 * toma(pc.de, pc.rde, uv + (i < 2 ? vec2(s.x, 0.) : vec2(0., i == 2 ? 1. : -1.)) * t); }
     Vec3s(pc.a).d[k] = mix(Vec3s(pc.a).d[k], c, .5);
   } else {
-    vec3 c = Vec3s(pc.de).d[k]; if (pc.fuerza > 0.) c = mix(c, toma(pc.brillo, pc.rde, uv), pc.fuerza);
-    c = min(c, vec3(1e6));   // muy por encima del blanco: más allá se desborda y sale negro
-    vec2 q = (uv - .5) * vec2(float(pc.ra.x) / float(pc.ra.y), 1.); c *= pc.tinte * exp2(pc.exposicion) * mix(1., pow(1. / (1. + dot(q, q)), 2.), pc.vineta) * pc.fundido;
-    c = agx(c);
+    // Lo trazado más grande se reduce después de la curva: así una hebra que quema no se come a las de al lado
+    uvec2 grande = pc.ra * pc.detalle; vec3 suma = vec3(0.);
+    for (uint n = 0u; n < pc.detalle * pc.detalle; n++) {
+      uvec2 g = p * pc.detalle + uvec2(n % pc.detalle, n / pc.detalle); vec2 u = (vec2(g) + .5) / vec2(grande);
+      vec3 c = Vec3s(pc.de).d[g.y * grande.x + g.x]; if (pc.fuerza > 0.) c = mix(c, toma(pc.brillo, pc.rde, u), pc.fuerza);
+      c = min(c, vec3(1e6));   // muy por encima del blanco: más allá se desborda y sale negro
+      vec2 q = (u - .5) * vec2(float(pc.ra.x) / float(pc.ra.y), 1.); c *= pc.tinte * exp2(pc.exposicion) * mix(1., pow(1. / (1. + dot(q, q)), 2.), pc.vineta) * pc.fundido;
+      suma += agx(c);
+    }
+    vec3 c = suma / float(pc.detalle * pc.detalle);
     c = mix(12.92 * c, 1.055 * pow(max(c, 1e-8), vec3(1. / 2.4)) - .055, greaterThan(c, vec3(.0031308)));
     uint s = mezcla(mezcla(p.x, p.y), pc.semilla); float g = a01(s) + a01(mezcla(s, 7u)) - 1.; float l = lum(c); c += g * (pc.grano * (.35 + 2. * l * (1. - l)) + 1. / 255.);
     uvec3 b = uvec3(clamp(c, 0., 1.) * 255. + .5); Pixeles(pc.a).d[k] = b.x | (b.y << 8) | (b.z << 16) | 0xFF000000u;

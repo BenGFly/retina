@@ -1,5 +1,7 @@
 # Retina contra Cycles
 
+> **Cómo leer esto.** Cada motor se midió contra su propia imagen de muchas muestras, sin limpiar, y con los materiales simplificados. Sirve para comparar ruido y tiempo, no para decir que los dos den la misma imagen. Además, con las mismas muestras Retina deja más ruido en la cara, y parte de su ventaja viene de atajos propios de esta escena, como no calcular el relieve fino de las escamas en la luz rebotada. Está en marcha una comparación con la misma escena y una sola referencia de Cycles.
+
 La escena es el camaleón de «Solo ante la mosca», con 6,7 millones de triángulos. Los dos hacen los mismos fotogramas a 2592×1080, con 64 muestras como máximo, desenfoque de movimiento y de lente, y limpieza de ruido. Son medianas de 11 fotogramas seguidos, sin contar el primero, e incluyen guardar el PNG.
 
 - **Cycles, corto**: la escena tal como se entregó, con todos sus materiales.

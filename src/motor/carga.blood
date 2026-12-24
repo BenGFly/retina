@@ -1,0 +1,231 @@
+// Preparación de los recursos que la escena conserva entre fotogramas.
+namespace motor
+
+@derive(Copy)
+priv struct MallaGpu {
+    vertices: motor.gpu.Bufer
+    indices: motor.gpu.Bufer
+    uv: u64
+    mats: u64
+    pesos: u64
+    formas: u64
+    n_formas: u32
+    escala_formas: f32
+    acel: motor.gpu.Acel
+    n: u32
+    primitivas: u32
+}
+
+@derive(Copy)
+priv struct ObjetoGpu {
+    /// Malla ya doblada y su índice propio; solo si el objeto tiene huesos.
+    doblada: u64
+    acel: motor.gpu.Acel
+    dobla: bool
+    /// La aceleración de una pieza oculta puede no haberse construido aún.
+    lista: bool = false
+    transparente: bool
+    translucido: bool
+    /// Sitio de sus huesos en el búfer común.
+    hueso: u32
+    n_huesos: u32 = 0
+    /// Sitio de los pesos de sus expresiones en el mismo búfer, en números sueltos.
+    forma: u32
+}
+
+@derive(Copy)
+priv struct ImagenGpu {
+    /// 16 indica que el filtro directo admite cualquier combinación de bordes.
+    bordes: u32 = 16
+    color: u64 = 0
+    datos: u64 = 0
+    ancho: u32 = 0
+    alto: u32 = 0
+}
+
+/// Dónde empieza cada parte dentro del búfer de escena.
+@derive(Copy)
+priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, formas: u64, humos: u64, total: u64, opciones: u32 }
+
+const MAX_LUCES: u64 = 65_536
+
+priv const TAM_TOMA: u64 = 320
+
+priv fn mult(n: u64, m: u64) -> u64 { (n + m - 1) / m * m }
+
+/// Manda datos a un búfer nuevo que vive solo en la gráfica.
+priv fn sube(mut g: motor.gpu.Gpu, datos_f: Vec<f32>, datos_u: Vec<u32>) -> motor.gpu.Bufer
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let n = (datos_f.len() + datos_u.len()) * 4
+    let b = g.bufer(n, .Grafica)?
+    let s = g.bufer(n, .Subida)?
+    if datos_f.len() > 0 {
+        let _ = motor.nativo.Win.copia_f32(s.mapa, datos_f, n)
+    } else {
+        let _ = motor.nativo.Win.copia_u32(s.mapa, datos_u, n)
+    }
+    g.empieza()?
+    g.copia(s, b, n)
+    g.lanza()?
+    let _ = g.espera()?
+    g.suelta(s)
+    b
+}
+
+priv fn comprueba_uv(mat: Material, uv_aparte: bool) fails { motor.gpu.Error } {
+    if mat.con_texturas() && mat.patron.numero() >= 10 && mat.patron != .Mosca && !uv_aparte {
+        fail motor.gpu.Error { donde: "la textura necesita Malla.uv porque el vértice ya guarda color", codigo: 0 }
+    }
+}
+
+pub fn Render.nuevo(pide: Ajustes, e: Escena, spv: Shaders) -> Render
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
+    let detalle = std.num.clamp(pide.detalle, 1, 4)
+    let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, ..pide }
+    let opciones = funciones(e)
+    let pelo = (opciones & PELO) != 0
+    if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
+    if pelo {
+        for m in e.mallas { if m.curvas { comprueba_hebras(m)? } }
+        for o in e.objetos {
+            let m = e.mallas[o.malla]
+            if m.curvas { comprueba_postura(m, o)? }
+            comprueba_fibra(e.materiales[o.material.to_u64()], m.curvas)?
+        }
+    }
+    let g = motor.gpu.Gpu.abre_con_camino(a.validar, pelo && a.hebras != .Tubos, a.camino)?
+    g.comprueba_tamano(a.ancho, a.alto)?
+    let programas = programas_para(spv, g.camino, a.archivar)?
+    if (opciones & IMAGENES) != 0 && a.filtro_imagenes != .Directo && !admite_capas(programas.trazador.view_of()) {
+        fail motor.gpu.Error { donde: "trazador incompatible con el filtro de imágenes. Recompila con ./shaders.ps1", codigo: 0 }
+    }
+    if pelo && !g.barridas {
+        if a.hebras == .Barridas {
+            fail motor.gpu.Error { donde: "la gráfica no admite esferas barridas. Usa hebras: .Automatico o .Tubos", codigo: 0 }
+        }
+        opciones = opciones | TUBOS
+    }
+    let (imagenes, banco, nativas) = sube_imagenes(mut g, e, a.filtro_imagenes)?
+    if nativas { opciones = opciones | IMAGENES_VK }
+    let trazador = trazador_de(mut g, programas, opciones)?
+    let piel = g.tuberia(spv.piel)?
+    let revelador = g.tuberia(spv.revelado)?
+    let nada_f: Vec<f32> = []
+    let mallas: Vec<MallaGpu> = []
+    let mayor: u64 = 1024
+    for m in e.mallas {
+        let mg = if m.curvas && !g.barridas { sube_malla(mut g, tubos(m), imagenes.len() > 0)? }
+                 else { sube_malla(mut g, m, imagenes.len() > 0)? }
+        mayor = std.num.max(mayor, mg.acel.taller_construir)
+        mallas.push(mg)
+    }
+    let objetos: Vec<ObjetoGpu> = []
+    let n_huesos: u32 = 0
+    let n_pesos: u32 = 0
+    let suma_taller: u64 = 0
+    for o in e.objetos {
+        let m = mallas[o.malla]
+        let transp = e.materiales[o.material.to_u64()].transparente()
+        let trans = e.materiales[o.material.to_u64()].translucido > 0.0
+        if imagenes.len() > 0 && e.mallas[o.malla].mats.len() == 0 { comprueba_uv(e.materiales[o.material.to_u64()], m.uv != 0)? }
+        for k in e.mallas[o.malla].mats {
+            comprueba_fibra(e.materiales[k.to_u64()], false)?
+            if imagenes.len() > 0 { comprueba_uv(e.materiales[k.to_u64()], m.uv != 0)? }
+            if e.materiales[k.to_u64()].transparente() { transp = true }
+            if e.materiales[k.to_u64()].translucido > 0.0 { trans = true }
+        }
+        if e.mallas[o.malla].cambia() {
+            let d = g.bufer(m.n.to_u64() * 32, .Grafica)?
+            let acel = if e.mallas[o.malla].curvas && g.barridas {
+                g.acel_curvas(d.dir, 32, m.n, m.indices.dir, m.primitivas, true)?
+            } else { g.acel_malla(d.dir, 32, m.n, m.indices.dir, m.primitivas, true)? }
+            let pide = std.num.max(acel.taller_construir, acel.taller_ajustar)
+            mayor = std.num.max(mayor, pide)
+            suma_taller += mult(pide, 256)
+            objetos.push(ObjetoGpu { doblada: d.dir, acel, dobla: true, transparente: transp, translucido: trans, hueso: n_huesos, n_huesos: o.huesos.len().to_u32(), forma: n_pesos })
+            n_huesos += o.huesos.len().to_u32()
+            n_pesos += m.n_formas
+        } else {
+            objetos.push(ObjetoGpu { doblada: 0, acel: m.acel, dobla: false, transparente: transp, translucido: trans, hueso: 0, forma: 0 })
+        }
+    }
+    let no = objetos.len()
+    // Tras los datos de la toma va una fila de 32 bytes por cada farol.
+    let n_faroles: u64 = 0
+    for o in e.objetos { if e.materiales[o.material.to_u64()].farol { n_faroles += 1 } }
+    let vk = mult(TAM_TOMA + n_faroles * 32, 64)
+    let insts = mult(vk + no * 64, 64)
+    let mats = mult(insts + no * 48, 64)
+    // Tras las filas de 112 bytes de Mat van dos tablas opcionales, primero Mapas y luego Alfa.
+    // Las luces van al final para copiar en cada instante solo los triángulos emisores reales.
+    let por_material: u64 = 112 + (if imagenes.len() > 0 { 40u64 } else { 0 }) + (if (opciones & ALFA) != 0 { 8u64 } else { 0 })
+    let huesos = mult(mats + e.materiales.len() * por_material, 64)
+    let formas = mult(huesos + n_huesos.to_u64() * 48, 64)
+    let humos = mult(formas + n_pesos.to_u64() * 4 + 16, 64)
+    let luces = mult(humos + e.humos.len() * 96, 64)
+    let total = mult(luces + MAX_LUCES * 72, 64)
+    let r = Reparto { vk, insts, mats, luces, huesos, formas, humos, total, opciones }
+    let panorama: u64 = if e.panorama.pixeles.len() > 0 { sube(mut g, nada_f, e.panorama.pixeles)?.dir } else { 0 }
+    let subida = g.bufer(total, .Subida)?
+    let subida2 = g.bufer(total, .Subida)?
+    let escena = g.bufer(total, .Grafica)?
+    let escena_acel = g.acel_escena(escena.dir + vk, no.to_u32())?
+    mayor = std.num.max(mayor, escena_acel.taller_construir)
+    // Damos margen al taller (hasta 96 MiB) para construir varias mallas deformables en paralelo.
+    let tam_taller = std.num.max(mayor, std.num.min(suma_taller, 96 * 1048576))
+    let taller = g.bufer(tam_taller + 256, .Grafica)?
+    let px = a.ancho.to_u64() * a.alto.to_u64()
+    let planos = g.bufer(px * 48, .Exportable)?
+    let brillo = g.bufer(px * 6, .Grafica)?
+    let sale = px / (detalle * detalle).to_u64()
+    let salida = g.bufer(sale * 4, .Lectura)?
+
+    // Índices de las mallas que no se doblan: se construyen una vez
+    for m in mallas {
+        g.empieza()?
+        g.construye(m.acel, false, mult(taller.dir, 256))
+        g.lanza()?
+        let _ = g.espera()?
+    }
+    let limpiador: Option<motor.limpia.Limpiador> = .None
+    if a.limpiar { limpiador = .Some(motor.limpia.Limpiador.abre(mut g, planos, a.ancho, a.alto)?) }
+    let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
+    let estable = prepara_estable(mut g, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
+    let render = Render { g, a, trazador, piel, revelador, mallas, imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, spv: move programas, crudos: [], imagen }
+    if a.archivar {
+        render.claves = .Some(claves_de(e, render.spv, opciones))
+        let cuantos = 2 * render.estable.radio.to_u32() + 1
+        render.guarda_crudos(cuantos)?
+    }
+    render
+}
+
+priv fn sube_malla(mut g: motor.gpu.Gpu, m: Malla, imagenes: bool) -> MallaGpu
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let nada_f: Vec<f32> = []
+    let nada_u: Vec<u32> = []
+    let v = sube(mut g, m.vertices, nada_u)?
+    let i = sube(mut g, nada_f, m.indices)?
+    let uv: u64 = 0
+    if imagenes && m.uv.len() != 0 {
+        if m.uv.len() != m.n_vertices() * 2 { fail motor.gpu.Error { donde: "faltan coordenadas de textura en la malla", codigo: 0 } }
+        uv = sube(mut g, m.uv, nada_u)?.dir
+    }
+    let mats = if m.mats.len() > 0 { sube(mut g, nada_f, m.mats)?.dir } else { 0 }
+    let pesos: u64 = 0
+    if m.con_huesos() {
+        let junto: Vec<u32> = Vec.with_capacity(m.huesos.len() * 2)
+        for k in 0..m.huesos.len() {
+            junto.push(m.huesos[k])
+            junto.push(m.pesos[k])
+        }
+        pesos = sube(mut g, nada_f, junto)?.dir
+    }
+    let formas: u64 = if m.n_formas > 0 { sube(mut g, nada_f, m.formas)?.dir } else { 0 }
+    let n = m.n_vertices().to_u32()
+    let primitivas = if m.curvas { m.n_tramos().to_u32() } else { m.n_triangulos().to_u32() }
+    let acel = if m.curvas { g.acel_curvas(v.dir, 32, n, i.dir, primitivas, false)? }
+               else { g.acel_malla(v.dir, 32, n, i.dir, primitivas, false)? }
+    MallaGpu { vertices: v, indices: i, uv, mats, pesos, formas, n_formas: m.n_formas, escala_formas: m.escala_formas, acel, n, primitivas }
+}

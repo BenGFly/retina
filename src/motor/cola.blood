@@ -1,0 +1,92 @@
+// Dos ranuras para preparar un envío mientras la gráfica ejecuta el anterior.
+namespace motor.gpu
+
+/// Selecciona cuál de las dos ranuras de órdenes, valla y relojes se usa.
+pub fn Gpu.usa_ranura(mut g: Gpu, i: u64) {
+    g.ranura = i & 1
+    g.orden = g.ordenes[g.ranura]
+    g.valla = g.vallas[g.ranura]
+}
+
+/// Empieza a apuntar trabajo para la gráfica.
+pub fn Gpu.empieza(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.z.vacia()
+    let i = g.z.st(motor.vk.ST_COMMAND_BUFFER_BEGIN_INFO, 0)
+    g.z.u32(motor.vk.COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
+    g.z.u64(0)
+    mira("vkBeginCommandBuffer", motor.nativo.Llama.a2(g.f.empieza, g.orden, i))?
+    let q = g.ranura * 2
+    let _ = motor.nativo.Llama.a4(g.f.borra_relojes, g.orden, g.relojes, q, 2)
+    let _ = motor.nativo.Llama.a4(g.f.marca_reloj, g.orden, 1, g.relojes, q)
+}
+
+/// Igual que `empieza`, pero espera en la gráfica a lo enviado antes de abrir el cronómetro.
+pub fn Gpu.empieza_tras(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.z.vacia()
+    let i = g.z.st(motor.vk.ST_COMMAND_BUFFER_BEGIN_INFO, 0)
+    g.z.u32(motor.vk.COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
+    g.z.u64(0)
+    mira("vkBeginCommandBuffer", motor.nativo.Llama.a2(g.f.empieza, g.orden, i))?
+    g.barrera()
+    let q = g.ranura * 2
+    let _ = motor.nativo.Llama.a4(g.f.borra_relojes, g.orden, g.relojes, q, 2)
+    let _ = motor.nativo.Llama.a4(g.f.marca_reloj, g.orden, motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64(), g.relojes, q)
+}
+
+/// Lanza lo apuntado y no espera: el procesador puede ir preparando lo siguiente.
+pub fn Gpu.lanza(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let _ = motor.nativo.Llama.a4(g.f.marca_reloj, g.orden, motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64(), g.relojes, g.ranura * 2 + 1)
+    mira("vkEndCommandBuffer", motor.nativo.Llama.a1(g.f.acaba, g.orden))?
+    let lista = g.z.alinea(8)
+    g.z.u64(g.orden)
+    let s = g.z.st(motor.vk.ST_SUBMIT_INFO, 0)
+    g.z.u32(0)
+    g.z.u64(0)
+    g.z.u64(0)
+    g.z.u32(1)
+    g.z.u64(lista)
+    g.z.u32(0)
+    g.z.u64(0)
+    assert g.z.alinea(8) - s == motor.vk.TAM_SubmitInfo
+    mira("vkQueueSubmit", motor.nativo.Llama.a4(g.f.envia, g.cola, 1, s, g.valla))?
+}
+
+/// Espera a que acabe lo lanzado. Devuelve los milisegundos que ha tardado la gráfica.
+pub fn Gpu.espera(mut g: Gpu) -> f32 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.z.vacia()
+    let v = g.z.alinea(8)
+    g.z.u64(g.valla)
+    mira("vkWaitForFences", motor.nativo.Llama.a5(g.f.espera_valla, g.disp, 1, v, 1, 20_000_000_000))?
+    mira("vkResetFences", motor.nativo.Llama.a3(g.f.baja_valla, g.disp, 1, v))?
+    let t = g.z.ceros(16)
+    let _ = motor.nativo.Llama.a8(g.f.lee_relojes, g.disp, g.relojes, g.ranura * 2, 2, 16, t, 8, 1)
+    let tics = motor.nativo.lee_u64(t + 8).wrapping_sub(motor.nativo.lee_u64(t))
+    (tics.to_f64() * g.ns_por_tic.to_f64() / 1.0e6).to_f32()
+}
+
+/// Lo de después no empieza hasta que lo de antes haya acabado de escribir.
+pub fn Gpu.barrera(mut g: Gpu) needs { std.Unsafe, motor.nativo.Llama } {
+    let b = g.z.st(motor.vk.ST_MEMORY_BARRIER, 0)
+    g.z.u32(motor.vk.ACCESS_MEMORY_WRITE_BIT)
+    g.z.u32(motor.vk.ACCESS_MEMORY_READ_BIT | motor.vk.ACCESS_MEMORY_WRITE_BIT)
+    let t = motor.vk.PIPELINE_STAGE_ALL_COMMANDS_BIT.to_u64()
+    let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, t, t, 0, 1, b, 0, 0, 0, 0)
+}
+
+pub fn Gpu.copia(mut g: Gpu, de: Bufer, a: Bufer, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
+    g.copia_desde(de, 0, a, tam)
+}
+
+pub fn Gpu.copia_desde(mut g: Gpu, de: Bufer, inicio: u64, a: Bufer, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
+    g.copia_entre(de, inicio, a, 0, tam)
+}
+
+/// Para enviar los planos y la guía de movimiento en una sola transferencia de la memoria del PC.
+pub fn Gpu.copia_entre(mut g: Gpu, de: Bufer, inicio: u64, a: Bufer, destino: u64, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
+    assert inicio <= de.tam && tam <= de.tam - inicio && destino <= a.tam && tam <= a.tam - destino
+    let r = g.z.alinea(8)
+    g.z.u64(inicio)
+    g.z.u64(destino)
+    g.z.u64(tam)
+    let _ = motor.nativo.Llama.a5(g.f.copia, g.orden, de.id, a.id, 1, r)
+}

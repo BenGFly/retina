@@ -1,0 +1,103 @@
+// Órdenes que se envían a la gráfica en cada instante del obturador.
+namespace motor
+
+priv fn par(mut d: Vec<u32>, v: u64) {
+    d.push((v & 0xFFFF_FFFF).to_u32())
+    d.push((v >> 32).to_u32())
+}
+
+/// Apunta la orden de doblar la malla del objeto `i` con los huesos y las expresiones que se le digan.
+priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, sale: u64) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    let m = r.mallas[e.objetos[i].malla]
+    let d: Vec<u32> = Vec.with_capacity(16)
+    par(mut d, m.vertices.dir)
+    par(mut d, m.pesos)
+    par(mut d, huesos + r.objetos[i].hueso.to_u64() * 48)
+    par(mut d, sale)
+    par(mut d, m.formas)
+    par(mut d, formas + r.objetos[i].forma.to_u64() * 4)
+    d.push(m.n)
+    d.push(m.n_formas)
+    d.push(std.f32.to_bits(m.escala_formas))
+    let grupos = (m.n + 63) / 64
+    let filas = (grupos + 1023) / 1024
+    r.g.despacha(r.piel, d, std.num.min(grupos, 1024), filas)
+}
+
+/// `hueco` dice dónde apuntar lo que se mueve cada punto, si hace falta en este instante.
+/// `crudo` es la ranura donde se guarda lo trazado: se recupera antes del primer instante si solo se rehace un trozo.
+priv fn envia_instante(mut r: Render, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if trozo == 0 { r.g.empieza()? } else { r.g.empieza_tras()? }
+    let copia_tam = mult(r.r.luces + n_luces.to_u64() * 72, 16)
+    r.g.copia(r.subida, r.escena, copia_tam)
+    r.g.barrera()
+    let taller = mult(r.taller.dir, 256)
+    let cap_taller = r.taller.dir + r.taller.tam - taller
+    let alguno = false
+    for i in 0..r.objetos.len() {
+        if !r.objetos[i].dobla { continue }
+        if !e.objetos[i].visible { r.objetos[i].lista = false; continue }
+        let huesos = r.escena.dir + r.r.huesos
+        let formas = r.escena.dir + r.r.formas
+        let sale = r.objetos[i].doblada
+        dobla_malla(mut r, e, i, huesos, formas, sale)
+        alguno = true
+    }
+    if alguno {
+        r.g.barrera()
+        let acels: Vec<motor.gpu.Acel> = []
+        let ajustar: Vec<bool> = []
+        let talleres: Vec<u64> = []
+        let pos: u64 = 0
+        for i in 0..r.objetos.len() {
+            if !r.objetos[i].dobla || !e.objetos[i].visible { continue }
+            let aj = trozo > 0 && r.objetos[i].lista
+            let a = r.objetos[i].acel
+            let pide = mult(if aj { a.taller_ajustar } else { a.taller_construir }, 256)
+            if acels.len() > 0 && pos + pide > cap_taller {
+                r.g.construye_lote(acels, ajustar, talleres)
+                r.g.barrera()
+                acels.clear(); ajustar.clear(); talleres.clear()
+                pos = 0
+            }
+            acels.push(a)
+            ajustar.push(aj)
+            talleres.push(taller + pos)
+            pos += pide
+            r.objetos[i].lista = true
+        }
+        if acels.len() > 0 {
+            r.g.construye_lote(acels, ajustar, talleres)
+            r.g.barrera()
+        }
+    }
+    r.g.construye(r.escena_acel, false, taller)
+    r.g.barrera()
+    let d: Vec<u32> = []
+    par(mut d, r.escena.dir)
+    let entero = Caja { x0: 0, y0: 0, x1: r.a.ancho, y1: r.a.alto }
+    let z = match que { .Todo => entero, .Nada => Caja { x0: 0, y0: 0, x1: 0, y1: 0 }, .Trozo(c) => c, .Nuevo(c) => if trozo < APOYO { entero } else { c } }
+    let bytes = r.a.ancho.to_u64() * r.a.alto.to_u64() * 36
+    if crudo is .Some(c) {
+        if trozo == 0 && z != entero {
+            r.g.copia(r.crudos[c].planos, r.planos, bytes)
+            r.g.barrera()
+        }
+    }
+    d.push(z.x0)
+    d.push(z.y0)
+    if z.x1 > z.x0 {
+        r.g.vincula(r.banco)
+        r.g.traza(r.trazador, d, z.x1 - z.x0, z.y1 - z.y0)
+    }
+    if crudo is .Some(c) {
+        if trozo + 1 == r.a.trozos && z.x1 > z.x0 {
+            r.g.barrera()
+            r.g.copia(r.planos, r.crudos[c].planos, bytes)
+            r.g.barrera()
+        }
+    }
+    if hueco is .Some(h) { apunta_movimiento(mut r, e, h) }
+    r.g.lanza()?
+}

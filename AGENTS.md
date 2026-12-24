@@ -58,3 +58,19 @@ A film is one Blood file in `src/cortos/`: geometry, materials, animation, camer
 ## Changing the engine
 
 `src/motor` is the engine and `shaders` runs on the GPU. Run `./t.ps1` and `./pruebas.ps1`, then prove the change with the Fair (see [CONTRIBUTING.md](CONTRIBUTING.md)): it compares time, error against a reference, flicker, memory and size shot by shot.
+
+The engine is split so several agents can work on it without touching the same file (`src/motor`, unless noted):
+
+| What | Where |
+|---|---|
+| Vulkan device | `gpu` (opening), `equipo` (capabilities, which tracer to use), `vk_funciones`, `vk_const` (generated), `nativo` |
+| GPU memory and work | `bufer`, `cola`, `tuberias` (programs), `acel` (acceleration structures), `gpu_rayos` (ray tracing pipeline) |
+| Scene, as a film sees it | `escena`, `formas` |
+| From scene to frame | `render` (settings), `carga` (upload), `fotograma` (shutter), `instante` (data per step), `envio` (commands), `crudos` |
+| Denoise, steady video, final colour | `limpia`, `estabiliza`, `revela` |
+| GLB import | `glb`, `glb_json`, `glb_datos`, `glb_mallas`, `glb_materiales`, `glb_animacion` |
+| Live session | `abierto`, `ordenes`, `cambios`, `zona`, `capturas`, `guardado`, `clave` |
+| Light on the GPU | `shaders/trazador.comp` (the path of a ray) and its parts: `azar`, `geometria`, `cielo`, `reflejo`, `luz_directa`, `piel_luz` |
+| Materials on the GPU | `shaders/materiales/`: `base` (shared), `patrones` (dispatch), one file per special material |
+
+The structures in `shaders/comun.glsl` and what `instante.blood` writes follow the same order: change both or neither. `movimiento.spv` and `estabiliza.spv` always travel together.

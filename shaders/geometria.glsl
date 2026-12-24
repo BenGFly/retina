@@ -27,6 +27,8 @@ const bool CON_CORNEA_MIXTA = (OPCIONES & 512u) != 0u;
 const bool CON_PATRONES_BASE = (OPCIONES & 2048u) != 0u;
 const bool CON_FINO_LLAMA = (OPCIONES & 4096u) != 0u;
 const bool CON_EMISION_MAPA = (OPCIONES & 8192u) != 0u;
+const bool CON_PELO_FINO = (OPCIONES & 262144u) != 0u;   // hebras de menos de un píxel, con `detalle` 2 o más
+const bool CON_GRANOS = (OPCIONES & 131072u) != 0u;    // piel de granitos mojados (granos.glsl)
 const bool CON_FAROLES = (OPCIONES & 65536u) != 0u;   // luces lejanas que se buscan a través de la lente (lente.glsl)
 const int FAROL = -3;   // en Inst.luz
 const float FAROL_MAYOR = 4.;   // lo que se agranda, a igual luz total, para reflejos y cristales. Igual que en instante.blood
