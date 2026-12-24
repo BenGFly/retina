@@ -53,9 +53,32 @@ priv const TAM_TOMA: u64 = 336
 /// sumas (128) y la tabla (129) de los tramos de luces. GUIA_TAM en guia.glsl.
 priv const TAM_ZONA: u64 = 4 * (4 + 17 + 16 * 17 + 256 + 5 + 2 * TRAMOS + 1)
 
-/// Casillas de la caché de luz y lo que ocupa cada una: clave, cuatro sumas y cuatro medias. CACHE_N en cache.glsl.
-priv const CASILLAS: u64 = 524_288
+/// Lo que ocupa cada casilla de la caché de luz: clave, cuatro sumas y cuatro medias (cache.glsl).
 priv const TAM_CASILLA: u64 = 36
+
+/// A qué potencia de dos hay que elevar para saber cuántas casillas tiene la caché. El lado de un sitio se mide en píxeles, así que
+/// con el doble de puntos trazados salen el doble de sitios; y con más muestras se descubren más. Medido a 1920, lo que más la llena
+/// es el follaje: un sitio por cada seis puntos con 16 muestras y uno por cada cuatro con 64. Una habitación gasta uno por cada once.
+/// Con una casilla por cada cuatro puntos, o por cada dos desde 32 muestras, no pasa de tres cuartos. No se pone más grande porque
+/// los sitios quedarían dispersos por la memoria y leerlos costaría más. A 1920 × 1080 son 19 MB, 38 desde 32 muestras y 75 con
+/// `detalle: 2`.
+priv fn casillas_cache(a: Ajustes) -> u32 {
+    let puntos = a.ancho.to_u64() * a.alto.to_u64()
+    let por_casilla: u64 = if a.trozos * a.muestras < 32 { 4 } else { 2 }
+    let n: u32 = 19
+    // Más de 2^23 no caben en una sola orden de cache.comp, que las repasa de 256 en 256
+    while n < 23 && (por_casilla << n) < puntos { n += 1 }
+    n
+}
+
+test "la caché de luz crece con los puntos y con las muestras" {
+    assert casillas_cache(Ajustes { ancho: 320, alto: 176, trozos: 16, muestras: 4 }) == 19
+    assert casillas_cache(Ajustes { ancho: 1920, alto: 1080, trozos: 8, muestras: 2 }) == 19
+    assert casillas_cache(Ajustes { ancho: 1920, alto: 1080, trozos: 16, muestras: 4 }) == 20
+    assert casillas_cache(Ajustes { ancho: 3840, alto: 2160, trozos: 8, muestras: 1 }) == 21
+    assert casillas_cache(Ajustes { ancho: 3840, alto: 2160, trozos: 16, muestras: 4 }) == 22
+    assert casillas_cache(Ajustes { ancho: 16384, alto: 16384, trozos: 16, muestras: 4 }) == 23
+}
 
 priv fn mult(n: u64, m: u64) -> u64 { (n + m - 1) / m * m }
 
@@ -197,6 +220,21 @@ priv fn comprueba_uv(mat: Material, uv_aparte: bool) fails { motor.gpu.Error } {
     }
 }
 
+/// `fov` va en grados y `giro` en radianes, así que es fácil confundirse y pedir un ángulo de 1. La imagen sale igual, con un
+/// zoom enorme, y nada dice por qué. Un teleobjetivo de verdad casi nunca baja de aquí: 2 grados son 690 mm en una cámara de 35.
+priv const ANGULO_RARO: f32 = 2.0
+
+priv fn aviso_de_angulo(fov: f32) -> Option<str> {
+    if fov >= ANGULO_RARO { return .None }
+    .Some("La cámara tiene un ángulo de $fov grados. `fov` se da en grados, no en radianes: $fov radianes son ${fov * 57.29578} grados.")
+}
+
+test "un ángulo en radianes da un aviso y uno normal no" {
+    assert aviso_de_angulo(1.0) is .Some(_)
+    assert aviso_de_angulo(2.0) is .None
+    assert aviso_de_angulo(30.0) is .None
+}
+
 /// Abre la gráfica y le manda la escena. Si algo falla, no se queda con nada. Sigue con `defer r.cierra()`.
 pub fn Render.nuevo(pide: Ajustes, e: Escena, spv: Shaders) -> Render
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { motor.gpu.Error } {
@@ -217,6 +255,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     // De aquí en adelante, `a` lleva el tamaño al que se traza. El de la salida lo da `Render.mide`.
     let detalle = std.num.clamp(pide.detalle, 1, 4)
     let a = Ajustes { ancho: pide.ancho * detalle, alto: pide.alto * detalle, detalle, previos: previos_de(pide), ..pide }
+    let avisos: Vec<str> = []
+    if aviso_de_angulo(e.camara.fov) is .Some(s) { avisos.push(s) }
     let opciones = funciones(e)
     let filtro = filtro_de_pixel(a.filtro_pixel, a.ancho_filtro)
     if filtro.len() != 0 { opciones = opciones | FILTRO_PIXEL }
@@ -414,7 +454,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let guia: Option<motor.gpu.Tuberia> = if con_guia { .Some(g.tuberia(spv.guia)?) } else { .None }
     let zonas = g.bufer(if con_guia { ((a.ancho.to_u64() + 15) / 16) * ((a.alto.to_u64() + 15) / 16) * TAM_ZONA } else { 16 }, .Grafica)?
     let cache: Option<motor.gpu.Tuberia> = if con_cache { .Some(g.tuberia(spv.cache)?) } else { .None }
-    let sitios = g.bufer(if con_cache { CASILLAS * TAM_CASILLA } else { 16 }, .Grafica)?
+    let casillas = casillas_cache(a)
+    let sitios = g.bufer(if con_cache { TAM_CASILLA << casillas } else { 16 }, .Grafica)?
     let causticas: Option<Causticas> = if con_fotones {
         let t = g.tuberia_con_curvas(spv.fotones, opciones, g.barridas)?
         let b = g.bufer(CABEZAS_FOTONES + a.causticas.to_u64() * 32, .Grafica)?
@@ -426,7 +467,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
     let estable = prepara_estable(mut g, mut almacen, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
     guarda_cache_disco(mut g, mut cache_tub)
-    Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, causticas, cola_reparto, cola_paso, almacen, mallas, por_caras: materiales_por_caras(e), imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen }
+    Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, casillas, causticas, cola_reparto, cola_paso, almacen, mallas, por_caras: materiales_por_caras(e), imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen, avisos }
 }
 
 /// Qué materiales distintos lleva cada malla con un material por cara. Vacío en las demás.

@@ -3,6 +3,8 @@
 // menos ruido con las mismas muestras.
 namespace motor.comprueba_guia
 
+priv const REPETICIONES: u32 = 24
+
 priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
 
 priv fn habitacion() -> motor.Escena {
@@ -14,7 +16,7 @@ priv fn habitacion() -> motor.Escena {
         horizonte: v3(8.0, 8.0, 8.0)
         suelo: v3(1.0, 0.9, 0.8)
     }
-    e.camara = motor.Camara { ojo: v3(1.6, 1.4, 1.7), mira: v3(-0.6, 0.8, -0.6), fov: 1.0 }
+    e.camara = motor.Camara { ojo: v3(1.6, 1.4, 1.7), mira: v3(-0.6, 0.8, -0.6), fov: 57.0 }
     let pared = e.material(motor.Material { base: v3(0.7, 0.65, 0.6), rugosidad: 0.9 })
     let cera = e.material(motor.Material { base: v3(0.8, 0.4, 0.3), rugosidad: 0.5, translucido: 0.6, alcance: v3(0.05, 0.03, 0.02) })
     // Cuatro por tres por cuatro metros, con las paredes gruesas para que no se cuele la luz
@@ -40,7 +42,7 @@ priv fn cuartos() -> motor.Escena {
     let e = motor.Escena.nueva()
     let nada = math.Vec3.ZERO
     e.cielo = motor.Cielo { sol: v3(0.3, 0.8, 0.2).normalize_or_zero(), luz_sol: nada, cenit: nada, horizonte: nada, suelo: nada }
-    e.camara = motor.Camara { ojo: v3(0.0, 2.6, 6.5), mira: v3(0.0, 0.7, 0.0), fov: 1.05 }
+    e.camara = motor.Camara { ojo: v3(0.0, 2.6, 6.5), mira: v3(0.0, 0.7, 0.0), fov: 60.0 }
     let pared = e.material(motor.Material { base: v3(0.6, 0.6, 0.6), rugosidad: 0.9 })
     let roja = e.material(motor.Material { emision: v3(9.0, 3.0, 1.0) })
     let azul = e.material(motor.Material { emision: v3(1.0, 3.0, 9.0) })
@@ -64,11 +66,30 @@ priv fn cuartos() -> motor.Escena {
 
 struct Foto { pixeles: Vec<f32>, media: f64 }
 
+priv fn ajustes(guia: bool, muestras: u32, semilla: u32, camino: motor.gpu.Camino) -> motor.Ajustes {
+    motor.Ajustes { camino, ancho: 320, alto: 176, trozos: 16, muestras, rebotes: 5, obturador: 0.0, limpiar: false, validar: true, semilla, guia, ruleta: false, tope: 1.0e30 }
+}
+
+/// La guía aprende de la imagen a medias: un solo camino distinto cambia miles de píxeles. Por eso es donde antes se nota que algo
+/// depende del orden de los rayos, y una vez no basta para verlo: el último fallo de estos salía en una toma de cada varias.
+priv fn repite(bombillas: bool, camino: motor.gpu.Camino) -> u32
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = if bombillas { cuartos() } else { habitacion() }
+    let r = motor.Render.nuevo(ajustes(true, 2, 1, camino), e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let primera: Vec<u8> = []
+    let distintas: u32 = 0
+    for i in 0..REPETICIONES {
+        let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+        if i == 0 { primera = r.imagen.clone() } else if r.imagen != primera { distintas += 1 }
+    }
+    distintas
+}
+
 priv fn hace(bombillas: bool, guia: bool, muestras: u32, semilla: u32, camino: motor.gpu.Camino) -> Foto
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = if bombillas { cuartos() } else { habitacion() }
-    let aj = motor.Ajustes { camino, ancho: 320, alto: 176, trozos: 16, muestras, rebotes: 5, obturador: 0.0, limpiar: false, validar: true, semilla, guia, ruleta: false, tope: 1.0e30 }
-    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    let r = motor.Render.nuevo(ajustes(guia, muestras, semilla, camino), e, motor.Shaders.lee("shaders")?)?
     defer r.cierra()
     let ms = r.fotograma(mut e, 0, { _, mut _x => () })?
     std.sys.Stdio.eprintln("${r.g.camino.nombre()} guía $guia $muestras muestras: ${ms.trazado} ms")
@@ -111,9 +132,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let baja = ruido_con < ruido_sin * 0.9
     if !baja { mal += 1 }
     std.sys.Stdio.write_out("${if baja { "bien" } else { "MAL" }} $nombre ruido $ruido_sin con guía $ruido_con\n")?
-    let igual = distancia(a, hace(bombillas, true, 2, 1, camino)?) == 0.0
-    if !igual { mal += 1 }
-    std.sys.Stdio.write_out("${if igual { "bien" } else { "MAL" }} $nombre repite bit a bit\n")?
+    let distintas = repite(bombillas, camino)?
+    if distintas > 0 { mal += 1 }
+    std.sys.Stdio.write_out("${if distintas == 0 { "bien" } else { "MAL" }} $nombre repite bit a bit: distintas $distintas de ${REPETICIONES - 1}\n")?
     mal
 }
 

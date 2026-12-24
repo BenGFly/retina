@@ -362,7 +362,7 @@ float en_pixel(float u) {
 }
 
 void main() {
-  T_ = Toma(pc.toma); if (CON_CACHE) g_cache = CacheLuz(pc.cache);
+  T_ = Toma(pc.toma);
   Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
   Vec3s D = Vec3s(T_.color + 36ul * uint64_t(T_.res.x) * uint64_t(T_.res.y));
   bool entrelaza = CON_MOV_CAM && pc.ronda >= 16u;

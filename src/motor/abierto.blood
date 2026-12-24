@@ -70,7 +70,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let recuerdos: Vec<Recuerdo> = []
     let medidos: Vec<Medido> = []
     let entrada = std.io.StdinLineReader.new(std.io.Options.bounded(1048576))
-    di("{\"ok\":true,\"listo\":true,\"grafica\":${cita(r.g.nombre)},\"ancho\":${r.mide().0},\"alto\":${r.mide().1},\"detalle\":${serie.detalle},\"fps\":${serie.fps},\"instantes\":${serie.trozos},\"muestras\":${serie.muestras},\"cristal\":${serie.cristal},\"estabiliza\":${serie.estabiliza},\"mb\":${r.g.reservado / 1048576}}")?
+    di("{\"ok\":true,\"listo\":true,\"grafica\":${cita(r.g.nombre)},\"ancho\":${r.mide().0},\"alto\":${r.mide().1},\"detalle\":${serie.detalle},\"fps\":${serie.fps},\"instantes\":${serie.trozos},\"muestras\":${serie.muestras},\"cristal\":${serie.cristal},\"estabiliza\":${serie.estabiliza},\"mb\":${r.g.reservado / 1048576},\"avisos\":${std.json.encode(r.avisos)}}")?
     loop {
         let linea = match (entrada.next_line() catch { _ => .None }) { .Some(l) => l, .None => break }
         if linea.trim().len() == 0 { continue }

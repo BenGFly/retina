@@ -43,6 +43,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     trae(mut r, r.estable.huecos[n.to_u64() % r.estable.huecos.len()], px * EN_PASOS, px * 20)?
 }
 
+/// La caché de luz tal como queda al acabar la toma: las claves de todas las casillas, las sumas y las medias (cache.glsl). Vacía si
+/// la toma no la usa.
+pub fn Render.vuelca_cache(mut r: Render) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if r.cache is .None { return [] }
+    trae(mut r, r.sitios, 0, TAM_CASILLA << r.casillas)?
+}
+
 priv fn trae(mut r: Render, de: motor.gpu.Bufer, desde: u64, tam: u64) -> Vec<u8>
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let b = r.g.bufer(tam, .Lectura)?

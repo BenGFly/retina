@@ -22,6 +22,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Thirteen small scenes to measure noise, in [`src/cortos/ruidos`](src/cortos/ruidos).
 - [`cortos.carga`](src/cortos/carga.blood) measures how long a GLB takes to open, and [`benchmark/carga.py`](benchmark/carga.py) compares two versions.
 - Checks on every pull request, a pull request template and this file.
+- `Render.avisos` warns about a camera angle under 2 degrees: `fov` is in degrees and `giro` in radians.
 
 ### Changed
 
@@ -53,5 +54,6 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Changing only `semilla` on an open `Render` returned the picture of the previous seed. Now it traces again.
 - With `estabiliza`, single dots flashed for one frame along moving edges, above all in grass. Those pixels now follow the outline of whatever is in front. Thin moving edges leave a slightly stronger trail, and a frame takes up to 1.8 % longer. `exacto: true` is unchanged.
 - A live session (`herramientas/retina.mjs`) opened from a working copy inside another Retina folder takes turns on the graphics card with everything else there, and finds its tools. It used to look only in its own folder.
+- The same frame could come out slightly different each time when the light cache was nearly full. The cache now grows with the picture and the samples: from 19 MB to 75 MB at 1920 x 1080 with `detalle: 2`, and to 302 MB at 4K.
 
 [Unreleased]: https://github.com/BenGFly/retina/compare/3a0cee8...main

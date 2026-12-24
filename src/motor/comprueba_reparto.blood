@@ -13,7 +13,7 @@ priv fn escena_prueba() -> motor.Escena {
         horizonte: v3(0.7, 0.75, 0.85)
         suelo: v3(0.2, 0.18, 0.16)
     }
-    e.camara = motor.Camara { ojo: v3(0.0, 0.6, 3.0), mira: v3(0.0, 0.2, 0.0), fov: 0.7 }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.6, 3.0), mira: v3(0.0, 0.2, 0.0), fov: 40.0 }
     let suelo = e.malla(motor.formas.suelo(6.0, 6.0))
     let bola = e.malla(motor.formas.esfera(16, 24))
     let mate = e.material(motor.Material { base: v3(0.7, 0.5, 0.3), rugosidad: 0.8 })

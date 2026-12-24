@@ -1,10 +1,14 @@
 // Una habitación cerrada que solo recibe luz por una ventana, con una pared roja. Comprueba que la caché de luz (cache.glsl) da
 // casi la misma imagen media que seguir todos los rebotes, siempre los mismos números y menos ruido con las mismas muestras.
+// Aparte, llena la tabla a propósito hasta tres cuartos y comprueba que nadie se queda sin sitio según el orden en que lleguen.
 namespace motor.comprueba_cache
 
 priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
 
-priv fn habitacion() -> motor.Escena {
+priv const ANGULO: f32 = 57.0
+priv const REPETICIONES: u32 = 24
+
+priv fn habitacion(fov: f32) -> motor.Escena {
     let e = motor.Escena.nueva()
     e.cielo = motor.Cielo {
         sol: v3(0.3, 0.8, 0.2).normalize_or_zero()
@@ -13,7 +17,7 @@ priv fn habitacion() -> motor.Escena {
         horizonte: v3(8.0, 8.0, 8.0)
         suelo: v3(1.0, 0.9, 0.8)
     }
-    e.camara = motor.Camara { ojo: v3(1.6, 1.4, 1.7), mira: v3(-0.6, 0.8, -0.6), fov: 1.0 }
+    e.camara = motor.Camara { ojo: v3(1.6, 1.4, 1.7), mira: v3(-0.6, 0.8, -0.6), fov }
     let pared = e.material(motor.Material { base: v3(0.7, 0.65, 0.6), rugosidad: 0.9 })
     let roja = e.material(motor.Material { base: v3(0.7, 0.05, 0.03), rugosidad: 0.9 })
     let metal = e.material(motor.Material { base: v3(0.9, 0.8, 0.6), rugosidad: 0.25, metal: 1.0 })
@@ -40,7 +44,7 @@ struct Foto { pixeles: Vec<f32>, media: f64 }
 
 priv fn hace(cache: u32, muestras: u32, semilla: u32, camino: motor.gpu.Camino) -> Foto
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
-    let e = habitacion()
+    let e = habitacion(ANGULO)
     // Los mismos rebotes que alcanza la caché, que en cada instante suma uno más
     let aj = motor.Ajustes { camino, ancho: 320, alto: 176, trozos: 16, muestras, rebotes: 12, obturador: 0.0, limpiar: false, validar: true, semilla, cache, tope: 1.0e30 }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
@@ -90,11 +94,58 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
+struct Tabla { sitios: u64, casillas: u64, huella: u64 }
+
+/// Resume la caché sin mirar en qué casilla ha caído cada sitio: eso sí cambia de una vez a otra, según quién llegue antes.
+priv fn resume(t: Vec<u8>) -> Tabla {
+    let n = t.len() / 36
+    let sitios: u64 = 0
+    let huella: u64 = 0
+    for i in 0..n {
+        let clave = std.bytes.load_u32_le(t, 4 * i)
+        if clave == 0 { continue }
+        sitios += 1
+        let h = clave.to_u64()
+        for k in 0..4u64 {
+            // Lo que se lee y lo apuntado en el último instante, que ya no pasa a la tabla de lectura
+            for donde in [20 * n + 16 * i + 4 * k, 4 * n + 16 * i + 4 * k] {
+                h = std.u64.wrapping_mul(h ^ std.bytes.load_u32_le(t, donde).to_u64(), 0x9E37_79B9_7F4A_7C15u64)
+                h = h ^ (h >> 29)
+            }
+        }
+        huella = std.u64.wrapping_add(huella, h)
+    }
+    Tabla { sitios, casillas: n, huella }
+}
+
+/// Con un ángulo de 1 grado, el lado de cada sitio es diminuto y salen cientos de miles. Hasta el 85 % ocupado, todos tienen que
+/// encontrar casilla y la tabla ha de salir igual siempre. Por encima del 90 % ya no se promete: con ocho tramos de búsqueda aún
+/// puede quedarse alguien fuera, y quién depende de qué rayo llegue antes. Por eso también se comprueba cuánto se llena.
+priv fn prueba_llena(camino: motor.gpu.Camino, nombre: str) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = habitacion(1.0)
+    let aj = motor.Ajustes { camino, ancho: 320, alto: 176, trozos: 16, muestras: 3, rebotes: 5, obturador: 0.0, limpiar: false, validar: true, semilla: 1, semilla_fija: true, tope: 1.0e30 }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let primera = Tabla { sitios: 0, casillas: 1, huella: 0 }
+    let otras: u32 = 0
+    for i in 0..REPETICIONES {
+        let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+        let t = resume(r.vuelca_cache()?)
+        if i == 0 { primera = t } else if t.huella != primera.huella || t.sitios != primera.sitios { otras += 1 }
+    }
+    let parte = primera.sitios * 100 / primera.casillas
+    let bien = otras == 0 && parte >= 60 && parte <= 85
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $nombre con la tabla al $parte %: ${primera.sitios} sitios, distintas $otras de ${REPETICIONES - 1}\n")?
+    if bien { 0 } else { 1 }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 prueba(.Automatico, "automatico")? + prueba(.Calculo, "calculo")?
+                    + prueba_llena(.Automatico, "automatico")? + prueba_llena(.Calculo, "calculo")?
             } catch {
                 motor.gpu.Error { donde, codigo } => {
                     std.sys.Stdio.eprintln("$donde ($codigo)")

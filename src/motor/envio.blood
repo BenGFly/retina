@@ -116,6 +116,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let ruleta: u64 = if r.ruleta is .Some(_) { r.empeno.dir } else { 0 }
     let guia: u64 = if r.guia is .Some(_) { r.zonas.dir } else { 0 }
     let cache: u64 = if r.cache is .Some(_) { r.sitios.dir } else { 0 }
+    let cache_px = r.a.cache | r.casillas << 24
     if trozo == 0 && (ruleta != 0 || guia != 0 || cache != 0) {
         if ruleta != 0 { r.g.rellena(r.empeno, 0, r.empeno.tam / 4 * 4, 0) }
         if guia != 0 { r.g.rellena(r.zonas, 0, r.zonas.tam / 4 * 4, 0) }
@@ -140,7 +141,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             }
             par(mut d, 0)
             par(mut d, r.cola_reparto.dir)
-            parametros_ronda(mut d, 0, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
+            parametros_ronda(mut d, 0, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
             r.g.vincula(r.banco)
             r.g.traza(r.trazador, d, zw, zh)
             r.g.barrera()
@@ -161,7 +162,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
                     dk.push(z.x0); dk.push(z.y0)
                     par(mut dk, r.cola_reparto.dir + in_off)
                     par(mut dk, if mas { r.cola_reparto.dir + out_off } else { 0 })
-                    parametros_ronda(mut dk, ronda, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
+                    parametros_ronda(mut dk, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
                     r.g.vincula(r.banco)
                     r.g.traza_indirecto(r.trazador, dk, r.cola_reparto, in_off)
                     r.g.barrera()
@@ -186,7 +187,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             let k = trozo / turnos * fases + trozo % turnos
             let ronda = if fuera { 22u32 } else if fases == 4 { 18 + ((k ^ (k >> 2)) & 3) }
                 else if fases == 2 { 16 + (k & 1) } else { 0u32 }
-            parametros_ronda(mut d, ronda, r.a.cache, ruleta, guia, cache, fotones, r.a.causticas)
+            parametros_ronda(mut d, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
             r.g.vincula(r.banco)
             r.g.traza(r.trazador, d, if !fuera && fases > 1 { zw / 2 } else { zw }, if !fuera && fases == 4 { zh / 2 } else { zh })
         }
@@ -218,10 +219,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     if r.cache is .Some(t) {
         if (trozo + 1) % turnos == 0 && trozo + 1 < r.a.trozos * turnos {
-            let dc: Vec<u32> = Vec.with_capacity(2)
+            let dc: Vec<u32> = Vec.with_capacity(3)
             par(mut dc, cache)
+            dc.push(1u32 << r.casillas)
             r.g.barrera()
-            r.g.despacha(t, dc, (CASILLAS / 256).to_u32(), 1)
+            r.g.despacha(t, dc, (1u32 << r.casillas) / 256, 1)
             r.g.barrera()
         }
     }
