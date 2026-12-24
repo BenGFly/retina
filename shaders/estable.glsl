@@ -1,6 +1,8 @@
 // Lo que se guarda de cada fotograma para juntarlo con sus vecinos. Lo comparten movimiento.comp y estabiliza.comp.
 // Dónde estaba y dónde estará el punto (en píxeles), a qué profundidad, profundidad y objeto de ahora, y giro (0..15) + deslizamiento (16..30).
 struct Paso { uint antes, despues, espera, sitio, giro; };
+// La primera distancia de espera siempre es positiva. Su signo marca una fuente visible.
+const uint EMISOR = 0x8000u;
 const uint SE_MUEVE = 0x80000000u;   // el deslizamiento es positivo, así que el bit del signo queda para el movimiento propio
 const uint BRILLA = 0x8000u;   // marca que acompaña al número de objeto
 const uint PELO = 0x7FFFu;     // todas las hebras son el mismo objeto: un rayo por píxel cae en una distinta cada vez, a menudo de otro tono y otra malla

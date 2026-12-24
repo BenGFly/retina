@@ -201,12 +201,18 @@ vec3 del_borde(uint64_t h, vec2 x, uint quien, inout bool raya) {
 
 // Media de la luz sin limpiar alrededor de un píxel y cuánto se puede equivocar esa media
 const int CAJA = 3;
-void caja(uint64_t h, ivec2 px, out vec3 media, out vec3 duda) {
+// Si hay una fuente en el píxel o en sus ocho vecinos, se conserva la luz propia.
+// En el borde de la fuente, dividir por el color de un fotograma y multiplicar por el de otro puede amplificarla.
+bool caja(uint64_t h, ivec2 px, out vec3 media, out vec3 duda) {
   vec3 s = vec3(0.), c = vec3(0.); const float n = float((2 * CAJA + 1) * (2 * CAJA + 1));
   for (int y = -CAJA; y <= CAJA; y++) for (int x = -CAJA; x <= CAJA; x++) {
-    ivec2 v = clamp(px + ivec2(x, y), ivec2(0), ivec2(pc.res) - 1); vec3 l = des(Palabras(cruda(h)).d[v.y * int(pc.res.x) + v.x]); s += l; c += l * l;
+    ivec2 v = clamp(px + ivec2(x, y), ivec2(0), ivec2(pc.res) - 1);
+    uint k = uint(v.y) * pc.res.x + uint(v.x);
+    if (abs(x) <= 1 && abs(y) <= 1 && (pasos(h).d[k].espera & EMISOR) != 0u) return false;
+    vec3 l = des(Palabras(cruda(h)).d[k]); s += l; c += l * l;
   }
   media = s / n; duda = max(c / n - media * media, 0.) / n;
+  return true;
 }
 // La luz sin limpiar del mismo punto en los fotogramas de al lado. Un vecino vale si su media de alrededor no se aparta de la de aquí
 // más de lo que explica el ruido de las dos.
@@ -216,18 +222,19 @@ vec3 junta_cruda(ivec2 px, uint k) {
   // Una hebra nunca cae en el mismo píxel que en el vecino, y junto al pelo el fondo también lleva hebras mezcladas: hasta donde las
   // lleva el movimiento, que el rayo de seguir puntos no ve
   if (HAY_PELO) for (int i = 0; i < 289; i++) { ivec2 v = px + ivec2(i % 17, i / 17) - 8; if (all(greaterThanEqual(v, ivec2(0))) && all(lessThan(v, ivec2(pc.res))) && (pasos(yo).d[v.y * int(pc.res.x) + v.x].sitio >> 16) == PELO) return suma; }
-  caja(yo, px, m0, q0);
+  if (!caja(yo, px, m0, q0)) return suma;
   for (int lado = 0; lado < 2; lado++) {
     vec2 x = vec2(px) + .5; uint kk = k; uint64_t h = yo; float giro = 0.;
     for (int i = 1; i <= pc.radio; i++) {
-      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera)[lado]; giro += lee_giro(p.giro, lado);
+      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera & ~EMISOR)[lado]; giro += lee_giro(p.giro, lado);
       h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
       if (h == 0ul || any(lessThan(x, vec2(0.))) || any(greaterThanEqual(x, vec2(pc.res)))) break;
       int j = busca(h, x, quien, espera); if (j < 0) break;
       kk = uint(j); Paso q = pasos(h).d[kk];
       float v = (1. - smoothstep(.12, .35, giro)) * (1. - smoothstep(1.5, 5., length(ritmo(q) - v0))) * (1. - smoothstep(.15, .6, float(i) * max(lee_desliza(q.giro), d0)));
       if (v <= 0.) continue;
-      vec3 m1, q1; caja(h, ivec2(j % int(pc.res.x), j / int(pc.res.x)), m1, q1);
+      vec3 m1, q1;
+      if (!caja(h, ivec2(j % int(pc.res.x), j / int(pc.res.x)), m1, q1)) continue;
       vec3 d = m0 - m1, t = d * d / (1.8 * (q0 + q1) + .01 * max(m0, m1) * max(m0, m1) + 1e-6);
       v *= 1. - smoothstep(.7, 1.6, max(t.x, max(t.y, t.z)));
       suma += v * des(Palabras(cruda(h)).d[kk]); peso += v;
@@ -283,7 +290,7 @@ void main() {
       visto[lado * MAX_RADIO + i - 1] = l; cuanto[lado * MAX_RADIO + i - 1] = v;
     }
     for (int i = 1; !borroso && i <= pc.radio; i++) {
-      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera)[lado]; giro += lee_giro(p.giro, lado);
+      Paso p = pasos(h).d[kk]; x += unpackHalf2x16(lado == 0 ? p.antes : p.despues); float espera = unpackHalf2x16(p.espera & ~EMISOR)[lado]; giro += lee_giro(p.giro, lado);
       h = pc.hueco[pc.radio + (lado == 0 ? -i : i)];
       if (h == 0ul || any(lessThan(x, vec2(0.))) || any(greaterThanEqual(x, vec2(pc.res)))) break;
       int j = busca(h, x, quien, espera); if (j < 0) break;   // ahí se ve otra cosa

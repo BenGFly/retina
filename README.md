@@ -51,7 +51,7 @@ Thirteen small scenes, each built around one thing that usually goes wrong ([`sr
 What changed:
 
 - **The sun of a sky photo was being lost.** That is a bug fix, and the reason for the −95 %.
-- **Neighbour frames are merged before denoising too** (`previos`), so the denoiser gets less noise without tracing more rays. Off with `exacto: true`: around very bright lamps it did more harm than good.
+- **Neighbour frames are merged before denoising too** (`previos`), so the denoiser gets less noise without tracing more rays. Next to a lamp in view this used to leave stray bright dots, so those pixels now skip it. Off with `exacto: true`.
 - **A light cache** (`cache`): bounced rays read the light that other rays of the same frame already found on matte surfaces. It pays in interiors. In cheap scenes it costs a little more than it gives back, and it is an approximation: `cache: 0` or `exacto: true` turns it off.
 - **Real light is no longer cut off.** The limit for bright bounced light was so low that reflections and light through glass came out dull. It went from 12 to 100, and bounces from 6 to 12. The glass, the candle and the terrace have some more grain of their own in exchange (between 17 % and 37 %, already counted in the table).
 - **Better choice of lamps** when there are many, and cheaper denoiser guides (17 ms less per frame).
