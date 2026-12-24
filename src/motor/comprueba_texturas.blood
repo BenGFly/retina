@@ -226,15 +226,21 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     defer otro.cierra()
     assert otro.g.camino == camino
     let _ = otro.fotograma(mut e, 0, { _, mut _x => () })?
+    // Cada compilador ordena las cuentas a su manera y la luz puede diferir en la última cifra (una cienmilésima en la L4). Si cae justo
+    // entre dos niveles de 8 bits, el píxel cambia en uno. Una lectura equivocada cambia mucho más.
     let distintos = 0u64
+    let por_redondeo = 0u64
     for i in 0..r.imagen.len() / 4 {
+        let mayor = 0u8
         for j in 0..4 {
             let k = 4 * i + j
-            if r.imagen[k] != otro.imagen[k] { distintos += 1; break }
+            mayor = std.num.max(mayor, std.num.max(r.imagen[k], otro.imagen[k]) - std.num.min(r.imagen[k], otro.imagen[k]))
         }
+        if mayor > 1 { distintos += 1 } else if mayor == 1 { por_redondeo += 1 }
     }
-    std.sys.Stdio.write_out("${if distintos == 0 { "bien" } else { "MAL" }} ${r.g.camino.nombre()} y ${camino.nombre()}, $distintos píxeles distintos de ${r.imagen.len() / 4}\n")?
-    distintos == 0
+    let bien = distintos == 0 && por_redondeo * 1000 < r.imagen.len() / 4
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} ${r.g.camino.nombre()} y ${camino.nombre()}, $distintos píxeles distintos y $por_redondeo a un nivel, de ${r.imagen.len() / 4}\n")?
+    bien
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
