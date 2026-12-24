@@ -56,9 +56,14 @@ fn Gpu.prepara_ordenes(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.n
 
 /// Como `mira`, pero antes de avisar del fallo deja la cola vacía y las dos vallas bajadas. Quien recibe el error suelta lo que
 /// usaba el envío, y la gráfica podría seguir con él. Si la gráfica se ha perdido ya no ejecuta nada, y no hay que esperarla.
+/// Si tampoco se la puede esperar, queda como rota.
 fn Gpu.mira_cola(mut g: Gpu, donde: str, r: i32) needs { std.Unsafe, motor.nativo.Llama } fails { Error } {
     if r == 0 { return }
-    if r != PERDIDA && motor.nativo.Llama.a1(g.f.cola_quieta, g.cola) == 0 {
+    if r != PERDIDA {
+        if !parada(motor.nativo.Llama.a1(g.f.cola_quieta, g.cola)) && !g.para() {
+            g.rota = .Some(Error { donde: donde.clone(), codigo: r })
+            fail Error { donde: donde.clone(), codigo: r }
+        }
         g.z.vacia()
         let v = g.z.alinea(8)
         for valla in g.vallas { g.z.u64(valla) }
@@ -74,8 +79,14 @@ pub fn Gpu.usa_ranura(mut g: Gpu, i: u64) {
     g.valla = g.vallas[g.ranura]
 }
 
+/// Con la gráfica rota se repite el fallo que la dejó así.
+priv fn Gpu.mira_rota(g: Gpu) fails { Error } {
+    if g.rota is .Some(e) { fail Error { donde: e.donde.clone(), codigo: e.codigo } }
+}
+
 /// Empieza a apuntar trabajo para la gráfica.
 pub fn Gpu.empieza(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.mira_rota()?
     g.z.vacia()
     let i = g.z.st(motor.vk.ST_COMMAND_BUFFER_BEGIN_INFO, 0)
     g.z.u32(motor.vk.COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
@@ -88,6 +99,7 @@ pub fn Gpu.empieza(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativ
 
 /// Igual que `empieza`, pero espera en la gráfica a lo enviado antes de abrir el cronómetro.
 pub fn Gpu.empieza_tras(mut g: Gpu) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    g.mira_rota()?
     g.z.vacia()
     let i = g.z.st(motor.vk.ST_COMMAND_BUFFER_BEGIN_INFO, 0)
     g.z.u32(motor.vk.COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)

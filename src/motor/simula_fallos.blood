@@ -85,6 +85,36 @@ pub fn prueba_espera() -> bool needs { std.Unsafe, motor.nativo.Win, motor.nativ
     bien
 }
 
+/// Fallan la espera y las dos de reserva con la gráfica trabajando. No se puede soltar nada, ni al cerrar, y el aviso es el primero.
+pub fn prueba_sin_espera() -> bool needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
+    let g = Gpu.abre(true)?
+    let tam = 134_217_728u64
+    let b = g.bufer(tam, .Grafica)?
+    let lee = g.bufer(1024, .Lectura)?
+    g.empieza()?
+    for i in 0..100u32 { g.rellena(b, 0, tam, i) }
+    g.rellena(lee, 0, 1024, 77)
+    g.lanza()?
+    let _ = g.finge_espera()
+    let (disp, quieta, vivos) = (g.disp, g.f.quieta, g.vivos.len())
+    // Primero basta con la segunda: la gráfica sigue sirviendo.
+    g.f.cola_quieta = sistema().falla
+    let bien = (try { let _ = g.espera()?; "" } catch { Error { donde, .. } => donde }) == "vkWaitForFences" && g.rota is .None
+    g.empieza()?
+    for i in 0..100u32 { g.rellena(b, 0, tam, i) }
+    g.rellena(lee, 0, 1024, 78)
+    g.lanza()?
+    g.f.quieta = sistema().falla
+    if (try { let _ = g.espera()?; "" } catch { Error { donde, .. } => donde }) != "vkWaitForFences" { bien = false }
+    g.suelta(b)
+    if g.vivos.len() != vivos { bien = false }
+    if (try { g.empieza()?; "" } catch { Error { donde, .. } => donde }) != "vkWaitForFences" { bien = false }
+    let mapa = lee.mapa
+    g.cierra()
+    // Todo sigue en su sitio: se puede esperar de verdad y leer lo que ha escrito.
+    motor.nativo.Llama.a1(quieta, disp) == 0 && motor.nativo.lee_u32(mapa + 1020) == 78 && bien
+}
+
 /// MiB del proceso que no son de ningún archivo. En Linux, todo lo que tiene reservado.
 priv fn memoria(s: Sistema) -> u64 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } {
     if WINDOWS {

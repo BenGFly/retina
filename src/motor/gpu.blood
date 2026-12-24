@@ -33,6 +33,8 @@ pub struct Gpu {
     familia: u32
     /// Lo que sigue creado, en orden (cierre.blood).
     vivos: Vec<Vivo> = []
+    /// El fallo tras el que ya no se supo si la gráfica había terminado. Desde entonces no se usa ni se suelta nada.
+    rota: Option<Error> = .None
     /// Un campo que no se puede copiar: así el compilador rechaza `r.clone()` y nadie cierra dos veces lo mismo.
     unica: std.cell.Cell<u8>
     cola: u64

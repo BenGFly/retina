@@ -28,9 +28,15 @@ fn Gpu.apunta(mut g: Gpu, suelta: u64, id: u64) { g.vivos.push(Vivo { suelta, id
 /// Apunta algo de otra biblioteca que usa esta gráfica. `suelta` recibe solo `id`.
 pub fn Gpu.apunta_ajeno(mut g: Gpu, suelta: u64, id: u64) { g.vivos.push(Vivo { suelta, id, de_vulkan: false }) }
 
-/// Destruye algo apuntado antes de cerrar.
+/// Lo que contesta Vulkan a una espera cuando ya no queda nada en marcha: que ha acabado o que la gráfica se ha perdido.
+priv fn parada(r: i32) -> bool { r == 0 || r == PERDIDA }
+
+/// Espera a que la gráfica no tenga nada en marcha. Si no se puede saber, es `false`.
+fn Gpu.para(g: Gpu) -> bool needs { motor.nativo.Llama } { parada(motor.nativo.Llama.a1(g.f.quieta, g.disp)) }
+
+/// Destruye algo apuntado antes de cerrar. Con la gráfica rota se queda como está: podría seguir usándolo.
 fn Gpu.destruye(mut g: Gpu, suelta: u64, id: u64) needs { motor.nativo.Llama } {
-    if id == 0 { return }
+    if id == 0 || g.rota is .Some(_) { return }
     let _ = motor.nativo.Llama.a3(suelta, g.disp, id, 0)
     quita(mut g.vivos, suelta, id)
 }
@@ -42,8 +48,9 @@ priv fn suelta_raiz(suelta: u64, id: u64) needs { motor.nativo.Llama } { let _ =
 priv fn descarta(g: Gpu, suelta: u64, id: u64) needs { motor.nativo.Llama } { let _ = motor.nativo.Llama.a3(suelta, g.disp, id, 0) }
 
 /// Espera a que la gráfica acabe y le devuelve todo, de lo último a lo primero: lo nuevo se apoya en lo anterior.
+/// Si no se la puede esperar no suelta nada, porque destruir algo en uso puede tumbar el controlador. Queda para el final del programa.
 pub fn Gpu.cierra(move g: Gpu) needs { motor.nativo.Win, motor.nativo.Llama } {
-    let _ = motor.nativo.Llama.a1(g.f.quieta, g.disp)
+    if g.rota is .Some(_) || !g.para() { g.z.cierra(); return }
     loop {
         let v = g.vivos.pop() catch { std.NotFound { .. } => break }
         let _ = if v.de_vulkan { motor.nativo.Llama.a3(v.suelta, g.disp, v.id, 0) } else { motor.nativo.Llama.a1(v.suelta, v.id) }

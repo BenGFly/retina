@@ -107,6 +107,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let espera = motor.gpu.prueba_espera()?
     if !espera { mal += 1 }
     std.sys.Stdio.write_out("${if espera { "bien" } else { "MAL" }} soltar memoria después de una espera agotada\n")?
+    let sin_espera = motor.gpu.prueba_sin_espera()?
+    if !sin_espera { mal += 1 }
+    std.sys.Stdio.write_out("${if sin_espera { "bien" } else { "MAL" }} no soltar nada si no se puede esperar a la gráfica\n")?
     let (sin_capa, crece) = motor.gpu.prueba_sin_capa()
     if !sin_capa { mal += 1 }
     std.sys.Stdio.write_out("${if sin_capa { "bien" } else { "MAL" }} 33 aperturas sin la capa de validación, $crece MiB más\n")?
