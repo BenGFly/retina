@@ -5,9 +5,18 @@ test "las opciones sin efecto no activan el trazador de Blender" {
     e.lamparas.push(Lampara { tipo: .Punto, luz: math.Vec3.ONE, disco: true, sin_mis: true, visible_camara: true })
     e.lamparas.push(Lampara { tipo: .Sol, luz: math.Vec3.ONE, caida: .Lineal, suavizado: 1.0 })
     e.lamparas.push(Lampara { tipo: .Rectangulo, luz: math.Vec3.ONE, u: math.Vec3.X, v: math.Vec3.Y, radio: 0.1, disco: true })
-    assert !e.luces_blender() && funciones_lamparas(e.lamparas) == 1
+    assert !e.luces_blender() && funciones_lamparas(e.lamparas) == 1 + 2048
     e.lamparas[0].radio = 0.1
-    assert e.luces_blender() && funciones_lamparas(e.lamparas) == 1 + 8 + 32 + 64
+    assert e.luces_blender() && funciones_lamparas(e.lamparas) == 1 + 8 + 32 + 64 + 2048
+}
+
+test "el código de los paneles solo entra si hay alguno" {
+    for (tipo, con) in [(ClaseLampara.Punto, false), (ClaseLampara.Foco, false), (ClaseLampara.Sol, false), (ClaseLampara.Rectangulo, true), (ClaseLampara.Elipse, true)] {
+        let f = funciones_lamparas([Lampara { tipo: .Punto, luz: math.Vec3.ONE }, Lampara { tipo, luz: math.Vec3.ONE }])
+        assert f == (if con { 1u32 + 2048 } else { 1 })
+    }
+    assert funciones_lamparas([Lampara { tipo: .Rectangulo, luz: math.Vec3.ONE, sin_mis: true }]) == 1 + 32 + 2048 + 4096
+    assert funciones_lamparas([Lampara { tipo: .Punto, luz: math.Vec3.ONE, radio: 0.1, sin_mis: true }]) == 1 + 32
 }
 
 test "la especialización distingue discos, luces mixtas y los límites sin fijar su valor" {
@@ -126,7 +135,7 @@ test "las lámparas sin ajustes de Blender conservan los 80 bytes originales" {
             let z = motor.nativo.Zona.nueva(80)
             defer z.cierra()
             let funciones = escribe_lamparas(mut z, e.lamparas, false)?
-            assert funciones == 0
+            assert funciones == 1
             let antes = [1.0f32, 2.0, 3.0, 0.125, 0.0, 1.0, 0.0, 8.0, 10.0, 11.0, 12.0, 0.0,
                          1.0, 0.0, 0.0, 0.875, 0.0, 0.0, 1.0, -0.125]
             assert z.uso == 80
@@ -152,7 +161,7 @@ test "el suavizado no pisa el radio del disco ni los lados del panel" {
             assert fallo && z.uso == 0
             let funciones = escribe_lamparas(mut z, e.lamparas, true)?
             assert funciones == funciones_lamparas(e.lamparas)
-            assert funciones == 1 + 8 + 16 + 32 + 64 + 128 + 512 + 1024
+            assert funciones == 1 + 8 + 16 + 32 + 64 + 128 + 512 + 1024 + 2048 + 4096
             assert z.uso == 160
             assert motor.nativo.lee_u32(z.base + 12) == std.f32.to_bits(0.18)
             assert motor.nativo.lee_u32(z.base + 44) == 8 + 512 + 2048

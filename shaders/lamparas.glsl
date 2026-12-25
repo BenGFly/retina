@@ -7,6 +7,12 @@ struct LamparaG {
   vec3 u; float borde;
   vec3 v; float transicion;
 };
+// Lo que usan las lámparas de la escena: funciones_lampara en lamparas.blood. En el trazador solo queda el código que hace falta. Sin
+// especializar, como en los fotones, las entiende todas.
+layout(constant_id = 1) const uint L_FUNCIONES = 0xffffffffu;
+const uint L_PANELES = 2048u, L_PANELES_SUELTOS = 4096u;
+const bool CON_PANELES = (L_FUNCIONES & L_PANELES) != 0u;   // rectángulos y elipses
+
 layout(buffer_reference, scalar) readonly buffer Lamparas { LamparaG d[]; };
 LamparaG lampara(uint i) {
   return Lamparas(T_.faroles + 32ul * uint64_t(T_.n_faroles)).d[i];
@@ -64,7 +70,7 @@ vec3 toma_lampara(LamparaG l, vec3 p, out vec3 d, out float lejos, out float pl)
     return l.luz * (2. / (2. - ancho));
   }
   vec3 q = l.p - p;
-  if (l.tipo >= 3u) {
+  if (CON_PANELES && l.tipo >= 3u) {
     vec2 a = azar2();
     if (l.tipo == 4u) {
       float ang = 2. * PI * a.y;
@@ -107,10 +113,10 @@ vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf, float ya
   vec3 q = l.p - p;
 #ifdef LUCES_BLENDER
   uint marcas = l.tipo;
-  if (L_FUNCIONES != 1u) l.tipo &= L_TIPO;
+  if (!L_BASICAS) l.tipo &= L_TIPO;
   if (es_disco(marcas, l.radio)) return golpe_disco(l, marcas, q + ya * d, d, limite, pdf, ya);
 #endif
-  if (l.tipo >= 3u) {
+  if (CON_PANELES && l.tipo >= 3u) {
     float c = -dot(l.eje, d), area = area_lampara(l);
     if (c <= 0. || area <= 0.) return vec3(0.);
     float t = -dot(l.eje, q) / c;
@@ -148,7 +154,7 @@ float aire(LamparaG l, vec3 p, vec3 d, bool bruma) {
   tipo &= L_TIPO;
   if (tipo < 2u && es_disco(l.tipo, l.radio)) t = dot(q, q) / dot(q, d); else
 #endif
-  t = tipo == 2u ? 1e6 : tipo >= 3u ? dot(l.eje, q) / dot(l.eje, d) : distancia_bola(q, d, l.radio);
+  t = tipo == 2u ? 1e6 : CON_PANELES && tipo >= 3u ? dot(l.eje, q) / dot(l.eje, d) : distancia_bola(q, d, l.radio);
   float v = bruma && tipo != 2u && T_.bruma_densidad > 0. ? exp(-T_.bruma_densidad * t) : 1.;
   return CON_CAJAS ? v * cruza_humo(p, d, t) : v;
 }

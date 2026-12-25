@@ -64,17 +64,21 @@ priv fn marcas_lampara(l: Lampara) -> u32 {
     m
 }
 
-// Constante de especialización 1 del trazador de Blender. El bit 0 indica
-// que hay alguna lámpara que no es un disco. Los límites de rebotes pueden
-// variar sin recompilar la tubería, basta con saber si alguno está activo.
-priv fn funciones_lampara(marcas: u32) -> u32 {
+// Constante de especialización 1 del trazador. El bit 0 indica que hay alguna
+// lámpara que no es un disco; el 11 (2048), algún rectángulo o elipse, y el 12
+// (4096), que alguno va sin importancia múltiple. El resto solo lo usa el trazador
+// de Blender. Los límites de rebotes pueden variar sin recompilar la tubería,
+// basta con saber si alguno está activo.
+priv fn funciones_lampara(l: Lampara) -> u32 {
+    let marcas = marcas_lampara(l)
     let otras = if (marcas & 8) == 0 { 1u32 } else { 0 }
-    (marcas & 1023) | otras | (if marcas >= 1024 { 1024u32 } else { 0 })
+    let panel = if l.tipo != .Rectangulo && l.tipo != .Elipse { 0u32 } else if (marcas & 32) != 0 { 2048 + 4096 } else { 2048 }
+    (marcas & 1023) | otras | panel | (if marcas >= 1024 { 1024u32 } else { 0 })
 }
 
 priv fn funciones_lamparas(luces: Vec<Lampara>) -> u32 {
     let bits = 0u32
-    for l in luces { bits = bits | funciones_lampara(marcas_lampara(l)) }
+    for l in luces { bits = bits | funciones_lampara(l) }
     bits
 }
 
@@ -104,7 +108,7 @@ needs { std.Unsafe } fails { motor.gpu.Error } {
     for l in luces {
         let marcas = marcas_lampara(l)
         if !blender && marcas != 0 { fail faltan_luces_blender() }
-        if blender { funciones = funciones | funciones_lampara(marcas) }
+        funciones = funciones | funciones_lampara(l)
         // El panel no usa el radio y el punto no usa los lados. Aprovechamos
         // esos huecos y conservamos la posición de la tabla del filtro.
         let panel = l.tipo == .Rectangulo || l.tipo == .Elipse

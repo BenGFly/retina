@@ -2,9 +2,8 @@
 const uint L_TIPO = 7u, L_DISCO = 8u, L_SIN_SOMBRA = 16u, L_SIN_MIS = 32u;
 const uint L_CAMARA = 64u, L_LINEAL = 128u, L_CONSTANTE = 256u, L_SUAVIZADO = 512u;
 
-// funciones_lampara en lamparas.blood. La variante sin especializar (fotones)
-// entiende todas las lámparas. En el trazador solo queda lo que usa la escena.
-layout(constant_id = 1) const uint L_FUNCIONES = 0xffffffffu;
+const bool L_BASICAS = (L_FUNCIONES & ~L_PANELES) == 1u;
+const bool L_SUELTOS = EXACTO && (L_FUNCIONES & L_PANELES_SUELTOS) != 0u;   // algún panel sin importancia múltiple (panel.glsl)
 const bool L_OTRAS = (L_FUNCIONES & 1u) != 0u;
 const bool L_DISCOS = (L_FUNCIONES & L_DISCO) != 0u;
 const bool L_VISIBLES = (L_FUNCIONES & L_CAMARA) != 0u;
@@ -48,12 +47,20 @@ Capas sin_espejos(Capas c) {
 
 // Disco perpendicular al segmento del punto iluminado al centro. La densidad
 // del área uniforme pasa a ángulo sólido con el mismo coseno en ambos caminos.
-vec3 toma_disco(LamparaG l, vec3 p, out vec3 d, out float t, out float pl) {
+vec3 toma_disco(LamparaG l, bool por_angulo, vec3 p, out vec3 d, out float t, out float pl) {
   vec3 q = l.p - p;
   float d2 = dot(q, q);
   if (d2 <= 0.) { t = pl = 0.; d = vec3(0.); return vec3(0.); }
   float s = sqrt(d2);
   vec2 u = azar2();
+  if (por_angulo) {
+    // Sin importancia múltiple nada le pone tope al peso, y pegado al disco saldrían puntos blancos, como con los paneles (panel.glsl).
+    // Desde el punto el disco es un cono: repartido por ángulo, todas las muestras pesan lo mismo. `ancho` es 1 - cos del borde.
+    float m = sqrt(l.radio * l.radio + d2), ancho = l.radio * l.radio / (m * (m + s));
+    d = cono_luz(q / s, ancho, u);
+    t = s / (1. - u.x * ancho); pl = 0.;
+    return l.luz * (apertura(l, d, d2) * 2. / (m * (m + s)));
+  }
   float a = 2. * PI * u.y;
   vec3 v = q + base(q / s) * vec3(cos(a), sin(a), 0.) * (l.radio * sqrt(u.x));
   float t2 = dot(v, v);
@@ -63,14 +70,18 @@ vec3 toma_disco(LamparaG l, vec3 p, out vec3 d, out float t, out float pl) {
   return l.luz * (apertura(l, d, d2) * c / t2);
 }
 
+#include "panel.glsl"
+
 vec3 toma_lampara_blender(LamparaG l, vec3 p, out vec3 d, out float t, out float pl) {
-  if (L_FUNCIONES == 1u) return toma_lampara(l, p, d, t, pl);
+  if (L_BASICAS) return toma_lampara(l, p, d, t, pl);
   uint marcas = l.tipo;
   l.tipo &= L_TIPO;
-  vec3 luz;
-  if (es_disco(marcas, l.radio)) luz = toma_disco(l, p, d, t, pl);
+  bool sin_mis = L_DIRECTAS && (marcas & L_SIN_MIS) != 0u;
+  vec3 luz, q = l.p - p;
+  if (es_disco(marcas, l.radio)) luz = toma_disco(l, EXACTO && sin_mis, p, d, t, pl);
+  else if (L_SUELTOS && sin_mis && l.tipo >= 3u && toma_panel(l, q, luz)) { t = length(q); d = q / t; }
   else luz = toma_lampara(l, p, d, t, pl);
-  if (L_DIRECTAS && (marcas & L_SIN_MIS) != 0u) pl = 0.;
+  if (sin_mis) pl = 0.;
   return L_CAIDA ? luz * caida_lampara(l, marcas, t) : luz;
 }
 

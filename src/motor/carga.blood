@@ -313,7 +313,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         opciones = opciones | FOTONES
     } else { a.causticas = 0 }
     let cache_tub = abre_cache_disco(mut g, spv, a.cache_tuberias, opciones_2(opciones))
-    let lamparas = if programas.luces_blender { funciones_lamparas(e.lamparas) } else { 0u32 }
+    let lamparas = funciones_lamparas(e.lamparas)
     let trazador = trazador_de(mut g, programas, opciones, lamparas)?
     let piel = g.tuberia(spv.piel)?
     let revelador = g.tuberia(spv.revelado)?

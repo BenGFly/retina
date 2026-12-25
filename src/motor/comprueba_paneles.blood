@@ -1,0 +1,174 @@
+// La luz de un panel, una elipse o un disco sobre un punto del suelo, contra la fórmula exacta (Lambert), en los sitios donde es fácil
+// perder cifras o contar de más: pegado, de canto, en el borde, muy lejos, con el panel torcido, en espejo o cortado por el horizonte.
+//   motor.comprueba_paneles [casos]   los casos van con comas
+namespace motor.comprueba_paneles
+
+struct Caso {
+    nombre: str
+    tipo: motor.ClaseLampara = .Rectangulo   // `Punto` es un disco que mira al suelo iluminado, con radio u.x
+    centro: math.Vec3
+    u: math.Vec3
+    v: math.Vec3 = math.Vec3.ZERO
+}
+
+// La iluminación media debe quedar a menos del 0,1 % del valor analítico.
+const MARGEN: f32 = 0.001
+// Sin importancia múltiple, el píxel más claro debe quedar por debajo de 1,1 veces el valor analítico.
+const PICO: f32 = 1.1
+const BLANCO: f32 = 0.5
+const PI: f64 = 3.141592653589793
+
+priv fn p(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+/// El punto iluminado es el origen y mira hacia +Z. Lo que va pegado o de canto está en metros grandes, para que apartar el rayo del
+/// suelo no cuente. En el que corta el horizonte solo alumbra la mitad de arriba.
+priv fn casos() -> Vec<Caso> {
+    [
+        Caso { nombre: "de frente", centro: p(0.0, 0.0, 1.0), u: math.Vec3.X, v: math.Vec3.Y }
+        Caso { nombre: "pegado", centro: p(10.0, 30.0, 0.1), u: p(75.0, 0.0, 0.0), v: p(0.0, 830.0, 0.0) }
+        Caso { nombre: "de canto", centro: p(200.0, 0.0, 0.1), u: p(100.0, 0.0, 0.0), v: p(0.0, 100.0, 0.0) }
+        Caso { nombre: "de canto por el otro lado", centro: p(20.0, -200.0, 0.1), u: p(100.0, 0.0, 0.0), v: p(0.0, 100.0, 0.0) }
+        Caso { nombre: "en el borde", centro: p(50.0, 0.0, 1.0), u: p(100.0, 0.0, 0.0), v: p(0.0, 100.0, 0.0) }
+        Caso { nombre: "en la esquina, por fuera", centro: p(50.5, 50.7, 0.5), u: p(100.0, 0.0, 0.0), v: p(0.0, 100.0, 0.0) }
+        Caso { nombre: "hilo de 1 mm", centro: p(0.2, 1.0, 0.3), u: p(0.001, 0.0, 0.0), v: p(0.0, 8.0, 0.0) }
+        Caso { nombre: "a 40 m", centro: p(10.0, 5.0, 38.4), u: math.Vec3.X, v: math.Vec3.Y }
+        Caso { nombre: "a 50 m", centro: p(10.0, 5.0, 48.7), u: math.Vec3.X, v: math.Vec3.Y }
+        Caso { nombre: "a 1.000 m", centro: p(200.0, 100.0, 974.0), u: math.Vec3.X, v: math.Vec3.Y }
+        Caso { nombre: "torcido", centro: p(0.2, 0.1, 1.0), u: math.Vec3.X, v: p(0.6, 0.8, 0.0) }
+        Caso { nombre: "en espejo", centro: p(0.4, 0.3, 0.6), u: math.Vec3.X, v: p(0.0, -2.0, 0.0) }
+        Caso { nombre: "en pared, cortado por el horizonte", centro: p(1.0, 0.3, 0.0), u: math.Vec3.Y, v: p(0.0, 0.0, 2.0) }
+        Caso { nombre: "torcido y pegado", centro: p(12.0, 9.0, 0.1), u: p(100.0, 0.0, 0.0), v: p(60.0, 80.0, 0.0) }
+        Caso { nombre: "elipse de frente", tipo: .Elipse, centro: p(0.1, 0.0, 1.0), u: math.Vec3.X, v: p(0.0, 0.6, 0.0) }
+        Caso { nombre: "elipse cerca", tipo: .Elipse, centro: p(0.1, 0.2, 0.3), u: math.Vec3.X, v: p(0.0, 1.6, 0.0) }
+        Caso { nombre: "elipse pegada", tipo: .Elipse, centro: p(5.0, 8.0, 0.1), u: p(100.0, 0.0, 0.0), v: p(0.0, 60.0, 0.0) }
+        Caso { nombre: "elipse torcida y pegada", tipo: .Elipse, centro: p(5.0, 8.0, 0.1), u: p(100.0, 0.0, 0.0), v: p(60.0, 80.0, 0.0) }
+        Caso { nombre: "elipse en el borde", tipo: .Elipse, centro: p(50.0, 0.0, 1.0), u: p(100.0, 0.0, 0.0), v: p(0.0, 100.0, 0.0) }
+        Caso { nombre: "elipse de canto", tipo: .Elipse, centro: p(200.0, 0.0, 0.1), u: p(100.0, 0.0, 0.0), v: p(0.0, 100.0, 0.0) }
+        Caso { nombre: "disco pegado", tipo: .Punto, centro: p(0.0, 0.0, 0.1), u: p(50.0, 0.0, 0.0) }
+        Caso { nombre: "disco cerca y de lado", tipo: .Punto, centro: p(0.3, 0.2, 0.4), u: p(0.3, 0.0, 0.0) }
+        Caso { nombre: "disco lejos", tipo: .Punto, centro: p(20.0, 10.0, 40.0), u: math.Vec3.X }
+    ]
+}
+
+priv fn a64(v: math.Vec3) -> [f64; 3] { [v.x.to_f64(), v.y.to_f64(), v.z.to_f64()] }
+
+priv fn cruz(a: [f64; 3], b: [f64; 3]) -> [f64; 3] { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
+
+priv fn punto(a: [f64; 3], b: [f64; 3]) -> f64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+const LADOS: u64 = 4096   // con los que se cuenta una elipse
+
+/// Integral del coseno sobre el ángulo que ocupa la lámpara: por cada lado, el ángulo que abarca por la altura de su plano.
+priv fn exacta(c: Caso) -> f64 {
+    let o = a64(c.centro)
+    if c.tipo == .Punto {
+        // El disco es un cono, entero por encima del suelo
+        let r = c.u.x.to_f64()
+        return PI * r * r / (r * r + punto(o, o)) * o[2] / std.f64.sqrt(punto(o, o))
+    }
+    let u = a64(c.u)
+    let v = a64(c.v)
+    let borde: Vec<(f64, f64)> = []
+    if c.tipo == .Elipse {
+        // Un polígono con la misma superficie que la elipse
+        let paso = 2.0 * PI / LADOS.to_f64()
+        let r = 0.5 * std.f64.sqrt(paso / std.f64.sin(paso))
+        for i in 0..LADOS { borde.push((r * std.f64.cos(paso * i.to_f64()), r * std.f64.sin(paso * i.to_f64()))) }
+    } else {
+        for x in [(-0.5f64, -0.5f64), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] { borde.push(x) }
+    }
+    let esquinas: Vec<[f64; 3]> = []
+    for (s, t) in borde {
+        let z = o[2] + s * u[2] + t * v[2]
+        // Solo hay un caso que baja del suelo, y lo hace con un lado horizontal: recortarlo es subir ese lado
+        esquinas.push([o[0] + s * u[0] + t * v[0], o[1] + s * u[1] + t * v[1], if z < 0.0 { 0.0 } else { z }])
+    }
+    let suma: f64 = 0.0
+    for i in 0..esquinas.len() {
+        let a = esquinas[i]
+        let b = esquinas[(i + 1) % esquinas.len()]
+        let n = cruz(a, b)
+        let largo = std.f64.sqrt(punto(n, n))
+        suma += std.f64.atan2(largo, punto(a, b)) * n[2] / largo
+    }
+    std.f64.abs(suma) / 2.0
+}
+
+priv fn escena() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let g = motor.Malla.vacia()
+    for (x, y) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] { motor.formas.vertice(mut g, p(x, y, 0.0), math.Vec3.Z, x, y) }
+    g.indices = [0, 1, 2, 0, 2, 3]
+    let _ = e.objeto(e.malla(g), e.material(motor.Material { base: math.Vec3.splat(BLANCO), ior: 1.0, rugosidad: 1.0 }), math.Transform.IDENTITY)
+    e.cielo = motor.Cielo { cenit: math.Vec3.ZERO, horizonte: math.Vec3.ZERO, suelo: math.Vec3.ZERO, luz_sol: math.Vec3.ZERO }
+    e.camara = motor.Camara { ojo: p(0.0, 0.0, 0.5), mira: p(0.0, 0.0001, 0.0), fov: 0.5 }
+    e.lamparas = [motor.Lampara { tipo: .Rectangulo, luz: math.Vec3.ONE, u: math.Vec3.X, v: math.Vec3.Y }]
+    e
+}
+
+/// Desviación de la media y máximo por canal. La potencia se elige para que el valor analítico sea uno.
+priv fn mide(mut r: motor.Render, mut e: motor.Escena, c: Caso, sin_mis: bool) -> (f32, f32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let disco = c.tipo == .Punto
+    let area = if disco { PI.to_f32() * c.u.x * c.u.x } else { c.u.cross(c.v).length() * if c.tipo == .Elipse { PI.to_f32() / 4.0 } else { 1.0 } }
+    // Un punto va en vatios por ángulo y un panel, en vatios: de ahí el PI de más
+    let vatios = (PI / exacta(c)).to_f32() * area / BLANCO * if disco { 1.0 } else { PI.to_f32() }
+    // Hacia abajo o, si está en la pared, hacia el punto
+    let hacia = if c.u.z == 0.0 && c.v.z == 0.0 { math.Vec3.NEG_Z } else { math.Vec3.NEG_X }
+    let l = motor.Lampara { tipo: c.tipo, posicion: c.centro, direccion: hacia, luz: math.Vec3.splat(vatios), sin_mis }
+    e.lamparas = [if disco { motor.Lampara { radio: c.u.x, disco, ..l } } else { motor.Lampara { u: c.u, v: c.v, ..l } }]
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    // El suelo llena la imagen: cada píxel es una medida de la misma luz
+    let foto = r.pfm()?
+    let v = foto.view_of()
+    let n = 160u64 * 100 * 3
+    let cabeza = v.len() - 4 * n
+    let suma: f64 = 0.0
+    let pico: f32 = 0.0
+    for i in 0..n {
+        let x = std.f32.from_bits(std.bytes.load_u32_le(v, cabeza + 4 * i))
+        suma += x.to_f64()
+        if x > pico || x != x { pico = x }
+    }
+    (std.f64.abs(suma / n.to_f64() - 1.0).to_f32(), pico)
+}
+
+priv fn pruebas(pedidos: Vec<str>) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let mal: u8 = 0
+    // Los programas de siempre y los de las luces de Blender. Sin importancia múltiple solo se puede con los segundos.
+    for blender in [false, true] {
+        let e = escena()
+        let a = motor.Ajustes { ancho: 160, alto: 100, trozos: 32, muestras: 8, rebotes: 2, exacto: true, cache: 0, tope: 1.0e12, limpiar: false, estabiliza: 0, filtro_pixel: .Harris, validar: true }
+        let r = motor.Render.nuevo(a, e, motor.Shaders.lee_para("shaders", blender)?)?
+        defer r.cierra()
+        for c in casos() {
+            if pedidos.len() > 0 && !pedidos.contains(c.nombre) { continue }
+            for sin_mis in [false, true] {
+                if (sin_mis || c.tipo == .Punto) && !blender { continue }
+                let (aparta, pico) = mide(mut r, mut e, c, sin_mis)?
+                let bien = aparta < MARGEN && (!sin_mis || pico < PICO)
+                if !bien { mal += 1 }
+                let como = if sin_mis { "solo con el sorteo" } else if blender { "con importancia múltiple" } else { "con los programas de siempre" }
+                std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} ${c.nombre}, $como: a ${aparta * 100.0} % de la luz exacta, y un máximo de $pico veces el valor analítico\n")?
+            }
+        }
+    }
+    mal
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let pedidos: Vec<str> = if args.len() > 0 { args[0].split(",") } else { [] }
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            pruebas(pedidos) catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99u8
+                }
+                _ => ?
+            }
+        }
+    }
+}
