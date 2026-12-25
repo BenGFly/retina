@@ -63,7 +63,7 @@ priv fn lanza_fotones(mut r: Render) -> u64 needs { std.Unsafe, motor.nativo.Win
         par(mut d, r.escena.dir)
         par(mut d, c.mapa.dir)
         par(mut d, r.escena.dir + r.r.vk)
-        par(mut d, r.escena.dir + r.r.cam_mov + 80)
+        par(mut d, r.escena.dir + r.r.cam_mov + TAM_CAM_MOV)
         d.push(r.n_cristales)
         d.push(r.a.causticas)
         d.push(r.a.semilla)

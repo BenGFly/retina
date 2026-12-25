@@ -7,9 +7,10 @@
 const uint MAX_FAROLES_PIXEL = 12u;
 
 // Lo que llega de la luz a la lente. Tapa todo menos las llamas, igual que en el camino de la cámara.
-float llega(vec3 o, vec3 d, float t) {
+// Solo cuenta lo que hay de `t0`, donde el rayo cruza el plano cercano, a `t`.
+float llega(vec3 o, vec3 d, float t0, float t) {
   rayQueryEXT q; float v = 1.;
-  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsTerminateOnFirstHitEXT | CARAS, MASCARA_CAMARA, o, 0., d, t);
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsTerminateOnFirstHitEXT | CARAS, MASCARA_CAMARA, o, t0, d, t);
   while (rayQueryProceedEXT(q)) {
     int i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), k = rayQueryGetIntersectionPrimitiveIndexEXT(q, false);
     Inst I = Insts(T_.insts).d[i]; uint im = I.mats != 0ul ? Uints(I.mats).d[k] : I.material; Mat m = Mats(T_.mats).d[im];
@@ -55,5 +56,7 @@ vec3 luz_de_farol(FarolG f, vec2 s, vec2 u) {
   vec3 o = T_.cam + T_.cam_x * l.x + T_.cam_y * l.y, d = normalize(T_.cam + T_.cam_x * q.x + T_.cam_y * q.y + T_.cam_z * q.z - o);
   // hasta la superficie de la esfera, no hasta su centro: lo que haya justo delante también tapa
   vec3 c = f.p - o; float t = dot(c, d); vec3 h = c - d * t; t -= sqrt(max(0., f.r * f.r - dot(h, h)));
-  return f.luz * (k * k * e.corto * e.largo / (T_.lente * T_.lente)) * llega(o, d, t);
+  // el plano cercano quita de la vista la luz que queda delante de él, y lo que la tapaba desde ahí
+  float t0; if (!sale_del_plano(T_.cerca, d, T_.cam_z, t0) || t <= t0) return vec3(0.);
+  return f.luz * (k * k * e.corto * e.largo / (T_.lente * T_.lente)) * llega(o, d, t0, t);
 }

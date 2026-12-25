@@ -26,7 +26,7 @@ Every command prints one line of JSON and exits with 0 when `ok` is true. Comman
 6. A wrong field changes nothing and the error lists the valid ones. `undo` drops everything.
 7. Close scenes you are not using: each one holds 1 GB or more of GPU memory. They also close after 10 idle minutes.
 
-What you can change: `material` (color, roughness, metal, glass, ior, coat, translucency, emission, bump…), `object` (visible, on_camera, casts_shadow, material, move, rotate, scale), `camera` (eye, target, fov, lens, focus, roll), `grade`, `sky`, `fog`. `look material=wax` shows current values. The full dictionary is in [`herramientas/ingles.mjs`](herramientas/ingles.mjs).
+What you can change: `material` (color, roughness, metal, glass, ior, coat, translucency, emission, bump…), `object` (visible, on_camera, casts_shadow, material, move, rotate, scale), `camera` (eye, target, fov, lens, focus, near, roll), `grade`, `sky`, `fog`. `look material=wax` shows current values. The full dictionary is in [`herramientas/ingles.mjs`](herramientas/ingles.mjs).
 
 `set` changes live on top of the animation and are lost when the scene closes. To keep one, write it in the film's `.blood` file.
 

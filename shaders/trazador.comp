@@ -81,6 +81,7 @@ vec3 recorta_sol(vec3 x, uint reb) {
 // Lo que llevaba el camino antes de su primer rebote ancho. Lo que suma después es la luz que puede dejar un punto suelto (puntos.glsl):
 // una lámpara o un brillo, vistos de frente o en un espejo, no entran.
 float g_mate;
+bool g_nada = false;   // el plano cercano queda más allá de todo: el rayo de la cámara no da en nada
 void rebote_ancho(vec3 L) { if (g_mate < 0.) g_mate = lum(L); }
 const float ANCHO = .1;   // rugosidad al cuadrado desde la que un reflejo ya reparte la luz por media habitación
 
@@ -107,7 +108,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     g_dim = 1024u * (paso_n + 1u);   // cada choque usa siempre las mismas dimensiones, haga lo que haga el camino en los demás
     rayQueryEXT q; uint flags = CON_ALFA || CON_CORNEA_MIXTA ? 0u : gl_RayFlagsOpaqueEXT;
     // de los faroles ya se encarga luz_de_farol: aquí solo cuentan en los reflejos y a través de un cristal
-    uint ve = recto && reb == 0u ? MASCARA_CAMARA : CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso ? 0xFFu : TODO;
+    uint ve = recto && reb == 0u ? (g_nada ? 0u : MASCARA_CAMARA) : CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso ? 0xFFu : TODO;
     rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, ve, o, 0., d, 1e6);
     while (rayQueryProceedEXT(q)) {
       if (CON_ALFA || CON_CORNEA_MIXTA) {
@@ -401,7 +402,8 @@ bool ve_cristal(uvec2 px) {
     vec2 f = vec2(px) + .5 + (i == 0 ? vec2(0.) : (i == 1 ? 2. : -2.) * vec2(cos(g), sin(g)));
     vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
     float a = 2. * PI * u.y, r = sqrt(u.x) * T_.lente; vec3 w = r * (cos(a) * T_.cam_x + sin(a) * T_.cam_y), d = (T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z) * T_.foco - w;
-    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, 0., normalize(d), 1e6); while (rayQueryProceedEXT(q)) {}
+    float t0; d = normalize(d); if (!sale_del_plano(T_.cerca, d, T_.cam_z, t0)) continue;
+    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, t0, d, t0 + LEJOS_CAMARA); while (rayQueryProceedEXT(q)) {}
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
     Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
     Mat m = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)] : I.material];
@@ -493,7 +495,7 @@ void main() {
     vec2 s = (2. * f / vec2(T_.res) - 1.) * forma;
     vec3 d = T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z, o = T_.cam;
     if (T_.lente > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * T_.lente; vec3 w = q * (cos(a) * T_.cam_x + sin(a) * T_.cam_y); o += w; d = d * T_.foco - w; }
-    vec3 dir = normalize(d);
+    vec3 dir = normalize(d), eje = T_.cam_z; float cerca = T_.cerca;
     if (CON_MOV_CAM && T_.cam_mov != 0ul) {
       uint sem_t = mezcla(g_sem, 0x9e3779b1u);
       float t_ray = a01(owen(bitfieldReverse(owen(g_i, sem_t)), mezcla(sem_t, 1u)));
@@ -505,8 +507,10 @@ void main() {
       s = (2. * f / vec2(T_.res) - 1.) * forma * (tf / T_.tan_fov);
       vec3 dm = cx * s.x + cy * s.y + cz; o = mix(cm.ojo0, cm.ojo1, t_ray);
       if (len > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * len; vec3 w = q * (cos(a) * cx + sin(a) * cy); o += w; dm = dm * foc - w; }
-      dir = normalize(dm);
+      dir = normalize(dm); eje = cz; cerca = mix(cm.cerca0, cm.cerca1, t_ray);
     }
+    // El plano cercano: el rayo sale de donde lo cruza. Va medido sobre el eje de la cámara, como en un visor.
+    float t0; g_nada = !sale_del_plano(cerca, dir, eje, t0); if (!g_nada && t0 > 0.) o += dir * t0;
     g_subpixel = f - (vec2(px) + .5);
     // La ruleta y la guía aprenden por zonas. Cada muestra usa la suya o la de al lado, al azar según lo cerca que esté: con un borde
     // seco el ruido cambia de golpe entre una zona y otra, y el limpiador deja cuadrados.

@@ -51,6 +51,8 @@ priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, f
 const MAX_LUCES: u64 = 65_536
 
 priv const TAM_TOMA: u64 = 336
+/// Lo que ocupa CamMov en comun.glsl: las dos cámaras entre las que se mueve un instante.
+priv const TAM_CAM_MOV: u64 = 88
 
 /// Bytes de cada zona de la guía: cabecera de 4, filas (17) y casillas (16×17) acumuladas, sumas (256), repartos (5) y las
 /// sumas (128) y la tabla (129) de los tramos de luces. GUIA_TAM en guia.glsl.
@@ -432,7 +434,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let humos = mult(formas + n_pesos.to_u64() * 4 + 16, 64)
     let cam_mov = mult(humos + e.humos.len() * 96, 64)
     let cristales = if con_fotones { no * 16 } else { 0u64 }
-    let luces = mult(cam_mov + 80 + cristales, 64)
+    let luces = mult(cam_mov + TAM_CAM_MOV + cristales, 64)
     let total = mult(luces + MAX_LUCES * 72 + TAM_TRAMOS, 64)
     let r = Reparto { vk, insts, mats, luces, huesos, formas, humos, cam_mov, total, opciones, lamparas }
     let panorama: u64 = 0

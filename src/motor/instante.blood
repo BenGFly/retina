@@ -267,7 +267,7 @@ priv fn ejes_de(c: Camara) -> (math.Vec3, math.Vec3) {
 priv fn camara_igual(a: Camara, b: Camara) -> bool {
     a.ojo.x == b.ojo.x && a.ojo.y == b.ojo.y && a.ojo.z == b.ojo.z
         && a.mira.x == b.mira.x && a.mira.y == b.mira.y && a.mira.z == b.mira.z
-        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco
+        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco && a.cerca == b.cerca
 }
 
 /// Donde estaría la cámara si pasara de largo por `c` viniendo de `d`: igual de lejos, al otro lado. Si es la misma, sale `c` tal cual.
@@ -296,7 +296,9 @@ priv fn escribe_cam_mov(mut z: motor.nativo.Zona, c0: Camara, c1: Camara) needs 
     z.f32(std.f32.tan(c1.fov * 0.5 * 0.017453292))
     z.f32(if c0.foco > 0.0 { c0.foco } else { c0.mira.distance(c0.ojo) })
     z.f32(if c1.foco > 0.0 { c1.foco } else { c1.mira.distance(c1.ojo) })
-    assert z.uso == ini + 80
+    z.f32(cerca_segura(c0.cerca))
+    z.f32(cerca_segura(c1.cerca))
+    assert z.uso == ini + TAM_CAM_MOV
 }
 
 /// Deja en el búfer de subida todo lo que cambia en un instante.
@@ -473,17 +475,17 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let dir_cam_mov: u64 = 0
     if cam_mov is .Some((c0, c1)) {
         if !camara_igual(c0, c1) {
-            let zc = motor.nativo.Zona { base: base + r.r.cam_mov, uso: 0, tam: 80 }
+            let zc = motor.nativo.Zona { base: base + r.r.cam_mov, uso: 0, tam: TAM_CAM_MOV }
             escribe_cam_mov(mut zc, c0, c1)
             dir_cam_mov = dir + r.r.cam_mov
         }
     }
     z.u64(dir_cam_mov)
-    z.u32(0)
+    z.f32(cerca_segura(c.cerca))
     z.u32(partes - 1)
     assert z.uso == 336
     if r.a.causticas > 0 {
-        let cristales = motor.nativo.Zona { base: base + r.r.cam_mov + 80, uso: 0, tam: r.r.luces - r.r.cam_mov - 80 }
+        let cristales = motor.nativo.Zona { base: base + r.r.cam_mov + TAM_CAM_MOV, uso: 0, tam: r.r.luces - r.r.cam_mov - TAM_CAM_MOV }
         r.n_cristales = escribe_cristales(mut cristales, e)
     }
     n_luces

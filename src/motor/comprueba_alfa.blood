@@ -90,6 +90,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[0].en_camara = false
     mal += mira("una capa oculta a la cámara", centro(mut r, mut e)?, 0.25, 0.0001)?
     e.objetos[0].en_camara = true
+    // Las capas quedan a 3, 2,7 y 2,4 m de la cámara. El plano cercano quita de la vista las que tiene delante.
+    e.camara.cerca = 2.5
+    mal += mira("plano cercano tras una capa", centro(mut r, mut e)?, 0.25, 0.0001)?
+    e.camara.cerca = 2.9
+    mal += mira("plano cercano tras dos capas", centro(mut r, mut e)?, 0.5, 0.0001)?
+    e.camara.cerca = 0.0
+    mal += mira("sin plano cercano, 3 capas", centro(mut r, mut e)?, 0.125, 0.0001)?
     for i in 0..3 { e.objetos[i].visible = false }
     e.objetos[velo].visible = true
     mal += mira("factor × vértice × mapa", centro(mut r, mut e)?, 1.0 - 0.25 * 128.0 / 255.0, 0.001)?
@@ -220,6 +227,81 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
+/// Gira la cámara 69° con el obturador abierto. El plano cercano va sobre el eje de cada momento: con el del centro del giro, a
+/// los lados quedaría más allá de la bola de 3 m que la rodea y se vería el cielo.
+priv fn gira(t: f32, mut x: motor.Escena) {
+    let a = (t * 48.0 - 0.5) * 1.2
+    x.camara = motor.Camara { mira: v3(std.f32.sin(a), 0.0, -std.f32.cos(a)), ..x.camara }
+}
+
+/// El plano cercano por los caminos que no son el rayo de siempre: con la cámara girando o el plano moviéndose mientras el
+/// obturador está abierto, con un farol desenfocado, y tan lejos que ya no queda nada que ver.
+priv fn plano_cercano() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let blanco = math.Vec3.ONE
+    let negro = math.Vec3.ZERO
+    let claro = motor.Cielo { cenit: blanco, horizonte: blanco, suelo: blanco }
+    e.cielo = claro
+    let quieta = motor.Camara { ojo: negro, mira: v3(0.0, 0.0, -1.0), fov: 3.0 }
+    e.camara = quieta
+    let mate = e.material(motor.Material { base: negro, ior: 1.0 })
+    // La cámara está dentro de una bola negra de 3 m: mire adonde mire, la tiene a 3 m sobre su eje.
+    let bola = e.objeto(e.malla(motor.formas.esfera(32, 64)), mate, math.Transform.from_scale(math.Vec3.splat(3.0)))
+    let muro = e.objeto(e.malla(cuadro(false)), mate, sitio(0.0, -1.0, 2.0))
+    let luz = e.material(motor.Material { base: negro, emision: blanco.scale(4000.0), farol: true })
+    let farol = e.objeto(e.malla(motor.formas.esfera(16, 24)), luz, sitio(0.0, -10.0, 0.05))
+    let vidrio = e.objeto(e.malla(cuadro(false)), e.material(motor.Material { cristal: 1.0, base: blanco, ior: 1.5, rugosidad: 0.0 }), sitio(0.0, -2.0, 0.5))
+    e.objetos[muro].visible = false
+    e.objetos[farol].visible = false
+    e.objetos[vidrio].visible = false
+    let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 64, rebotes: 0, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    e.camara.cerca = 2.7
+    let _ = r.fotograma(mut e, 0, gira)?
+    let mal = mira("plano cercano con la cámara girando, por delante de la bola", r.luz_en(24, 24, 16)?.x, 0.0, 0.0001)?
+    e.camara.cerca = 3.2
+    let _ = r.fotograma(mut e, 0, gira)?
+    mal += mira("plano cercano con la cámara girando, por detrás", r.luz_en(24, 24, 16)?.x, 1.0, 0.0001)?
+    // El plano va de 2 a 3,4 m sin que la cámara se mueva: pasa la bola, que por dentro queda a 2,97 m, en el último 30 %.
+    let _ = r.fotograma(mut e, 0, { t, mut x => x.camara = motor.Camara { cerca: 2.0 + 1.4 * t * 48.0, ..quieta } })?
+    mal += mira("plano cercano que avanza con el obturador abierto", r.luz_en(24, 24, 16)?.x, 0.3, 0.03)?
+    // Más allá de lo que alcanza un rayo no se ve nada. Quien escribe el campo a mano puede poner cualquier cosa.
+    e.camara = motor.Camara { cerca: 1.0e15, ..quieta }
+    mal += mira("plano cercano más allá de todo", centro(mut r, mut e)?, 1.0, 0.0001)?
+    e.camara = motor.Camara { cerca: -1.0, ..quieta }
+    mal += mira("plano cercano negativo: como si no hubiera", centro(mut r, mut e)?, 0.0, 0.0001)?
+    // Un farol a 10 m, desenfocado, detrás de un muro que está a 1 m.
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    e.objetos[bola].visible = false
+    e.objetos[farol].visible = true
+    e.camara = motor.Camara { lente: 0.05, foco: 4.0, ..quieta }
+    let libre = centro(mut r, mut e)?
+    assert libre > 0.01
+    e.objetos[muro].visible = true
+    mal += mira("el muro tapa el farol", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.camara.cerca = 2.0
+    mal += mira("el plano cercano quita el muro de delante del farol", centro(mut r, mut e)?, libre, 0.0001)?
+    e.camara.cerca = 11.0
+    mal += mira("el plano cercano deja atrás el farol", centro(mut r, mut e)?, 0.0, 0.0001)?
+    // El paso de movimiento y la mirada al cristal trazan sus propios rayos: aquí solo se pide que la capa de validación
+    // no tenga nada que decir, con el plano más allá de todo y con el plano a medio camino y la imagen muy abierta.
+    e.cielo = claro
+    e.objetos[bola].visible = true
+    e.objetos[muro].visible = false
+    e.objetos[farol].visible = false
+    e.objetos[vidrio].visible = true
+    let fino = motor.Ajustes { ancho: 64, alto: 64, trozos: 2, muestras: 4, rebotes: 1, estabiliza: 1, cristal: 2, limpiar: true, validar: true }
+    let r2 = motor.Render.nuevo(fino, e, motor.Shaders.lee("shaders")?)?
+    defer r2.cierra()
+    for lejos in [1.0e15f32, 5.0e5, 1.5] {
+        e.camara = motor.Camara { fov: 150.0, cerca: lejos, ..quieta }
+        let _ = r2.fotograma(mut e, 1, { _, mut _x => () })?
+    }
+    mal
+}
+
 // Sin ninguna transparencia alfa, la córnea se puede ignorar en la consulta
 // de Vulkan. Si comparte malla con otro material hay que mirar cada triángulo.
 // `animada`: gana sin_sombra con la escena ya abierta. Solo se admite si otro material lo llevaba desde el principio.
@@ -336,7 +418,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
-            try { prueba()? + tarjeta()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
+            try { prueba()? + plano_cercano()? + tarjeta()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
                 + mira("la cara que se vuelve cera", capa_tardia(false, true)?, capa_tardia(false, false)?, 0.00001)?
                 + mira("la cara que gana barniz", capa_tardia(true, true)?, capa_tardia(true, false)?, 0.00001)? } catch {
                 motor.gpu.Error { donde, codigo } => {
