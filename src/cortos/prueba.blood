@@ -30,9 +30,13 @@ fn escena() -> motor.Escena {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     let e = escena()
     provide { std.Unsafe, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--cpu" {
+            return motor.cpu.archivo(e, args.view_of()[1..args.len()])?
+        }
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
-                let validar = std.os.args().len() > 0
+                let validar = args.len() > 0
                 let a = motor.Ajustes { ancho: 1280, alto: 720, trozos: 8, muestras: 8, validar }
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
                 defer r.cierra()

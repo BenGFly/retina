@@ -1,0 +1,193 @@
+// Trazador para un instante, sin dispositivo, programas de gráfica ni filtros externos.
+namespace motor.cpu
+
+@derive(Copy)
+pub struct Opciones {
+    pub hilos: u64 = 4
+    pub vectorial: bool = true
+}
+
+fn azar(mut s: u32) -> f32 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    (s >> 8).to_f32() / 16777216.0
+}
+
+fn disco(mut s: u32) -> math.Vec2 {
+    let a = azar(mut s) * 6.283185307
+    let r = std.f32.sqrt(azar(mut s))
+    math.Vec2.new(r * std.f32.cos(a), r * std.f32.sin(a))
+}
+
+fn difusa(n: math.Vec3, mut s: u32) -> math.Vec3 {
+    let p = disco(mut s)
+    let x = motor.lado_camara(n)
+    let z = std.f32.sqrt(std.num.max(0.0, 1.0 - p.x * p.x - p.y * p.y))
+    x.scale(p.x).add(n.cross(x).scale(p.y)).add(n.scale(z))
+}
+
+fn directa(b: Arbol, o: math.Vec3, n: math.Vec3, d: math.Vec3, luz: math.Vec3, fin: f32) -> math.Vec3 {
+    let coseno = n.dot(d)
+    if coseno <= 0.0 || motor.luminancia(luz) <= 0.0 { return math.Vec3.ZERO }
+    let h = busca(b, Rayo { o, d, uso: .Sombra }, fin)
+    if h.t < fin { return math.Vec3.ZERO }
+    luz.scale(coseno / 3.14159265)
+}
+
+// Una muestra uniforme sobre el área total emisora. El coseno de salida
+// es absoluto porque aquí los triángulos emiten por ambos lados.
+fn emision_directa(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s: u32) -> math.Vec3 {
+    let objetivo = azar(mut s) * b.area
+    let i = 0u64
+    let fin = b.emisores.len() - 1
+    while i < fin {
+        let medio = (i + fin) / 2
+        if objetivo < b.emisores[medio].acumulada { fin = medio } else { i = medio + 1 }
+    }
+    let t = b.caras[b.emisores[i].cara]
+    let u = azar(mut s)
+    let v = azar(mut s)
+    if u + v > 1.0 { u = 1.0 - u; v = 1.0 - v }
+    let delta = t.a.add(t.u.scale(u)).add(t.v.scale(v)).sub(o)
+    let distancia = delta.length()
+    if distancia <= EPS { return math.Vec3.ZERO }
+    let d = delta.scale(1.0 / distancia)
+    let factor = b.area * t.normal.dot(d).abs() / (distancia * distancia)
+    directa(b, o, n, d, e.materiales[t.material].emision.scale(factor), distancia - EPS)
+}
+
+fn ilumina(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s: u32) -> math.Vec3 {
+    let l = directa(b, o, n, e.cielo.sol.normalize_or_zero(), e.cielo.luz_sol, LEJOS)
+    if b.area > 0.0 { l = l.add(emision_directa(b, e, o, n, mut s)) }
+    for f in e.lamparas {
+        if f.tipo == .Sol {
+            l = l.add(directa(b, o, n, f.direccion.neg().normalize_or_zero(), f.luz, LEJOS))
+        } else if f.tipo == .Punto {
+            let v = f.posicion.sub(o)
+            let d = v.length()
+            if d > EPS && (f.alcance <= 0.0 || d < f.alcance) {
+                l = l.add(directa(b, o, n, v.scale(1.0 / d), f.luz.scale(1.0 / (d * d)), d - EPS))
+            }
+        }
+    }
+    l
+}
+
+fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, rebotes: u32, mut s: u32) -> math.Vec3 {
+    let r = inicial
+    let desde_difusa = false
+    let luz = math.Vec3.ZERO
+    let peso = math.Vec3.splat(1.0)
+    for paso in 0..(rebotes.to_u64() + 1) {
+        let h = busca(b, r, LEJOS)
+        if h.t == LEJOS {
+            let c = e.cielo
+            let polo = if r.d.y > 0.0 { c.cenit } else { c.suelo }
+            let cielo = c.horizonte.lerp(polo, std.f32.pow(r.d.y.abs(), c.curva))
+            return luz.add(peso.mul(cielo))
+        }
+        let t = b.caras[h.cara]
+        let m = e.materiales[t.material]
+        let entra = r.d.dot(t.normal) < 0.0
+        let n = if entra { t.normal } else { t.normal.neg() }
+        let p = r.o.add(r.d.scale(h.t))
+        let o = p.add(n.scale(EPS))
+        // Tras Lambert ya se contó esta conexión al muestrear el emisor.
+        if !desde_difusa { luz = luz.add(peso.mul(m.emision)) }
+        desde_difusa = false
+        let reflejo = r.d.sub(n.scale(2.0 * r.d.dot(n)))
+        // Mezcla estocástica de vidrio ideal, espejo coloreado y Lambert.
+        let d = reflejo
+        if azar(mut s) < m.cristal {
+            let ior = std.num.max(m.ior, 1.0)
+            let eta = if entra { 1.0 / ior } else { ior }
+            let coseno = -r.d.dot(n)
+            let k = 1.0 - eta * eta * (1.0 - coseno * coseno)
+            let a = (ior - 1.0) / (ior + 1.0)
+            let fresnel = a * a + (1.0 - a * a) * std.f32.pow(1.0 - coseno, 5.0)
+            if k > 0.0 && azar(mut s) >= fresnel {
+                d = r.d.scale(eta).add(n.scale(eta * coseno - std.f32.sqrt(k)))
+                o = p.sub(n.scale(EPS))
+                if entra { peso = peso.mul(m.base) }
+            }
+        } else {
+            peso = peso.mul(m.base)
+            if azar(mut s) >= m.metal {
+                luz = luz.add(peso.mul(ilumina(b, e, o, n, mut s)))
+                desde_difusa = true
+                d = difusa(n, mut s)
+            }
+        }
+        if paso == rebotes.to_u64() || motor.luminancia(peso) <= 0.0 { break }
+        r = Rayo { o, d: d.normalize_or_zero(), uso: .Rebote }
+    }
+    luz
+}
+
+fn canal(x: f32) -> u8 {
+    let v = std.num.max(0.0, x)
+    let y = v / (1.0 + v)
+    let srgb = if y <= 0.0031308 { 12.92 * y } else { 1.055 * std.f32.pow(y, 1.0 / 2.4) - 0.055 }
+    (255.0 * srgb + 0.5).to_u32_sat().to_u8()
+}
+
+fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64) -> Vec<u8> {
+    let c = e.camara
+    let frente = c.mira.sub(c.ojo).normalize_or_zero()
+    let lado = motor.lado_camara(frente)
+    let alto = lado.cross(frente)
+    let cg = std.f32.cos(c.giro)
+    let sg = std.f32.sin(c.giro)
+    let x = lado.scale(cg).add(alto.scale(sg))
+    let y = alto.scale(cg).sub(lado.scale(sg))
+    let foco = if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }
+    let escala = std.f32.tan(c.fov * 0.008726646) / a.alto.to_f32()
+    let ganancia = std.f32.pow(2.0, e.revelado.exposicion) * e.revelado.fundido / a.muestras.to_f32()
+    let rgb: Vec<u8> = []
+    let j = k
+    while j < a.alto.to_u64() {
+        for i in 0..a.ancho {
+            // La secuencia pertenece al píxel y nunca al hilo.
+            let s = (j.to_u32().wrapping_mul(a.ancho).wrapping_add(i) ^ a.semilla).wrapping_mul(0x9E3779B9)
+            if s == 0 { s = 1 }
+            let suma = math.Vec3.ZERO
+            for _ in 0..a.muestras {
+                let u = (2.0 * (i.to_f32() + azar(mut s)) - a.ancho.to_f32()) * escala
+                let v = (a.alto.to_f32() - 2.0 * (j.to_f32() + azar(mut s))) * escala
+                let d = frente.add(x.scale(u)).add(y.scale(v))
+                let o = c.ojo
+                if c.lente > 0.0 && foco > 0.0 {
+                    let p = disco(mut s)
+                    let delta = x.scale(p.x * c.lente).add(y.scale(p.y * c.lente))
+                    o = o.add(delta)
+                    d = d.scale(foco).sub(delta)
+                }
+                let r = Rayo { o, d: d.normalize_or_zero(), uso: .Camara }
+                suma = suma.add(camino(b, e, r, a.rebotes, mut s))
+            }
+            let color = suma.mul(e.revelado.tinte).scale(ganancia)
+            rgb.push(canal(color.x))
+            rgb.push(canal(color.y))
+            rgb.push(canal(color.z))
+            rgb.push(255)
+        }
+        j += hilos
+    }
+    rgb
+}
+
+/// RGBA8 por filas. Como en Render, la escena debe tener índices válidos.
+pub fn fotograma(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<u8> needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 { return [] }
+    let b = prepara(e, opciones.vectorial)
+    let hilos = std.num.max(1u64, std.num.min(opciones.hilos, a.alto.to_u64()))
+    let partes = std.tasks.run_workers(hilos, |k: u64| -> Vec<u8> { filas(b, e, a, k, hilos) })
+    let rgb: Vec<u8> = []
+    let paso = a.ancho.to_u64() * 4
+    for y in 0..a.alto.to_u64() {
+        let i = (y / hilos) * paso
+        rgb.push_bytes(partes[y % hilos].view_of()[i..(i + paso)])
+    }
+    rgb
+}

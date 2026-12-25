@@ -171,7 +171,9 @@ python benchmark/carga.py 5 ../before . scene.glb --imagen
 
 ## Run it
 
-You need Blood 0.0.19, Clang 16 or newer, the Vulkan SDK, [Open Image Denoise](https://www.openimagedenoise.org/) 2.5 and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
+The GPU remains the default. For the experimental [CPU renderer](#cpu-renderer), skip the GPU setup below.
+
+For the GPU you need Blood 0.0.19, Clang 16 or newer, the Vulkan SDK, [Open Image Denoise](https://www.openimagedenoise.org/) 2.5 and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
 
 On Windows, put the tools in `.tools/blood`, `.tools/llvm`, `.tools/vksdk` and `.tools/oidn` (see [`entorno.ps1`](entorno.ps1)), then:
 
@@ -183,6 +185,29 @@ On Windows, put the tools in `.tools/blood`, `.tools/llvm`, `.tools/vksdk` and `
 ```
 
 On Linux, [`herramientas/colab/prepara.sh`](herramientas/colab/prepara.sh) installs what is needed on a clean Ubuntu machine.
+
+### CPU renderer
+
+On x86-64 Linux, install Blood 0.0.19, Clang 16 or later, LLD and Git. From the repository root:
+
+```sh
+blood pkg fetch
+mkdir -p salida
+blood build cortos.prueba.main --release -o salida/prueba
+blood build cortos.carga.main --release -o salida/carga
+salida/prueba --cpu salida/prueba.png 320 8 4 simd
+salida/carga benchmark/datos/shots/spheres/scene.glb --cpu salida/spheres.png
+blood test
+python3 benchmark/cpu.py
+```
+
+Only these two programs accept `--cpu output.png [width] [samples] [workers] [simd|scalar]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or denoiser.
+
+From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. Of `motor.Ajustes`, only `ancho`, `alto`, `muestras`, `rebotes` and `semilla` apply. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each leaf. Packing adds memory and can cost more than it saves on small scenes.
+
+The CPU preview supports camera roll and depth of field, flat triangle normals, diffuse color, ideal mirrors and glass, emissive triangles, point and directional lights, a gradient sky and hard shadows. It uses exposure, tint, fade and a simple Reinhard curve. Roughness, textures, alpha, patterns, skinning, morphs, strands, volumes, spot and area lamps, environment maps, motion blur, denoising and the GPU finishing pipeline are omitted. Unsupported features are skipped or use the base material. Interiors can be dark and noisy. The live session and other films still use the GPU.
+
+`benchmark/cpu.py` checks identical PNG bytes across both kernels and worker counts for each scene. It reports the median of five runs after one warm-up per configuration. Timing includes BVH construction, tracing and conversion to RGBA8, excluding scene loading, PNG compression and disk I/O.
 
 ## State
 
