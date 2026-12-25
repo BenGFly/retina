@@ -11,6 +11,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 ### Added
 
 - You can now [recreate the three shots in Blender, run Cycles and check both seed tables](benchmark/SHOTS.md). The Retina run will be reproducible when the CLI ships with 0.1.
+- A C library: `c_api/build.sh` (`c_api/build.ps1` on Windows) builds `libretina.so` or `retina.dll` and `retina.h`, so a program that is not written in Blood can fill a scene, render it and read the picture. [`c_api/example.c`](c_api/example.c) is a whole one.
 - Fine fur: `detalle: 2` keeps strands thinner than a pixel. It more than doubles the memory. Off by default.
 - Tracing through the Vulkan ray tracing pipeline, on cards that have it. It can reorder the rays (shader execution reordering) where the card does that.
 - Neighbour frames can be merged before denoising too (`previos`).
