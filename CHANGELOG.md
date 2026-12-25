@@ -59,6 +59,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - Smoke behind a lamp no longer dims the lamp in mirrors, metal and glass. Only the smoke and mist between the lamp and the surface count now. In our test scene the reflected lamp lost up to 73 % of its light.
 - The sun seen through glass or in a reflection was too dim: the limit for bright bounced light (`tope`) also cut real glints. When `sol_en_cristal` makes the disc wide, that limit is now up to three times higher for the sun. In `cristal`, one of the thirteen noise scenes, error goes from 7.1 to 5.2. A few of its glints now come out too strong.
 - Rough gold, copper and other colored metals were too bright and too pale, up to 20 % seen from the side. The light that bounces several times inside the surface now takes on the color of the metal each time, as in Cycles.
+- A material that is only partly metal (`metal` between 0 and 1) came out up to 29 % too dark. The part that is not metal now keeps its own reflection, and each part bounces its own light several times, as in Cycles.
 - Neighbouring frames could leave a faint trace of fur on the background after the fur moved away.
 - When fur passes in front of the background and the light changes at the same moment, a flash from a neighbouring frame no longer stays on that background.
 - A program that opened several renders kept the GPU memory of every one. Write `defer r.cierra()` after `Render.nuevo` to give it back. If the graphics card cannot be opened or the scene fails to load, nothing is kept.
