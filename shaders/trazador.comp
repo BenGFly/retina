@@ -71,6 +71,14 @@ bool sigue(inout vec3 T, float m, uint reb, vec3 L, inout float u) {
 // Corta los puntos sueltos muy brillantes de la luz rebotada. Oscurece un poco: el modo exacto no lo hace.
 vec3 recorta(vec3 x, uint reb) { return EXACTO || reb == 0u ? x : x * min(1., T_.tope * g_alza / max(lum(x), 1e-6)); }
 
+// El sol tras un vidrio o en un reflejo solo se encuentra por azar, pero su brillo es fijo. Con el disco ancho (`sol_en_cristal`) se acierta a
+// menudo y el tope de siempre borraba destellos de verdad: sube hasta tres veces. Con el disco pequeño los aciertos son pocos y enormes, y no sube.
+vec3 recorta_sol(vec3 x, uint reb) {
+  if (EXACTO || reb == 0u) return x;
+  float brillo = lum(T_.sol_color) / max(2. * PI * (1. - T_.sol_cos_cristal), 1e-9);
+  return x * min(1., T_.tope * clamp(100. * T_.tope / max(brillo, 1e-6), 1., 3.) * g_alza / max(lum(x), 1e-6));
+}
+
 // Sigue un rayo desde la cámara hasta que se va al cielo o se queda sin fuerza
 vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
   vec3 L = vec3(0.), T = vec3(1.); float pdf = -1.; vec3 ori = o; bool hecho = false; vec3 talb = vec3(1.); alb = vec3(0.); nor = vec3(0.);
@@ -155,10 +163,10 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       }
     }
     if (al_cielo) {
-      vec3 c = cielo(d); if (pdf < 0. && caustica != 2u) c += disco_sol(d, recto && reb == 0u ? T_.sol_cos : T_.sol_cos_cristal);
-      if (!hecho) { alb = min(c, vec3(1.)); nor = vec3(0.); }
+      vec3 c = cielo(d), sol = vec3(0.); if (pdf < 0. && caustica != 2u) sol = disco_sol(d, recto && reb == 0u ? T_.sol_cos : T_.sol_cos_cristal);
+      if (!hecho) { alb = min(c + sol, vec3(1.)); nor = vec3(0.); }
       if (CON_BUSCA_CIELO && pdf > 0.) { float pl = pdf_cielo(d); c *= pdf * pdf / (pdf * pdf + pl * pl); }
-      c *= T; c = recorta(c, reb); L += c; break;
+      c = (c + sol) * T; c = lum(sol) > 0. ? recorta_sol(c, reb) : recorta(c, reb); L += c; break;
     }
     if (CON_PELO) {
       Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];

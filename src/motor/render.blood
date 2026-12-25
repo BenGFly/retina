@@ -43,6 +43,7 @@ pub struct Ajustes {
     pub causticas: u32 = 0
     /// Tope de brillo de la luz rebotada: corta los puntos sueltos muy brillantes. Bajarlo quita ruido, pero también luz de verdad:
     /// con 12, los reflejos de un metal o el sol que pasa por un cristal salían apagados (hasta un 60 % más de error).
+    /// El sol tras un vidrio o en un reflejo llega hasta tres veces más arriba si `Cielo.sol_en_cristal` agranda bastante el disco.
     pub tope: f32 = 100.0
     /// Mismo relieve en cada impacto y sin recortar caminos ni luces indirectas para ahorrar trabajo.
     pub exacto: bool = false
