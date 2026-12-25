@@ -12,7 +12,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 - You can now [recreate the three shots in Blender, run Cycles and check both seed tables](benchmark/SHOTS.md). The Retina run will be reproducible when the CLI ships with 0.1.
 - Fine fur: `detalle: 2` keeps strands thinner than a pixel. It more than doubles the memory. Off by default.
-- Tracing through the Vulkan ray tracing pipeline, with shader execution reordering, on cards that have it.
+- Tracing through the Vulkan ray tracing pipeline, on cards that have it. It can reorder the rays (shader execution reordering) where the card does that.
 - Neighbour frames can be merged before denoising too (`previos`).
 - A light cache for rays that bounce on matte surfaces. It is an approximation. `cache: 0` turns it off.
 - Caustics through solid glass and water, with photons: `causticas: 163840`. Off by default.
@@ -30,6 +30,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Changed
 
+- The automatic path now traces with plain rays, and reorders them only on cards that also announce linear swept spheres, which arrived with the RTX 50 series. On a cloud L4, the RTX 40 generation, reordering took 1.2 to 4.2 times as long. The picture is the same. `camino: .Ser` in `Ajustes` still turns reordering on.
 - Heavy frames are traced in several short submissions instead of one per shutter step. Each one aims at half a second at most, because Windows resets the graphics driver when one takes about two. It applies above 2,097,152 samples per step (width × height × `muestras`). Splitting the picture does not change a single bit. When `muestras` is above 16, the samples also go in equal rounds. Brightness and noise stay the same, but some pixels change slightly, and raw frames saved before are traced again. If they cannot be shared out evenly, a few more are traced and `Render.avisos` says so: 257 become 260. Heavy frames take about 3 % longer.
 - With `exacto: true`, Retina gives neighbouring frames less weight when a glossy surface moves or turns. This reduces smearing on highlights. It misses motion confined to the reflected object and skips shadow-casting glass with transmission above 0.5. Normal mode keeps the previous weights.
 - Scenes open faster, above all GLB files with many meshes or large textures. On a cloud T4, opening Blender's Classroom again went from 2.6 to 0.6 seconds, and a chess set with 33 textures from 8.2 to 3.9. The pictures are identical. Compiled programs are 13 to 39 % larger.

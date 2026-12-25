@@ -1,19 +1,25 @@
 namespace motor.gpu
 
 test "camino automático según la tubería y la reordenación de la gráfica" {
-    let a = elige_camino(.Automatico, true, true) catch { Error { .. } => .Automatico }
-    let b = elige_camino(.Automatico, true, false) catch { Error { .. } => .Automatico }
-    let c = elige_camino(.Automatico, false, false) catch { Error { .. } => .Automatico }
+    let a = elige_camino(.Automatico, true, true, true) catch { Error { .. } => .Automatico }
+    let b = elige_camino(.Automatico, true, false, true) catch { Error { .. } => .Automatico }
+    let c = elige_camino(.Automatico, false, false, false) catch { Error { .. } => .Automatico }
     assert a == .Ser && a.nombre() == "rayos+ser"
     assert b == .Rayos && b.nombre() == "rayos"
     assert c == .Calculo && c.nombre() == "calculo"
 }
 
+test "si reordenar no sale a cuenta, solo se usa pidiéndolo" {
+    let a = elige_camino(.Automatico, true, true, false) catch { Error { .. } => .Automatico }
+    let b = elige_camino(.Ser, true, true, false) catch { Error { .. } => .Automatico }
+    assert a == .Rayos && b == .Ser
+}
+
 test "un camino pedido expresamente se respeta o falla" {
-    let a = elige_camino(.Calculo, true, true) catch { Error { .. } => .Automatico }
-    let b = elige_camino(.Rayos, true, true) catch { Error { .. } => .Automatico }
+    let a = elige_camino(.Calculo, true, true, true) catch { Error { .. } => .Automatico }
+    let b = elige_camino(.Rayos, true, true, true) catch { Error { .. } => .Automatico }
     assert a == .Calculo && b == .Rayos
-    let sin_ser = try { let _ = elige_camino(.Ser, true, false)?; false } catch { Error { .. } => true }
-    let sin_rayos = try { let _ = elige_camino(.Rayos, false, false)?; false } catch { Error { .. } => true }
+    let sin_ser = try { let _ = elige_camino(.Ser, true, false, true)?; false } catch { Error { .. } => true }
+    let sin_rayos = try { let _ = elige_camino(.Rayos, false, false, false)?; false } catch { Error { .. } => true }
     assert sin_ser && sin_rayos
 }

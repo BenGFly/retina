@@ -14,14 +14,17 @@ pub fn Camino.nombre(c: Camino) -> str {
     }
 }
 
-priv fn elige_camino(pedido: Camino, tuberia: bool, reordena: bool) -> Camino fails { Error } {
+// Juntar los rayos obliga a mover todo lo que lleva encima cada camino, y no siempre se recupera. En una L4 (la generación de la serie 40)
+// tarda entre 1,2 y 4,2 veces más en las 13 escenas de `ruidos`. En una 5070 salía a cuenta. La imagen es la misma por los dos.
+// `conviene` dice si la gráfica es de las que ganan. Pedir `.Ser` lo usa siempre que se pueda.
+priv fn elige_camino(pedido: Camino, tuberia: bool, reordena: bool, conviene: bool) -> Camino fails { Error } {
     if pedido == .Calculo { return .Calculo }
     if !tuberia {
         if pedido == .Automatico { return .Calculo }
         fail Error { donde: "la gráfica no admite la tubería de rayos solicitada. Usa calculo", codigo: 0 }
     }
     if pedido == .Rayos { return .Rayos }
-    if reordena { return .Ser }
+    if reordena && (conviene || pedido == .Ser) { return .Ser }
     if pedido == .Ser { fail Error { donde: "la gráfica no anuncia reordenación de rayos. Usa rayos o calculo", codigo: 0 } }
     .Rayos
 }
@@ -59,7 +62,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         if nombre == "VK_KHR_ray_tracing_pipeline" { tuberia = true }
         if nombre == "VK_EXT_ray_tracing_invocation_reorder" { ser = true }
     }
-    if !tuberia { return Equipo { camino: elige_camino(pedido, false, false)? } }
+    if !tuberia { return Equipo { camino: elige_camino(pedido, false, false, false)? } }
     // Tener el nombre de la extensión no garantiza que esté disponible la función.
     let previo: u64 = 0
     let nv: u64 = 0
@@ -88,7 +91,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     let barridas = nv != 0 && motor.nativo.lee_u32(nv + 20) != 0 && motor.nativo.lee_u32(m5 + 16) != 0
     let indirecto = motor.nativo.lee_u32(rt + 28) != 0
     if pedido == .Calculo || motor.nativo.lee_u32(rt + 16) == 0 {
-        return Equipo { camino: elige_camino(pedido, false, false)?, barridas }
+        return Equipo { camino: elige_camino(pedido, false, false, false)?, barridas }
     }
     // La extensión puede estar expuesta aunque el controlador no reordene.
     let aviso: u64 = 0
@@ -105,7 +108,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
     std.ffi.MutPtr.from_raw<u32>(p).write(motor.vk.ST_PHYSICAL_DEVICE_PROPERTIES_2)
     std.ffi.MutPtr.from_raw<u64>(p + 8).write(tabla)
     let _ = motor.nativo.Llama.a2(coge(gipa, inst, "vkGetPhysicalDeviceProperties2", mut z)?, fis, p)
-    let camino = elige_camino(pedido, true, aviso != 0 && motor.nativo.lee_u32(aviso + 16) == 1)?
+    // Las esferas barridas llegaron con la serie 50. Sirven de seña sin llevar una lista de modelos.
+    let camino = elige_camino(pedido, true, aviso != 0 && motor.nativo.lee_u32(aviso + 16) == 1, curva)?
     let asa = motor.nativo.lee_u32(tabla + 16).to_u64()
     let base = motor.nativo.lee_u32(tabla + 28).to_u64()
     let maximo = motor.nativo.lee_u32(tabla + 36).to_u64()
