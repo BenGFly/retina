@@ -466,7 +466,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     z.f32(std.f32.cos(std.f32.min(e.cielo.radio_sol * e.cielo.sol_en_cristal, 90.0) * 0.017453292))
     z.u32(r.a.cristal)
     z.u32(r.a.reparto)
-    z.f32(0.18 / std.f32.max(e.revelado.exposicion, 0.0001))
+    z.f32(blanco_de(e.revelado.exposicion))
     z.f32(r.a.fallo)
     assert z.uso == 320
     let dir_cam_mov: u64 = 0
@@ -486,4 +486,26 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         r.n_cristales = escribe_cristales(mut cristales, e)
     }
     n_luces
+}
+
+/// La luz que se revela blanca con esa exposición, que va en pasos. Es la unidad en que cuenta la caché de luz.
+/// De 12 pasos en adelante se queda quieta: la caché suma blancos enteros en 32 bits, y con un blanco diminuto lo que apunta una casilla
+/// no cabría. El tope de -64 solo evita que se vaya al infinito.
+priv fn blanco_de(exposicion: f32) -> f32 { 0.18 / std.f32.pow(2.0, std.f32.clamp(exposicion, -64.0, 12.0)) }
+
+test "cada paso de exposición divide el blanco por dos" {
+    for (pasos, blanco) in [(0.0f32, 0.18f32), (-2.0, 0.72), (3.0, 0.0225), (0.5, 0.127279), (12.0, 0.0000439453)] {
+        assert (blanco_de(pasos) / blanco - 1.0).abs() < 1.0e-4
+    }
+}
+
+test "con exposiciones extremas el blanco sigue cabiendo en las casillas" {
+    for pasos in [-1.0e6f32, -200.0, -64.0, -20.0, 12.0, 200.0, 1.0e6] {
+        let b = blanco_de(pasos)
+        assert std.f32.is_finite(b) && b > 0.0
+        // 40 000 caminos que apunten luz de fuerza 1 en la misma casilla y el mismo instante, en blancos enteros (cache.glsl)
+        assert 40000.0 / b.to_f64() < 4294967296.0
+        // y lo que se apunta tiene que volver entero al leerlo
+        assert std.f32.is_finite(1.0 / b) && (1.0 / b) * b > 0.99
+    }
 }

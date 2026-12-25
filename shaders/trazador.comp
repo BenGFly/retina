@@ -428,6 +428,9 @@ float en_pixel(float u) {
   return mix(tabla.d[i], tabla.d[i + 1u], x - float(i));
 }
 
+// La ruleta y la guía, en pruebas, se ajustaron con un blanco mal sacado de la exposición y con el bueno salen peor: siguen con el suyo
+float blanco_guia() { return .18 / max(log2(.18 / T_.blanco), 1e-4); }
+
 void main() {
   T_ = Toma(pc.toma);
   Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
@@ -476,7 +479,7 @@ void main() {
   uint k = px.y * T_.res.x + px.x; vec3 C = vec3(0.), A = vec3(0.), N = vec3(0.); vec4 mira = vec4(0.);
   uvec2 bl = (T_.res + 7u) >> 3u; uint kb = (px.y >> 3u) * bl.x + (px.x >> 3u); bool mide = CON_RULETA && pc.ronda == 0u;
   g_empeno = 1.; float fuerte = 0.;   // la muestra con más luz de rebotes
-  float cuesta = 0.; if (mide && T_.trozo > 0u) { float y = lum(c.d[k]) + T_.blanco; cuesta = T_.blanco / (y * y); }   // cuánto se nota un cambio de luz ya revelado
+  float cuesta = 0.; if (mide && T_.trozo > 0u) { float y = lum(c.d[k]) + blanco_guia(); cuesta = blanco_guia() / (y * y); }   // cuánto se nota un cambio de luz ya revelado
   vec2 forma = vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov; uint n_f = 0u, resto = 0u, cuales[MAX_FAROLES_PIXEL];
   if (CON_FAROLES) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
   for (uint j = 0u; j < cuantas; j++) {
@@ -517,7 +520,7 @@ void main() {
     }
     float notas = 0.;   // cuánto se nota un cambio de luz en este píxel, mientras las tablas de la zona sigan aprendiendo
     if (CON_GUIA && T_.trozo < GUIA_APRENDE && j < max(48u / min(T_.n_trozos, GUIA_APRENDE), 1u)) {
-      float y = T_.trozo > 0u ? lum(c.d[k]) + T_.blanco : T_.blanco; notas = T_.blanco / (y * y);
+      float y = T_.trozo > 0u ? lum(c.d[k]) + blanco_guia() : blanco_guia(); notas = blanco_guia() / (y * y);
     }
     if (CON_GUIA) g_nota = notas;
     vec3 al, no, col = camino(o, dir, al, no); float rebotada = 0.; if (CON_PUNTOS && g_mate >= 0.) rebotada = lum(col) - g_mate;
@@ -525,19 +528,19 @@ void main() {
     if (any(isnan(col)) || any(isinf(col))) { col = vec3(0.); rebotada = 0.; }
     if (CON_PUNTOS) fuerte = max(fuerte, rebotada); C += col; A += al; N += no;
     if (CON_GUIA && g_antes >= 0. && notas > 0.) {
-      if (T_.trozo == 0u) notas = 1. / (lum(col) + T_.blanco);
+      if (T_.trozo == 0u) notas = 1. / (lum(col) + blanco_guia());
       suma_guia(max(lum(col) - g_antes, 0.) * g_p * notas);
     }
     if (cuesta > 0. && g_m > 0.) { float i = max(lum(col) - g_recta, 0.) * cuesta; i *= i; mira += vec4(0., min(i, 1.), min(i * g_p / g_m, 1.), g_m); }
   }
   float q = 1. / float(cuantas), w = 1. / float(T_.trozo + 1u);
   if (mide) {   // lo que varía un instante respecto al anterior es la varianza, sin tener que guardar la media
-    float x = lum(C) * q; x /= x + T_.blanco; float v = x - D.d[k].y; if (!ind) D.d[k].y = x;
+    float x = lum(C) * q; x /= x + blanco_guia(); float v = x - D.d[k].y; if (!ind) D.d[k].y = x;
     if (T_.trozo > 0u && T_.trozo <= MIRADOS) { mira = min(mira * q, vec4(1.)); mira.x = min(.5 * float(cuantas) * v * v, 1.); uvec4 z = uvec4(mira * 1048576. + .5); Ruleta r = Ruleta(pc.ruleta); for (uint i = 0u; i < 4u; i++) atomicAdd(r.d[4u * kb + i], z[i]); }
   }
   if (ind) {
     if (pc.ronda == 0u) {
-      float x = lum(C) * q; x /= x + T_.blanco; D.d[k].y = x;
+      float x = lum(C) * q; x /= x + (CON_RULETA ? blanco_guia() : T_.blanco); D.d[k].y = x;
       if (T_.trozo == 0u) {
         if (T_.cristal > 1u) D.d[k].z = uintBitsToFloat(ve_cristal(px) ? 1u : 0u);
         c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q;

@@ -9,7 +9,7 @@
 #define CACHE_GLSL
 const uint CACHE_SALTOS = 128u, CACHE_NADA = 0xFFFFFFFFu;   // casillas que se miran, como mucho, antes de dejar un sitio fuera
 const uint CACHE_TRAMO = 16u;        // cada cuántas casillas ocupadas seguidas se va a buscar a otra parte de la tabla
-const float CACHE_ESCALA = 256., CACHE_MAX = 4000.;   // en partes de blanco: más brillo no cabría en 32 bits
+const float CACHE_MAX = 1024000.;    // en blancos: más brillo no cabría en 32 bits. Un tope de unos miles quita luz a los destellos
 // clave: qué sitio es, 0 si está libre. suma: lo apuntado en este instante. luz: lo de los anteriores (color y cuántos), que es lo que se lee.
 // Van seguidas, y cuántas casillas hay depende del tamaño de la imagen (`casillas_cache`, en carga.blood).
 layout(buffer_reference, scalar, buffer_reference_align = 4) buffer CacheClaves { uint d[]; };
@@ -65,7 +65,8 @@ bool lee_cache(vec3 p, vec3 n, float lado, out vec3 luz) {
 }
 void apunta_cache(uint i, vec3 luz) {
   vec3 x = luz / T_.blanco; if (i == CACHE_NADA || any(isnan(x)) || any(isinf(x))) return;
-  uvec3 q = uvec3(clamp(x, vec3(0.), vec3(CACHE_MAX)) * CACHE_ESCALA + vec3(azar(), azar(), azar()));
+  // Blancos enteros, redondeados al azar: con cientos de apuntes en cada sitio, la media sale igual de fina que con decimales
+  uvec3 q = uvec3(clamp(x, vec3(0.), vec3(CACHE_MAX)) + vec3(azar(), azar(), azar()));
   CacheSumas c = sumas_cache(pc.cache, cache_n());
   atomicAdd(c.d[4u * i], q.x); atomicAdd(c.d[4u * i + 1u], q.y); atomicAdd(c.d[4u * i + 2u], q.z); atomicAdd(c.d[4u * i + 3u], 1u);
 }

@@ -1,5 +1,6 @@
 // Una habitación cerrada que solo recibe luz por una ventana, con una pared roja. Comprueba que la caché de luz (cache.glsl) da
 // casi la misma imagen media que seguir todos los rebotes, siempre los mismos números y menos ruido con las mismas muestras.
+// La imagen tampoco cambia si se baja la luz lo mismo que se sube la exposición.
 // Aparte, llena la tabla a propósito hasta tres cuartos y comprueba que nadie se queda sin sitio según el orden en que lleguen.
 namespace motor.comprueba_cache
 
@@ -42,9 +43,15 @@ priv fn habitacion(fov: f32) -> motor.Escena {
 
 struct Foto { pixeles: Vec<f32>, media: f64 }
 
-priv fn hace(cache: u32, muestras: u32, semilla: u32, camino: motor.gpu.Camino) -> Foto
+priv fn hace(cache: u32, muestras: u32, semilla: u32, camino: motor.gpu.Camino, exposicion: f32 = 0.0, resplandor: bool = true) -> Foto
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = habitacion(ANGULO)
+    e.revelado.exposicion = exposicion
+    if !resplandor { e.revelado.resplandor = 0.0 }
+    let baja = std.f32.pow(2.0, -exposicion)
+    e.cielo.cenit = e.cielo.cenit.scale(baja)
+    e.cielo.horizonte = e.cielo.horizonte.scale(baja)
+    e.cielo.suelo = e.cielo.suelo.scale(baja)
     // Los mismos rebotes que alcanza la caché, que en cada instante suma uno más
     let aj = motor.Ajustes { camino, ancho: 320, alto: 176, trozos: 16, muestras, rebotes: 12, obturador: 0.0, limpiar: false, validar: true, semilla, cache, tope: 1.0e30 }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
@@ -91,6 +98,31 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let igual = distancia(a, hace(16, 2, 1, camino)?) == 0.0
     if !igual { mal += 1 }
     std.sys.Stdio.write_out("${if igual { "bien" } else { "MAL" }} $nombre repite bit a bit\n")?
+    mal
+}
+
+/// Con la mitad de luz y un paso más de exposición sale la misma imagen, y la caché tiene que añadir el mismo ruido. Contaba la luz
+/// en partes de un blanco mal sacado de la exposición, y con 0 o menos redondeaba a lo bruto. Con 12 pasos el blanco ya no la sigue:
+/// se redondea un poco más, pero no se pierde luz. Va sin resplandor, que recorta la luz antes de la exposición, y no baja
+/// de -14 pasos, donde ya la recorta el resto del revelado.
+priv fn prueba_exposicion(camino: motor.gpu.Camino, nombre: str) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let mal: u8 = 0
+    let ruido: f64 = 0.0
+    let media: f64 = 0.0
+    let lista = [3.0f32, 0.0, -2.0, 6.0, 12.0, -14.0]
+    for i in 0..lista.len() {
+        let pasos = lista[i]
+        let a = hace(16, 2, 1, camino, pasos, false)?
+        let r = distancia(a, hace(16, 2, 2, camino, pasos, false)?)
+        if i == 0 {
+            ruido = r
+            media = a.media
+        }
+        let bien = (r / ruido - 1.0).abs() < 0.02 && (a.media - media).abs() < 0.2
+        if !bien { mal += 1 }
+        std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $nombre con $pasos pasos de exposición: media ${a.media}, ruido $r\n")?
+    }
     mal
 }
 
@@ -146,6 +178,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
             try {
                 prueba(.Automatico, "automatico")? + prueba(.Calculo, "calculo")?
                     + prueba_llena(.Automatico, "automatico")? + prueba_llena(.Calculo, "calculo")?
+                    + prueba_exposicion(.Automatico, "automatico")? + prueba_exposicion(.Calculo, "calculo")?
             } catch {
                 motor.gpu.Error { donde, codigo } => {
                     std.sys.Stdio.eprintln("$donde ($codigo)")
