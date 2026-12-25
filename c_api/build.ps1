@@ -1,4 +1,4 @@
-# Builds retina.dll, retina.lib, retina.h, the shaders and the C example into .\salida\c_api_win.
+# Builds retina.dll, retina.lib, retina.h, the shaders, the C example and its check into .\salida\c_api_win.
 # Needs the tools of entorno.ps1 (.tools\blood, .tools\llvm, glslang in .tools\vksdk\Bin). Run from anywhere.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\entorno.ps1"
@@ -13,6 +13,6 @@ try {
     Paso { blood pkg fetch }
     Paso { blood --color never build . --emit cdylib --emit-header "$sal\retina.h" -o "$sal\retina.dll" }
     if (-not (Test-Path "$sal\retina.lib")) { throw "blood left no import library next to retina.dll" }
-    Paso { clang -O2 -Wall -Wextra "-I$sal" c_api\example.c "$sal\retina.lib" -o "$sal\example.exe" }
+    foreach ($p in 'example', 'check') { Paso { clang -O2 -Wall -Wextra "-I$sal" "c_api\$p.c" "$sal\retina.lib" -o "$sal\$p.exe" } }
 } finally { Pop-Location }
 "built $sal; try: $sal\example.exe $sal\shaders $sal\out.ppm"

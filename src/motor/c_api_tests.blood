@@ -138,3 +138,147 @@ test "c api: an unknown handle is refused, not trapped" {
     let t: Vec<u8> = Vec.filled(8, 0)
     assert c_error(77, mut t) == 0
 }
+
+// What every call does with its handle, from a thread that did not make the engine. c_api/check.c does it with a real scene.
+priv fn usa_y_cierra(h: u64) -> (i32, bool) {
+    let rc = con(h, { mut m => if m.a.ancho == 48 { C_OK } else { C_BAD_STATE } })
+    (rc, std.hot.try_box_into_inner<Motor>(h) is .Some(_))
+}
+
+test "c api: another thread can use an engine and close it" {
+    let h: u64 = 0
+    assert c_new(mut h) == C_OK
+    assert c_configure(h, 48, 36, 1, 4, 4, 0) == C_OK
+    provide { std.sys.Threads.Live } {
+        match move std.sys.Thread.spawn(h, std.sys.Thread.Options {}, { move h => usa_y_cierra(h) }) {
+            .Ok(t) => {
+                let (rc, cerrado) = std.sys.Thread.join(move t)
+                assert rc == C_OK && cerrado
+            }
+            .Err(_) => { assert false }
+        }
+    }
+    assert c_configure(h, 48, 36, 1, 4, 4, 0) == C_BAD_HANDLE
+    assert c_free(h) == C_BAD_HANDLE
+}
+
+test "c api: numbers that are not finite, or enormous, stay out" {
+    let h: u64 = 0
+    assert c_new(mut h) == C_OK
+    let mat: u32 = 0
+    let malla: u64 = 0
+    let obj: u64 = 0
+    let luz: u32 = 0
+    let p: Vec<f32> = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    let n: Vec<f32> = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let uv: Vec<f32> = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+    let l: Vec<f32> = Vec.filled(C_LAMP_FLOATS, 0.5)
+    let v: Vec<f32> = [0.0, 1.0, 0.0]
+    assert c_add_material(h, material_de_prueba(), mut mat) == C_OK
+    assert c_add_mesh(h, p, n, uv, [0u32, 1, 2], [], mut malla) == C_OK
+    assert c_add_object(h, malla, mat, IDENTIDAD, mut obj) == C_OK
+    assert c_add_lamp(h, C_LAMP_POINT, l, mut luz) == C_OK
+    for bits in [0x7FC00000u32, 0x7F800000, 0xFF800000, 0x7F7FFFFF] {   // not a number, the two infinities and the largest number
+        let x = std.f32.from_bits(bits)
+        for i in 0..C_MATERIAL_FLOATS {
+            let m = material_de_prueba()
+            m[i] = x
+            assert c_add_material(h, m, mut mat) == C_BAD_ARGUMENT
+            assert c_set_material(h, 0, m) == C_BAD_ARGUMENT
+        }
+        for i in 0..C_LAMP_FLOATS {
+            let m = l.clone()
+            m[i] = x
+            assert c_add_lamp(h, C_LAMP_POINT, m, mut luz) == C_BAD_ARGUMENT
+            assert c_set_lamp(h, 0, C_LAMP_SUN, m) == C_BAD_ARGUMENT
+        }
+        for i in 0..12u64 {
+            let t: Vec<f32> = IDENTIDAD.to_vec()
+            t[i] = x
+            assert c_add_object(h, 0, 0, t, mut obj) == C_BAD_ARGUMENT
+            assert c_set_transform(h, 0, t) == C_BAD_ARGUMENT
+        }
+        for i in 0..3u64 {
+            let q = v.clone()
+            q[i] = x
+            assert c_set_camera(h, q, v, 0.0, 40.0, 0.0, 0.0) == C_BAD_ARGUMENT
+            assert c_set_camera(h, v, q, 0.0, 40.0, 0.0, 0.0) == C_BAD_ARGUMENT
+            assert c_set_sky(h, q, v, v) == C_BAD_ARGUMENT
+            assert c_set_sky(h, v, q, v) == C_BAD_ARGUMENT
+            assert c_set_sky(h, v, v, q) == C_BAD_ARGUMENT
+            assert c_set_sun(h, q, v, 0.5) == C_BAD_ARGUMENT
+            assert c_set_sun(h, v, q, 0.5) == C_BAD_ARGUMENT
+        }
+        assert c_set_camera(h, v, v, x, 40.0, 0.0, 0.0) == C_BAD_ARGUMENT
+        assert c_set_camera(h, v, v, 0.0, x, 0.0, 0.0) == C_BAD_ARGUMENT
+        assert c_set_camera(h, v, v, 0.0, 40.0, x, 0.0) == C_BAD_ARGUMENT
+        assert c_set_camera(h, v, v, 0.0, 40.0, 0.0, x) == C_BAD_ARGUMENT
+        assert c_set_sun(h, v, v, x) == C_BAD_ARGUMENT
+        let mala = p.clone()
+        mala[4] = x
+        assert c_add_mesh(h, mala, n, uv, [0u32, 1, 2], [], mut malla) == C_BAD_ARGUMENT
+        assert c_add_mesh(h, p, mala, uv, [0u32, 1, 2], [], mut malla) == C_BAD_ARGUMENT
+        assert c_add_mesh(h, p, n, mala.view_of()[0..6], [0u32, 1, 2], [], mut malla) == C_BAD_ARGUMENT
+    }
+    assert c_free(h) == C_OK
+}
+
+test "c api: sizes that wrap around and counts that do not fit stay out" {
+    let h: u64 = 0
+    assert c_new(mut h) == C_OK
+    let id: u32 = 0
+    assert c_add_image(h, 0x8000_0000, 0x8000_0000, [], mut id) == C_BAD_ARGUMENT   // 2^64 bytes, which wraps to none
+    assert c_configure(h, 64, 36, 65536, 65535, 4, 0) == C_OK
+    assert c_configure(h, 64, 36, 65536, 65536, 4, 0) == C_BAD_ARGUMENT
+    assert c_configure(h, 64, 36, 1, 1, C_MAX_BOUNCES, 0) == C_OK
+    assert c_configure(h, 64, 36, 1, 1, C_MAX_BOUNCES + 1, 0) == C_BAD_ARGUMENT
+    assert c_free(h) == C_OK
+}
+
+test "c api: the text of a failure goes away with the next call" {
+    let h: u64 = 0
+    assert c_new(mut h) == C_OK
+    let t: Vec<u8> = Vec.filled(200, 0)
+    assert c_open(h, std.bytes.of_str("shaders")) == C_BAD_STATE   // no objects yet
+    assert c_error(h, mut t) > 0
+    assert c_error(h, mut t) > 0                                   // asking does not clear it
+    assert c_configure(h, 0, 0, 1, 1, 4, 0) == C_BAD_ARGUMENT
+    assert c_error(h, mut t) == 0
+    assert c_free(h) == C_OK
+}
+
+test "c api: each number of a material goes to its field" {
+    let d: Vec<f32> = []
+    for i in 0..C_MATERIAL_FLOATS { d.push(i.to_f32() + 1.0) }
+    d[C_MATERIAL_ALPHA_MODE] = 2.0
+    for i in C_MATERIAL_BASE_MAP..C_MATERIAL_FLOATS { d[i] = (i - C_MATERIAL_BASE_MAP + 1).to_f32() }
+    match material_c(d, 4) {
+        .None => { assert false }
+        .Some(m) => {
+            assert m.base.x == 1.0 && m.base.z == 3.0 && m.rugosidad == 4.0 && m.emision.x == 5.0 && m.emision.z == 7.0 && m.metal == 8.0
+            assert m.translucido == 9.0 && m.alcance.x == 10.0 && m.alcance.z == 12.0 && m.cristal == 13.0 && m.ior == 14.0
+            assert m.opacidad == 15.0 && m.alfa == .Recorte && m.corte == 17.0 && m.barniz == 18.0 && m.barniz_rugosidad == 19.0
+            assert m.tela.x == 20.0 && m.tela.z == 22.0 && m.tela_rugosidad == 23.0 && m.fino
+            assert m.mapa_base.imagen == 1 && m.mapa_emision.imagen == 2 && m.mapa_metal_rugosidad.imagen == 3 && m.mapa_normal.imagen == 4
+        }
+    }
+}
+
+priv fn cambiado(donde: u64, x: f32) -> Material {
+    let d = material_de_prueba()
+    d[donde] = x
+    material_c(d, 0) ?? Material {}
+}
+
+test "c api: with the scene open, alpha needs a new one and sheen or thin only a new tracer" {
+    let normal = BARNIZ | DENTRO   // outside the exact mode these two are always there
+    assert cabe(normal, cambiado(C_MATERIAL_ROUGHNESS, 1.0)) is .Ya
+    assert cabe(normal, cambiado(C_MATERIAL_COAT, 1.0)) is .Ya
+    assert cabe(0, cambiado(C_MATERIAL_COAT, 1.0)) is .Adaptando
+    assert cabe(0, cambiado(C_MATERIAL_SUBSURFACE, 1.0)) is .Adaptando
+    assert cabe(normal, cambiado(C_MATERIAL_SHEEN_COLOR, 1.0)) is .Adaptando
+    assert cabe(normal, cambiado(C_MATERIAL_THIN, 1.0)) is .Adaptando
+    assert cabe(normal, cambiado(C_MATERIAL_OPACITY, 0.5)) is .No
+    assert cabe(normal, cambiado(C_MATERIAL_ALPHA_MODE, 1.0)) is .No
+    assert cabe(normal | ALFA, cambiado(C_MATERIAL_ALPHA_MODE, 1.0)) is .Ya
+}

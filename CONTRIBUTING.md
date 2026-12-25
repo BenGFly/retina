@@ -37,7 +37,8 @@ We cut a version about once a week while there is something to tell, and right a
 | `src/motor` | The engine: Vulkan, scenes, glTF, denoising, video stability |
 | `src/cortos` | Films and test scenes |
 | `shaders` | GPU programs |
+| `c_api` | The C library: how to build it, an example, and `check`, which tries it on a real card. The functions are in `src/motor/c_api.blood` |
 | `benchmark` | Measurements |
 | `herramientas` | Tools: live session for agents, Blender export, Colab |
 
-Names and comments in the code are in Spanish. Follow the file you are in.
+Names and comments in the code are in Spanish, except the comments of the functions called from C. Follow the file you are in.

@@ -1,6 +1,7 @@
 // Smallest host of libretina: a cube on a floor under a sun and one emissive panel.
 // Usage: example <shader folder> <out.ppm> [width height samples [tracer]]
 // It doubles as the smoke test of the C API: it exits non-zero on any failure.
+// retina.h has no comments: what each call does, and its limits, is in src/motor/c_api.blood.
 #define _CRT_SECURE_NO_WARNINGS // fopen, for MSVC's headers
 #include "retina.h"
 #include <stdio.h>
@@ -27,14 +28,17 @@ static void check(int32_t rc, const char *what) {
 
 static uint32_t material(float r, float g, float b, float roughness, float metallic, float er, float eg, float eb) {
     float m[RETINA_MATERIAL_FLOATS] = {0};
-    m[0] = r; m[1] = g; m[2] = b; m[3] = roughness;
-    m[4] = er; m[5] = eg; m[6] = eb; m[7] = metallic;
-    m[9] = 0.01f; m[10] = 0.005f; m[11] = 0.003f;  // subsurface radius (unused at weight 0)
-    m[13] = 1.5f;   // ior
-    m[14] = 1.0f;   // opacity
-    m[16] = 0.5f;   // alpha cutoff
-    m[18] = 0.05f;  // coat roughness
-    m[22] = 0.5f;   // sheen roughness
+    const float base[3] = {r, g, b}, emission[3] = {er, eg, eb}, radius[3] = {0.01f, 0.005f, 0.003f};
+    memcpy(&m[RETINA_MATERIAL_BASE_COLOR], base, sizeof base);
+    memcpy(&m[RETINA_MATERIAL_EMISSION], emission, sizeof emission);
+    memcpy(&m[RETINA_MATERIAL_SUBSURFACE_RADIUS], radius, sizeof radius);  // unused at weight 0
+    m[RETINA_MATERIAL_ROUGHNESS] = roughness;
+    m[RETINA_MATERIAL_METALLIC] = metallic;
+    m[RETINA_MATERIAL_IOR] = 1.5f;
+    m[RETINA_MATERIAL_OPACITY] = 1.0f;
+    m[RETINA_MATERIAL_ALPHA_CUTOFF] = 0.5f;
+    m[RETINA_MATERIAL_COAT_ROUGHNESS] = 0.05f;
+    m[RETINA_MATERIAL_SHEEN_ROUGHNESS] = 0.5f;
     uint32_t id = 0;
     check(retina_add_material(engine, m, RETINA_MATERIAL_FLOATS, &id), "add_material");
     return id;

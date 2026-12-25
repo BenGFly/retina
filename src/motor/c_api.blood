@@ -8,18 +8,33 @@
 //              -> retina_set_camera / retina_set_sky / retina_set_panorama / retina_set_sun / retina_configure
 //              -> retina_open -> (retina_set_* , retina_render, retina_read_*)* -> retina_free
 //
-// Every call returns RETINA_OK (1) or a negative code; 0 means a trap crossed the boundary
-// (see blood_last_trap_msg in the generated header). retina_error gives the text of the last failure.
+// Every call returns RETINA_OK (1) or a negative code. retina_error gives the text of the last failure.
+// 0 means a trap crossed the boundary (see blood_last_trap_msg in the generated header): a null pointer with a length, or a
+// bug in the engine. After a bug inside retina_open or retina_render that engine is lost, and its memory stays taken until the
+// program ends.
 //
 // Conventions are the engine's: metres, +Y up, vertical FOV in degrees, images with the first row at v = 0.
 // After retina_open the set of meshes, materials, images, objects and lamps is fixed: transforms, visibility,
 // material and lamp values, camera, sky and sun can still change between renders.
-// One engine must be driven from one thread at a time.
+// An engine can be used from any thread, one call at a time. A call that comes in while another thread is inside one
+// returns RETINA_BAD_HANDLE and does nothing: that includes retina_free, so call it again when the other one ends.
+// Numbers must lie between -1e15 and 1e15: anything else, infinities and NaN included, is a RETINA_BAD_ARGUMENT.
+// After a negative code the engine can still be used and freed. The exception is a GPU that stops answering: from then on
+// every render fails, and its memory only comes back when the program ends.
+//
+// Experimental: calls, constants and the order of the numbers can still change. RETINA_API_VERSION goes up when they do.
 namespace motor
+
+@export("RETINA_API_VERSION")
+pub const C_API_VERSION: u32 = 1
+
+/// The version of the library in use. A host compares it with the RETINA_API_VERSION of the header it was compiled with.
+@export("retina_api_version")
+pub fn c_api_version() -> u32 { C_API_VERSION }
 
 @export("RETINA_OK")
 pub const C_OK: i32 = 1
-/// Unknown handle, or the engine is busy in another call.
+/// Unknown handle, or another thread is inside a call with it.
 @export("RETINA_BAD_HANDLE")
 pub const C_BAD_HANDLE: i32 = -1
 /// An argument has the wrong length or names something that does not exist.
@@ -42,7 +57,8 @@ pub const C_ALPHA_BLEND: u32 = 1
 @export("RETINA_ALPHA_CUTOUT")
 pub const C_ALPHA_CUTOUT: u32 = 2
 
-/// Planes for retina_read_plane: linear RGB floats, before denoising and grading.
+/// Planes for retina_read_plane: linear RGB floats, before grading. The light is always as traced. With the denoiser on, it
+/// cleans the other two in place.
 @export("RETINA_PLANE_LIGHT")
 pub const C_PLANE_LIGHT: u32 = 0
 @export("RETINA_PLANE_ALBEDO")
@@ -50,10 +66,54 @@ pub const C_PLANE_ALBEDO: u32 = 1
 @export("RETINA_PLANE_NORMAL")
 pub const C_PLANE_NORMAL: u32 = 2
 
-/// Numbers in a material, in the order retina_add_material and retina_set_material take them.
-/// Image slots hold the id from retina_add_image, or 0 for none.
+/// Numbers in a material, as retina_add_material and retina_set_material take them.
 @export("RETINA_MATERIAL_FLOATS")
 pub const C_MATERIAL_FLOATS: u64 = 28
+// Where each one goes. A color takes three places.
+@export("RETINA_MATERIAL_BASE_COLOR")
+pub const C_MATERIAL_BASE_COLOR: u64 = 0
+@export("RETINA_MATERIAL_ROUGHNESS")
+pub const C_MATERIAL_ROUGHNESS: u64 = 3
+@export("RETINA_MATERIAL_EMISSION")
+pub const C_MATERIAL_EMISSION: u64 = 4
+@export("RETINA_MATERIAL_METALLIC")
+pub const C_MATERIAL_METALLIC: u64 = 7
+@export("RETINA_MATERIAL_SUBSURFACE")
+pub const C_MATERIAL_SUBSURFACE: u64 = 8
+/// Three numbers, in metres.
+@export("RETINA_MATERIAL_SUBSURFACE_RADIUS")
+pub const C_MATERIAL_SUBSURFACE_RADIUS: u64 = 9
+@export("RETINA_MATERIAL_GLASS")
+pub const C_MATERIAL_GLASS: u64 = 12
+@export("RETINA_MATERIAL_IOR")
+pub const C_MATERIAL_IOR: u64 = 13
+@export("RETINA_MATERIAL_OPACITY")
+pub const C_MATERIAL_OPACITY: u64 = 14
+/// One of RETINA_ALPHA_*.
+@export("RETINA_MATERIAL_ALPHA_MODE")
+pub const C_MATERIAL_ALPHA_MODE: u64 = 15
+@export("RETINA_MATERIAL_ALPHA_CUTOFF")
+pub const C_MATERIAL_ALPHA_CUTOFF: u64 = 16
+@export("RETINA_MATERIAL_COAT")
+pub const C_MATERIAL_COAT: u64 = 17
+@export("RETINA_MATERIAL_COAT_ROUGHNESS")
+pub const C_MATERIAL_COAT_ROUGHNESS: u64 = 18
+@export("RETINA_MATERIAL_SHEEN_COLOR")
+pub const C_MATERIAL_SHEEN_COLOR: u64 = 19
+@export("RETINA_MATERIAL_SHEEN_ROUGHNESS")
+pub const C_MATERIAL_SHEEN_ROUGHNESS: u64 = 22
+/// 0 or 1.
+@export("RETINA_MATERIAL_THIN")
+pub const C_MATERIAL_THIN: u64 = 23
+/// The four maps hold the id from retina_add_image, or 0 for none.
+@export("RETINA_MATERIAL_BASE_MAP")
+pub const C_MATERIAL_BASE_MAP: u64 = 24
+@export("RETINA_MATERIAL_EMISSION_MAP")
+pub const C_MATERIAL_EMISSION_MAP: u64 = 25
+@export("RETINA_MATERIAL_METAL_ROUGHNESS_MAP")
+pub const C_MATERIAL_METAL_ROUGHNESS_MAP: u64 = 26
+@export("RETINA_MATERIAL_NORMAL_MAP")
+pub const C_MATERIAL_NORMAL_MAP: u64 = 27
 
 /// Kinds of lamp for retina_add_lamp. The camera does not see a lamp; reflections do.
 @export("RETINA_LAMP_POINT")
@@ -66,68 +126,120 @@ pub const C_LAMP_SUN: u32 = 2
 pub const C_LAMP_RECTANGLE: u32 = 3
 @export("RETINA_LAMP_ELLIPSE")
 pub const C_LAMP_ELLIPSE: u32 = 4
-/// Numbers in a lamp, in the order retina_add_lamp and retina_set_lamp take them.
+/// Numbers in a lamp, as retina_add_lamp and retina_set_lamp take them.
 @export("RETINA_LAMP_FLOATS")
 pub const C_LAMP_FLOATS: u64 = 20
+// Where each one goes. A position, a direction, a side or a color takes three places.
+@export("RETINA_LAMP_POSITION")
+pub const C_LAMP_POSITION: u64 = 0
+/// Where the light goes.
+@export("RETINA_LAMP_DIRECTION")
+pub const C_LAMP_DIRECTION: u64 = 3
+/// W/sr on the axis for a point or a spot, W/m² for a sun and the total W for a rectangle or an ellipse.
+@export("RETINA_LAMP_LIGHT")
+pub const C_LAMP_LIGHT: u64 = 6
+/// In metres, or the angular radius of a sun in radians.
+@export("RETINA_LAMP_RADIUS")
+pub const C_LAMP_RADIUS: u64 = 9
+/// In metres. 0: no limit.
+@export("RETINA_LAMP_RANGE")
+pub const C_LAMP_RANGE: u64 = 10
+/// The two whole sides of a rectangle, or the two diameters of an ellipse.
+@export("RETINA_LAMP_SIDE_U")
+pub const C_LAMP_SIDE_U: u64 = 11
+@export("RETINA_LAMP_SIDE_V")
+pub const C_LAMP_SIDE_V: u64 = 14
+/// A spot gives light where the cosine to its direction is above the edge, and fades in over the transition (also a
+/// cosine), with a cubic curve when smooth (0 or 1).
+@export("RETINA_LAMP_CONE_EDGE")
+pub const C_LAMP_CONE_EDGE: u64 = 17
+@export("RETINA_LAMP_CONE_TRANSITION")
+pub const C_LAMP_CONE_TRANSITION: u64 = 18
+@export("RETINA_LAMP_SMOOTH")
+pub const C_LAMP_SMOOTH: u64 = 19
+
+/// Most bounces retina_configure takes. A closed white room would follow every path to the end.
+@export("RETINA_MAX_BOUNCES")
+pub const C_MAX_BOUNCES: u32 = 1024
 
 priv struct Motor {
     e: Escena
     a: Ajustes
     /// Empty until retina_open; then the one renderer, used in place.
     r: Vec<Render> = []
+    /// A material has turned on something the open tracer was built without.
+    adapta: bool = false
     fallo: str = ""
     codigo: i32 = 0
 }
 
 priv fn v3_en(d: [f32], i: u64) -> math.Vec3 { math.Vec3.new(d[i], d[i + 1], d[i + 2]) }
 
+/// A shape that is not finite can hang a graphics card. Below this limit, a vertex times a transform still is.
+priv const C_MAYOR: f32 = 1.0e15
+
+/// False for NaN too.
+priv fn valen(d: [f32]) -> bool {
+    for x in d { if !(std.f32.abs(x) <= C_MAYOR) { return false } }
+    true
+}
+
 priv fn textura_c(x: f32, n: u64) -> Option<Textura> {
     if x < 0.0 || x.to_u64() > n || x != x.floor() { return .None }
     .Some(Textura { imagen: x.to_u32() })
 }
 
-/// base rgb, roughness, emission rgb, metallic | subsurface weight, subsurface radius rgb (m), glass, ior, opacity, alpha mode |
-/// alpha cutoff, coat, coat roughness, sheen rgb, sheen roughness, thin (0/1) | base map, emission map, metal-roughness map,
-/// normal map
+/// The numbers of RETINA_MATERIAL_*.
 priv fn material_c(d: [f32], imagenes: u64) -> Option<Material> {
-    if d.len() != C_MATERIAL_FLOATS { return .None }
-    let alfa: Alfa = if d[15] == 0.0 { .Opaco } else if d[15] == 1.0 { .Mezcla } else if d[15] == 2.0 { .Recorte } else { return .None }
+    if d.len() != C_MATERIAL_FLOATS || !valen(d) { return .None }
+    let modo = d[C_MATERIAL_ALPHA_MODE]
+    let alfa: Alfa = if modo == 0.0 { .Opaco } else if modo == 1.0 { .Mezcla } else if modo == 2.0 { .Recorte } else { return .None }
     .Some(Material {
-        base: v3_en(d, 0), rugosidad: d[3], emision: v3_en(d, 4), metal: d[7]
-        translucido: d[8], alcance: v3_en(d, 9), cristal: d[12], ior: d[13], opacidad: d[14], alfa
-        corte: d[16], barniz: d[17], barniz_rugosidad: d[18], tela: v3_en(d, 19), tela_rugosidad: d[22], fino: d[23] != 0.0
-        mapa_base: textura_c(d[24], imagenes)?, mapa_emision: textura_c(d[25], imagenes)?
-        mapa_metal_rugosidad: textura_c(d[26], imagenes)?, mapa_normal: textura_c(d[27], imagenes)?
+        base: v3_en(d, C_MATERIAL_BASE_COLOR), rugosidad: d[C_MATERIAL_ROUGHNESS], emision: v3_en(d, C_MATERIAL_EMISSION), metal: d[C_MATERIAL_METALLIC]
+        translucido: d[C_MATERIAL_SUBSURFACE], alcance: v3_en(d, C_MATERIAL_SUBSURFACE_RADIUS), cristal: d[C_MATERIAL_GLASS], ior: d[C_MATERIAL_IOR]
+        opacidad: d[C_MATERIAL_OPACITY], alfa, corte: d[C_MATERIAL_ALPHA_CUTOFF], barniz: d[C_MATERIAL_COAT], barniz_rugosidad: d[C_MATERIAL_COAT_ROUGHNESS]
+        tela: v3_en(d, C_MATERIAL_SHEEN_COLOR), tela_rugosidad: d[C_MATERIAL_SHEEN_ROUGHNESS], fino: d[C_MATERIAL_THIN] != 0.0
+        mapa_base: textura_c(d[C_MATERIAL_BASE_MAP], imagenes)?, mapa_emision: textura_c(d[C_MATERIAL_EMISSION_MAP], imagenes)?
+        mapa_metal_rugosidad: textura_c(d[C_MATERIAL_METAL_ROUGHNESS_MAP], imagenes)?, mapa_normal: textura_c(d[C_MATERIAL_NORMAL_MAP], imagenes)?
         // The normal scale and the shadowless flag keep their defaults until a host needs them.
     })
 }
 
-/// position xyz (m), direction the light leaves in xyz, light rgb, radius, range (0: no limit) | u xyz, v xyz, cone edge,
-/// cone transition, smooth (0/1).
-/// The light is W/sr on the axis for a point or a spot, W/m² for a sun and the total W for a rectangle or an ellipse.
-/// The radius is in metres, or the sun's angular radius in radians. `u` and `v` are the two whole sides of a rectangle
-/// or the two diameters of an ellipse. A spot gives light where the cosine to its direction is above the edge, and
-/// fades in over the transition (also a cosine), with a cubic curve when smooth.
+/// Whether the tracer that is open can draw a material: as it is, after Render.adapta, or not until the scene is opened again.
+@derive(Copy)
+priv enum Cabe { Ya, Adaptando, No }
+
+priv fn cabe(lleva: u64, m: Material) -> Cabe {
+    let pide = funciones_de(m, lleva)
+    if pide == lleva { .Ya } else if opciones_adaptadas(lleva, pide) == pide { .Adaptando } else { .No }
+}
+
+/// The numbers of RETINA_LAMP_*.
 priv fn lampara_c(tipo: u32, d: [f32]) -> Option<Lampara> {
-    if d.len() != C_LAMP_FLOATS { return .None }
+    if d.len() != C_LAMP_FLOATS || !valen(d) { return .None }
     let clase: ClaseLampara = if tipo == C_LAMP_POINT { .Punto } else if tipo == C_LAMP_SPOT { .Foco } else if tipo == C_LAMP_SUN { .Sol }
         else if tipo == C_LAMP_RECTANGLE { .Rectangulo } else if tipo == C_LAMP_ELLIPSE { .Elipse } else { return .None }
-    for x in d { if x != x { return .None } }
-    if !(d[9] >= 0.0 && d[10] >= 0.0) { return .None }
+    if d[C_LAMP_RADIUS] < 0.0 || d[C_LAMP_RANGE] < 0.0 { return .None }
     .Some(Lampara {
-        tipo: clase, posicion: v3_en(d, 0), direccion: v3_en(d, 3), luz: v3_en(d, 6), radio: d[9], alcance: d[10]
-        u: v3_en(d, 11), v: v3_en(d, 14), borde: d[17], transicion: d[18], suave: d[19] != 0.0
+        tipo: clase, posicion: v3_en(d, C_LAMP_POSITION), direccion: v3_en(d, C_LAMP_DIRECTION), luz: v3_en(d, C_LAMP_LIGHT)
+        radio: d[C_LAMP_RADIUS], alcance: d[C_LAMP_RANGE], u: v3_en(d, C_LAMP_SIDE_U), v: v3_en(d, C_LAMP_SIDE_V)
+        borde: d[C_LAMP_CONE_EDGE], transicion: d[C_LAMP_CONE_TRANSITION], suave: d[C_LAMP_SMOOTH] != 0.0
     })
 }
 
 /// Three axes and a translation, twelve numbers, column after column.
 priv fn transform_c(d: [f32]) -> Option<math.Transform> {
-    if d.len() != 12 { return .None }
+    if d.len() != 12 || !valen(d) { return .None }
     .Some(math.Transform { x_axis: v3_en(d, 0), y_axis: v3_en(d, 3), z_axis: v3_en(d, 6), translation: v3_en(d, 9) })
 }
 
 priv fn con(h: u64, f: |mut Motor| -> i32 from { f }) -> i32 from { f } {
-    std.hot.try_with_box_mut<Motor, i32>(h, f) ?? C_BAD_HANDLE
+    std.hot.try_with_box_mut<Motor, i32>(h, { mut m =>
+        // What retina_error and retina_gpu_code give is always from the last call.
+        m.fallo = ""
+        m.codigo = 0
+        f(mut m)
+    }) ?? C_BAD_HANDLE
 }
 
 @export("retina_new")
@@ -135,27 +247,25 @@ pub fn c_new(mut h: u64) -> i32 {
     let e = Escena.nueva()
     // A host grades its own image: leave the picture as traced.
     e.revelado = Revelado { exposicion: 0.0, contraste: 1.0, saturacion: 1.0, resplandor: 0.0, vineta: 0.0, grano: 0.0 }
-    h = std.hot.box_new(Motor { e, a: Ajustes { ancho: 640, alto: 360, trozos: 1, muestras: 16, limpiar: false } })
+    h = std.hot.box_new_shared(Motor { e, a: Ajustes { ancho: 640, alto: 360, trozos: 1, muestras: 16, limpiar: false } })
     C_OK
 }
 
-priv fn cierra_c(mut m: Motor) needs { motor.nativo.Win, motor.nativo.Llama } {
-    while m.r.len() > 0 {
-        let r = m.r.pop() ?? break
-        r.cierra()
-    }
-}
-
-/// Closes the engine and gives its GPU memory back.
+/// Closes the engine and gives its GPU memory back. Any thread can do it.
 @export("retina_free")
 pub fn c_free(h: u64) -> i32 {
+    // Taking it out first leaves no moment for another thread to come in between.
+    let m = std.hot.try_box_into_inner<Motor>(h) ?? return C_BAD_HANDLE
     provide { std.Unsafe } { provide { motor.nativo.Win, motor.nativo.Llama } {
-        let _ = con(h, { mut m => cierra_c(mut m); C_OK })
+        while m.r.len() > 0 {
+            let r = m.r.pop() ?? break
+            r.cierra()
+        }
     } }
-    if std.hot.try_box_drop<Motor>(h) { C_OK } else { C_BAD_HANDLE }
+    C_OK
 }
 
-/// Copies the text of the last failure into `texto` and returns its full length in bytes.
+/// Copies the text of the failure of the last call into `texto` and returns its full length in bytes. 0 when that call had none.
 @export("retina_error")
 pub fn c_error(h: u64, mut texto: [u8]) -> u64 {
     std.hot.try_with_box_mut<Motor, u64>(h, { mut m =>
@@ -189,7 +299,7 @@ pub fn c_device(h: u64, mut texto: [u8]) -> u64 {
     }) ?? 0
 }
 
-/// The Vulkan result of the last RETINA_GPU failure, 0 if Vulkan gave none.
+/// The Vulkan result if the last call was a RETINA_GPU failure, 0 if Vulkan gave none.
 @export("retina_gpu_code")
 pub fn c_gpu_code(h: u64) -> i32 {
     std.hot.try_with_box_mut<Motor, i32>(h, { mut m => m.codigo }) ?? 0
@@ -201,7 +311,7 @@ pub fn c_add_image(h: u64, ancho: u32, alto: u32, rgba: [u8], mut id: u32) -> i3
     let sale: u32 = 0
     let rc = con(h, { mut m =>
         if m.r.len() != 0 { return C_BAD_STATE }
-        if ancho == 0 || alto == 0 || rgba.len() != ancho.to_u64() * alto.to_u64() * 4 { return C_BAD_ARGUMENT }
+        if ancho == 0 || alto == 0 || rgba.len() % 4 != 0 || rgba.len() / 4 != ancho.to_u64() * alto.to_u64() { return C_BAD_ARGUMENT }
         sale = m.e.imagen(image.Image { w: ancho, h: alto, pixels: rgba.to_vec() }).imagen
         C_OK
     })
@@ -222,7 +332,9 @@ pub fn c_add_material(h: u64, valores: [f32], mut id: u32) -> i32 {
     rc
 }
 
-/// Changes the numbers of a material. Its image slots must stay as they were once the engine is open.
+/// Changes the numbers of a material. Once the engine is open its image slots must stay as they were, and alpha (a mode, or
+/// an opacity below 1) can only be turned on if some material had it when the engine was opened. The first time a material
+/// turns on sheen or thin (with retina_set_exact, also coat or subsurface), the next render rebuilds the tracer and takes longer.
 @export("retina_set_material")
 pub fn c_set_material(h: u64, id: u32, valores: [f32]) -> i32 {
     con(h, { mut m =>
@@ -232,6 +344,9 @@ pub fn c_set_material(h: u64, id: u32, valores: [f32]) -> i32 {
         if m.r.len() != 0 && (mat.mapa_base.imagen != antes.mapa_base.imagen || mat.mapa_emision.imagen != antes.mapa_emision.imagen
             || mat.mapa_metal_rugosidad.imagen != antes.mapa_metal_rugosidad.imagen || mat.mapa_normal.imagen != antes.mapa_normal.imagen) {
             return C_BAD_STATE
+        }
+        if m.r.len() != 0 {
+            match cabe(m.r[0].r.opciones, mat) { .Ya => {}, .Adaptando => { m.adapta = true }, .No => { return C_BAD_STATE } }
         }
         m.e.materiales[id.to_u64()] = mat
         C_OK
@@ -248,6 +363,7 @@ pub fn c_add_mesh(h: u64, puntos: [f32], normales: [f32], uv: [f32], indices: [u
         let n = puntos.len() / 3
         if n == 0 || puntos.len() != n * 3 || normales.len() != n * 3 || (uv.len() != 0 && uv.len() != n * 2) { return C_BAD_ARGUMENT }
         if indices.len() == 0 || indices.len() % 3 != 0 || (materiales.len() != 0 && materiales.len() != indices.len() / 3) { return C_BAD_ARGUMENT }
+        if !valen(puntos) || !valen(normales) || !valen(uv) { return C_BAD_ARGUMENT }
         for i in indices { if i.to_u64() >= n { return C_BAD_ARGUMENT } }
         for k in materiales { if k.to_u64() >= m.e.materiales.len() { return C_BAD_ARGUMENT } }
         let malla = Malla.vacia()
@@ -308,7 +424,7 @@ pub fn c_set_object_rays(h: u64, objeto: u64, en_camara: u32, da_sombra: u32) ->
     })
 }
 
-/// A light without a surface: see RETINA_LAMP_* for `tipo` and lampara_c above for the numbers.
+/// A light without a surface: see RETINA_LAMP_* for `tipo` and the numbers.
 @export("retina_add_lamp")
 pub fn c_add_lamp(h: u64, tipo: u32, valores: [f32], mut id: u32) -> i32 {
     let sale: u32 = 0
@@ -347,6 +463,7 @@ pub fn c_set_visible(h: u64, objeto: u64, visible: u32) -> i32 {
 pub fn c_set_camera(h: u64, ojo: [f32], mira: [f32], giro: f32, fov: f32, lente: f32, foco: f32) -> i32 {
     con(h, { mut m =>
         if ojo.len() != 3 || mira.len() != 3 || !(fov > 0.0 && fov < 180.0) { return C_BAD_ARGUMENT }
+        if !valen(ojo) || !valen(mira) || !valen([giro, lente, foco]) { return C_BAD_ARGUMENT }
         m.e.camara = Camara { ojo: v3_en(ojo, 0), mira: v3_en(mira, 0), giro, fov, lente, foco, toma: m.e.camara.toma }
         C_OK
     })
@@ -357,6 +474,7 @@ pub fn c_set_camera(h: u64, ojo: [f32], mira: [f32], giro: f32, fov: f32, lente:
 pub fn c_set_sky(h: u64, cenit: [f32], horizonte: [f32], suelo: [f32]) -> i32 {
     con(h, { mut m =>
         if cenit.len() != 3 || horizonte.len() != 3 || suelo.len() != 3 { return C_BAD_ARGUMENT }
+        if !valen(cenit) || !valen(horizonte) || !valen(suelo) { return C_BAD_ARGUMENT }
         m.e.cielo.cenit = v3_en(cenit, 0)
         m.e.cielo.horizonte = v3_en(horizonte, 0)
         m.e.cielo.suelo = v3_en(suelo, 0)
@@ -381,7 +499,7 @@ pub fn c_set_panorama(h: u64, ancho: u32, alto: u32, pixeles: [u32]) -> i32 {
 @export("retina_set_sun")
 pub fn c_set_sun(h: u64, hacia: [f32], luz: [f32], radio: f32) -> i32 {
     con(h, { mut m =>
-        if hacia.len() != 3 || luz.len() != 3 || !(radio >= 0.0) { return C_BAD_ARGUMENT }
+        if hacia.len() != 3 || luz.len() != 3 || !valen(hacia) || !valen(luz) || !(radio >= 0.0 && radio <= 180.0) { return C_BAD_ARGUMENT }
         m.e.cielo.sol = v3_en(hacia, 0).try_normalize() ?? return C_BAD_ARGUMENT
         m.e.cielo.luz_sol = v3_en(luz, 0)
         m.e.cielo.radio_sol = radio
@@ -401,24 +519,28 @@ pub fn c_set_exact(h: u64, exacto: u32) -> i32 {
 }
 
 /// Image size and quality. Each render traces `instantes` × `muestras` paths per pixel.
-/// The size and the denoiser are fixed by retina_open; the rest can change between renders.
+/// The size and the denoiser are fixed by retina_open; the rest can change between renders. The light cache stays as
+/// retina_open chose it: on if `instantes` was 2 or more, and with the size its samples asked for.
+/// `instantes` × `muestras` must fit in 32 bits, and `rebotes` in RETINA_MAX_BOUNCES.
 @export("retina_configure")
 pub fn c_configure(h: u64, ancho: u32, alto: u32, instantes: u32, muestras: u32, rebotes: u32, limpiar: u32) -> i32 {
     con(h, { mut m =>
-        if ancho == 0 || alto == 0 || instantes == 0 || muestras == 0 { return C_BAD_ARGUMENT }
+        if ancho == 0 || alto == 0 || instantes == 0 || muestras == 0 || rebotes > C_MAX_BOUNCES { return C_BAD_ARGUMENT }
+        let a = Ajustes { ancho, alto, trozos: instantes, muestras, rebotes, limpiar: limpiar != 0, ..m.a }
+        if !caben_muestras(a) { return C_BAD_ARGUMENT }
         if m.r.len() != 0 {
-            if ancho != m.a.ancho || alto != m.a.alto || (limpiar != 0) != m.a.limpiar { return C_BAD_STATE }
+            if ancho != m.a.ancho || alto != m.a.alto || a.limpiar != m.a.limpiar { return C_BAD_STATE }
             m.r[0].a.trozos = instantes
             m.r[0].a.muestras = muestras
             m.r[0].a.rebotes = rebotes
         }
-        m.a = Ajustes { ancho, alto, trozos: instantes, muestras, rebotes, limpiar: limpiar != 0, ..m.a }
+        m.a = a
         C_OK
     })
 }
 
 priv fn abre(mut m: Motor, carpeta: str) -> i32 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } {
-    let spv = Shaders.lee(carpeta) catch { _ => {
+    let spv = Shaders.lee_para(carpeta, m.e.luces_blender()) catch { _ => {
         m.fallo = "no se han podido leer los shaders de $carpeta"
         return C_NO_SHADERS
     } }
@@ -444,9 +566,15 @@ pub fn c_open(h: u64, carpeta: [u8]) -> i32 {
     } } }
 }
 
-priv fn traza_c(mut m: Motor, n: u32) -> i32 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+priv fn traza_c(mut m: Motor, n: u32) -> i32 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } {
     if m.r.len() == 0 { return C_BAD_STATE }
-    let _ = m.r[0].fotograma(mut m.e, n, { s, mut x => {} }) catch { motor.gpu.Error { donde, codigo } => {
+    try {
+        if m.adapta {
+            m.r[0].adapta(m.e)?
+            m.adapta = false
+        }
+        let _ = m.r[0].fotograma(mut m.e, n, { s, mut x => {} })?
+    } catch { motor.gpu.Error { donde, codigo } => {
         m.fallo = donde.clone()
         m.codigo = codigo
         return C_GPU
@@ -457,14 +585,17 @@ priv fn traza_c(mut m: Motor, n: u32) -> i32 needs { std.Unsafe, motor.nativo.Wi
 /// Traces the scene as it stands. `n` only picks the random numbers: the same `n` repeats the same noise.
 @export("retina_render")
 pub fn c_render(h: u64, n: u32) -> i32 {
-    provide { std.Unsafe } { provide { motor.nativo.Win, motor.nativo.Llama } { con(h, { mut m => traza_c(mut m, n) }) } }
+    provide { std.Unsafe } { provide { motor.nativo.Win, motor.nativo.Llama, std.sys.SystemFs } { con(h, { mut m => traza_c(mut m, n) }) } }
 }
+
+/// False until there is a picture: before the first render, the planes hold whatever was in that memory.
+priv fn trazado(m: Motor) -> bool { m.r.len() != 0 && m.r[0].cuenta.enteros != 0 }
 
 /// The finished image: RGBA, 8 bits, `ancho` × `alto` × 4 bytes, first row on top.
 @export("retina_read_rgba8")
 pub fn c_read_rgba8(h: u64, mut pixeles: [u8]) -> i32 {
     con(h, { mut m =>
-        if m.r.len() == 0 { return C_BAD_STATE }
+        if !trazado(m) { return C_BAD_STATE }
         if pixeles.len() != m.r[0].imagen.len() { return C_BAD_ARGUMENT }
         for i in 0..pixeles.len() { pixeles[i] = m.r[0].imagen[i] }
         C_OK
@@ -472,7 +603,7 @@ pub fn c_read_rgba8(h: u64, mut pixeles: [u8]) -> i32 {
 }
 
 priv fn lee_plano(mut m: Motor, plano: u32, mut sale: [f32]) -> i32 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
-    if m.r.len() == 0 { return C_BAD_STATE }
+    if !trazado(m) { return C_BAD_STATE }
     if plano > C_PLANE_NORMAL || sale.len() != m.r[0].a.ancho.to_u64() * m.r[0].a.alto.to_u64() * 3 { return C_BAD_ARGUMENT }
     let v = m.r[0].plano(if plano == C_PLANE_LIGHT { .Luz } else if plano == C_PLANE_ALBEDO { .Albedo } else { .Normal }) catch { motor.gpu.Error { donde, codigo } => {
         m.fallo = donde.clone()
