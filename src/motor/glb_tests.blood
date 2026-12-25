@@ -132,6 +132,7 @@ test "las curvas cúbicas respetan las tangentes por segundo y normalizan los gi
     mete(mut bin, [0.0f32,0.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,0.0])
     let e = motor.Escena.nueva()
     let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(texto, bin), mut e, false)? }
+    assert cerca(g.duracion(), 2.0)
     g.pose(mut e, 1.0)
     let p = g.sitio("Camino") ?? math.Transform.IDENTITY
     assert cerca(p.translation.x, 1.5) && cerca(p.x_axis.y, 1.0) && cerca(p.x_axis.length(), 1.0)
@@ -152,6 +153,7 @@ test "una curva sin sus tangentes se descarta con el nombre del nodo" {
 test "a mitad de la animación todo está a medio camino" {
     let e = motor.Escena.nueva()
     let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo(JSON), mut e, false)? }
+    assert cerca(g.duracion(), 1.0)
     g.pose(mut e, 0.5)
     // el padre está en x=10 girado 45 grados sobre Z y el hijo ha avanzado 2 en su Z
     let p = e.objetos[0].t.transform_point3(math.Vec3.new(1.0, 0.0, 0.0))

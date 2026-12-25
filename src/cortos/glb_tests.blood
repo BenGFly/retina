@@ -1,0 +1,19 @@
+// Pruebas del corto genérico GLB.
+namespace cortos.glb
+
+priv fn cerca(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0e-4 }
+
+test "limites y encuadre ven una esfera centrada y dejan la cámara mirando al centro" {
+    let e = motor.Escena.nueva()
+    let malla = e.malla(motor.formas.esfera(8, 4))
+    let mat = e.material(motor.Material {})
+    let _ = e.objeto(malla, mat, math.Transform.IDENTITY)
+    let (centro, diag) = limites(e)
+    assert cerca(centro.x, 0.0) && cerca(centro.y, 0.0) && cerca(centro.z, 0.0)
+    assert cerca(diag, 3.4641016)
+    encuadra(mut e, centro, diag)
+    assert cerca(e.camara.mira.x, 0.0) && cerca(e.camara.mira.y, 0.0) && cerca(e.camara.mira.z, 0.0)
+    let d = e.camara.ojo.sub(centro).length()
+    let esperado = diag * 0.5 / std.f32.sin(16.0 * 3.141592653589793 / 180.0) * 1.15
+    assert cerca(d, esperado) && cerca(e.camara.fov, 32.0)
+}

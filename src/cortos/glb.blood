@@ -1,0 +1,165 @@
+// Corto genérico para escenas GLB (glTF 2.0): las abre, encuadra una cámara si el
+// archivo no trae, reproduce su animación (si la trae) y sirve también en la
+// sesión en vivo. No añade geometría: solo una luz de estudio invisible en
+// reflejos si el archivo no trae luces propias.
+//
+// Uso normal:
+//   cortos.glb escena.glb [carpeta] [primero] [último] [cada] [ancho] [trozos] [muestras] [vecinos] [camara]
+//   - Escribe <carpeta>/<10000+n>.png (carpeta por defecto: salida/glb).
+//   - Sin primero/último usa 0 .. duración del GLB × 24 (o el fotograma 0 si no anima).
+//   - camara: nombre de la cámara del GLB (vacío = la primera); si no hay, se encuadra la escena.
+//
+// Uso en vivo (retina.mjs / MCP):
+//   cortos.glb abierta [ancho]
+//   - La escena se pasa en GLB_FILE (obligatorio) y la cámara en GLB_CAMARA (opcional).
+//   - node herramientas/retina.mjs open glb
+namespace cortos.glb
+
+fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+fn numero(args: [str], i: u64, por_defecto: u64) -> u64 {
+    if args.len() > i { std.num.parse_u64(args[i]) ?? por_defecto } else { por_defecto }
+}
+
+/// Centro y diagonal de la caja que envuelve todo lo importado.
+priv fn limites(e: motor.Escena) -> (math.Vec3, f32) {
+    if e.objetos.len() == 0 { return (math.Vec3.ZERO, 1.0) }
+    let a = math.Vec3.new(1.0e9, 1.0e9, 1.0e9)
+    let b = a.scale(-1.0)
+    for o in e.objetos {
+        let m = e.mallas[o.malla]
+        for i in 0..m.n_vertices() {
+            let p = o.t.transform_point3(m.punto(i))
+            a = math.Vec3.new(std.num.min(a.x, p.x), std.num.min(a.y, p.y), std.num.min(a.z, p.z))
+            b = math.Vec3.new(std.num.max(b.x, p.x), std.num.max(b.y, p.y), std.num.max(b.z, p.z))
+        }
+    }
+    let centro = a.add(b).scale(0.5)
+    let diag = b.sub(a).length()
+    (centro, std.num.max(diag, 1.0e-6))
+}
+
+/// Cámara en tres cuartos que ve toda la escena desde la caja que la envuelve.
+priv fn encuadra(mut e: motor.Escena, centro: math.Vec3, diag: f32) {
+    let radio = diag * 0.5
+    let dist = radio / std.f32.sin(16.0 * 3.141592653589793 / 180.0) * 1.15
+    let dir = math.Vec3.new(0.45, 0.55, 0.75).normalize_or_zero()
+    e.camara.ojo = centro.add(dir.scale(dist))
+    e.camara.mira = centro
+    e.camara.giro = 0.0
+    e.camara.fov = 32.0
+    e.camara.lente = 0.0
+    e.camara.foco = 0.0
+    e.camara.toma = 0
+}
+
+/// Aplica la animación del GLB en el segundo `s` y, si existe, su cámara.
+priv fn pose(s: f32, mut g: motor.glb.Glb, mut e: motor.Escena, camara: str, con_camara: bool) {
+    g.pose(mut e, s)
+    if con_camara { let _ = g.camara(mut e, camara) }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    let args0 = std.os.args()
+    let abierta = args0.len() > 0 && args0[0] == "abierta"
+    let args: Vec<str> = if abierta { [args0[i].clone() for i in 1..args0.len()] } else { args0 }
+    let glb = if abierta {
+        std.sys.Env.var("GLB_FILE") ?? ""
+    } else if args.len() > 0 {
+        args[0].clone()
+    } else {
+        ""
+    }
+    if glb.len() == 0 {
+        std.sys.Stdio.eprintln("uso: cortos.glb escena.glb [carpeta] [primero] [último] [cada] [ancho] [trozos] [muestras] [vecinos] [camara]")
+        std.sys.Stdio.eprintln("  o en vivo: cortos.glb abierta [ancho]  (con GLB_FILE=escena.glb)")
+        return 2
+    }
+    let carpeta = if !abierta && args.len() > 1 { args[1].clone() } else { "salida/glb" }
+    let camara = if abierta {
+        std.sys.Env.var("GLB_CAMARA") ?? ""
+    } else if args.len() > 9 {
+        args[9].clone()
+    } else {
+        ""
+    }
+
+    let e = motor.Escena.nueva()
+    let archivo = std.sys.Fs.read(glb)?
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(archivo, mut e) catch { motor.glb.Error { que } => {
+        std.sys.Stdio.eprintln("GLB: $que")
+        return 1
+    } } }
+    for aviso in g.avisos { std.sys.Stdio.eprintln("aviso: $aviso") }
+    let duracion = g.duracion()
+    let n_luces_glb = g.n_luces()
+    let n_objetos = e.objetos.len()
+    let con_camara = g.camara(mut e, camara)
+    let (centro, diag) = limites(e)
+    if !con_camara { encuadra(mut e, centro, diag) }
+
+    // Estudio neutro: cielo con sol y, si el GLB no trae luces, un foco emisivo
+    // detrás y arriba que no se ve directamente ni hace sombra: solo se refleja.
+    e.cielo = motor.Cielo {
+        cenit: v3(0.14, 0.18, 0.27), horizonte: v3(0.38, 0.43, 0.55), suelo: v3(0.05, 0.05, 0.06),
+        curva: 0.5, sol: v3(0.50, 0.78, 0.45), luz_sol: v3(4.0, 3.4, 2.7), radio_sol: 5.0, sol_en_cristal: 1.0
+    }
+    e.revelado = motor.Revelado { exposicion: 0.22, contraste: 1.14, saturacion: 1.08, resplandor: 0.03, vineta: 0.25, grano: 0.0 }
+    if n_luces_glb == 0 {
+        let foco = e.malla(motor.formas.esfera(32, 16))
+        let mat_foco = e.material(motor.Material { base: math.Vec3.ZERO, emision: v3(28.0, 25.0, 20.0) })
+        let dir = math.Vec3.new(-0.45, 0.62, -0.50).normalize_or_zero()
+        let sitio = math.Transform.from_translation(centro.add(dir.scale(diag * 1.15)))
+            .mul(math.Transform.from_scale(math.Vec3.splat(std.num.max(diag * 0.16, 1.0e-4))))
+        let id_foco = e.objeto(foco, mat_foco, sitio)
+        e.objetos[id_foco].en_camara = false
+        e.objetos[id_foco].da_sombra = false
+    }
+
+    // Fotogramas: si el GLB anima, por defecto todo su recorrido a 24 fps.
+    let total = if duracion > 0.0 { (duracion * 24.0).to_u64() } else { 1u64 }
+    let por_defecto_final = if total > 1 { total - 1 } else { 0u64 }
+    let primero = if abierta { 0 } else { numero(args, 2, 0) }
+    let ultimo = if abierta { por_defecto_final } else { numero(args, 3, por_defecto_final) }
+    let cada = std.num.max(if abierta { 1 } else { numero(args, 4, 1) }, 1)
+    let ancho = std.num.clamp(if abierta { numero(args, 0, 960) } else { numero(args, 5, 960) }, 64, 1920).to_u32()
+    let alto = (ancho * 9 / 16 / 2) * 2
+    let trozos = std.num.clamp(if abierta { 8 } else { numero(args, 6, 8) }, 1, 64).to_u32()
+    let muestras = std.num.clamp(if abierta { 16 } else { numero(args, 7, 16) }, 1, 64).to_u32()
+    let vecinos = std.num.clamp(if abierta { 2 } else { numero(args, 8, 0) }, 0, 4).to_u32()
+
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let a = motor.Ajustes {
+                    ancho, alto, trozos, muestras, fps: 24.0, estabiliza: vecinos,
+                    validar: false, archivar: abierta, obturador: 0.5
+                }
+                let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
+                if abierta {
+                    motor.atiende(mut r, mut e, std.sys.Env.var("RETINA_TURNO") ?? "", { s, mut x => pose(s, mut g, mut x, camara, con_camara) })?
+                    return 0
+                }
+                std.sys.Fs.make_dir_all(carpeta)?
+                let como_camara = if con_camara { "del GLB" } else { "encuadrada" }
+                std.sys.Stdio.write_out("${r.g.nombre} | ${a.ancho}x${a.alto} | F$primero..$ultimo cada $cada | ${a.trozos * a.muestras} muestras | vecinos $vecinos | $n_objetos objetos | animación $duracion s | cámara $como_camara | luces GLB $n_luces_glb\n")?
+                let n = primero
+                while n <= ultimo {
+                    let t0 = std.perf.now_ns()
+                    let t = r.fotograma(mut e, n.to_u32(), { s, mut x => pose(s, mut g, mut x, camara, con_camara) })?
+                    std.sys.Fs.write("$carpeta/${10000 + n}.png", r.png()?)?
+                    std.sys.Stdio.write_out("F$n trazado ${t.trazado} limpieza ${t.limpieza} revelado ${t.revelado} todo ${(std.perf.now_ns() - t0) / 1000000} ms\n")?
+                    n += cada
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}

@@ -11,6 +11,15 @@ priv fn hermite(c: Canal, k: u64, j: u64, x: u64, f: f32, dt: f32) -> f32 {
         f*f*((1.0 + 2.0*q)*c.valores[b] - q*dt*c.valores[b - c.n])
 }
 
+/// Duración en segundos de la animación más larga del GLB; 0 si no trae ninguna.
+pub fn Glb.duracion(g: Glb) -> f32 {
+    let d: f32 = 0.0
+    for v in g.tiempos {
+        if v.len() > 0 && v[v.len() - 1] > d { d = v[v.len() - 1] }
+    }
+    d
+}
+
 /// Coloca todo como está en el segundo `t` de la animación.
 pub fn Glb.pose(mut g: Glb, mut e: motor.Escena, t: f32) {
     // En qué tramo de cada lista de tiempos cae `t`
