@@ -61,6 +61,9 @@ test "c api: a scene goes in with ids in order and bad arguments stay out" {
 
     assert c_set_camera(h, [0.0f32, 1.0, 5.0], [0.0f32, 0.0, 0.0], 0.0, 40.0, 0.0, 0.0) == C_OK
     assert c_set_camera(h, [0.0f32, 1.0, 5.0], [0.0f32, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0) == C_BAD_ARGUMENT
+    assert c_set_near(h, 0.5) == C_OK
+    assert c_set_near(h, -0.5) == C_BAD_ARGUMENT
+    assert c_set_near(h, 0.0) == C_OK
     assert c_set_sun(h, [0.0f32, 0.0, 0.0], [1.0f32, 1.0, 1.0], 0.5) == C_BAD_ARGUMENT
     assert c_set_sun(h, [0.0f32, 2.0, 0.0], [1.0f32, 1.0, 1.0], 0.5) == C_OK
     assert c_configure(h, 0, 10, 1, 1, 4, 0) == C_BAD_ARGUMENT
@@ -213,6 +216,7 @@ test "c api: numbers that are not finite, or enormous, stay out" {
         assert c_set_camera(h, v, v, 0.0, x, 0.0, 0.0) == C_BAD_ARGUMENT
         assert c_set_camera(h, v, v, 0.0, 40.0, x, 0.0) == C_BAD_ARGUMENT
         assert c_set_camera(h, v, v, 0.0, 40.0, 0.0, x) == C_BAD_ARGUMENT
+        assert c_set_near(h, x) == C_BAD_ARGUMENT
         assert c_set_sun(h, v, v, x) == C_BAD_ARGUMENT
         let mala = p.clone()
         mala[4] = x

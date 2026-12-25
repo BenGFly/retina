@@ -18,6 +18,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ### Added
 
+- A near plane for the camera: `Camara.cerca` (`retina_set_near` from C, `near` in a live session). The camera does not see what lies closer, so it can sit behind a wall and look through it. Light, shadows and reflections still count the whole scene. 0 by default.
 - A C library, still experimental, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
 
 ### Changed

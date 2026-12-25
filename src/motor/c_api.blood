@@ -5,7 +5,7 @@
 // A host makes an engine, fills its scene, opens the GPU once, then renders and reads pixels:
 //
 //   retina_new -> retina_add_image / retina_add_material / retina_add_mesh / retina_add_object / retina_add_lamp
-//              -> retina_set_camera / retina_set_sky / retina_set_panorama / retina_set_sun / retina_configure
+//              -> retina_set_camera / retina_set_near / retina_set_sky / retina_set_panorama / retina_set_sun / retina_configure
 //              -> retina_open -> (retina_set_* , retina_render, retina_read_*)* -> retina_free
 //
 // Every call returns RETINA_OK (1) or a negative code. retina_error gives the text of the last failure.
@@ -464,12 +464,23 @@ pub fn c_set_camera(h: u64, ojo: [f32], mira: [f32], giro: f32, fov: f32, lente:
     con(h, { mut m =>
         if ojo.len() != 3 || mira.len() != 3 || !(fov > 0.0 && fov < 180.0) { return C_BAD_ARGUMENT }
         if !valen(ojo) || !valen(mira) || !valen([giro, lente, foco]) { return C_BAD_ARGUMENT }
-        m.e.camara = Camara { ojo: v3_en(ojo, 0), mira: v3_en(mira, 0), giro, fov, lente, foco, toma: m.e.camara.toma }
+        m.e.camara = Camara { ojo: v3_en(ojo, 0), mira: v3_en(mira, 0), giro, fov, lente, foco, ..m.e.camara }
         C_OK
     })
 }
 
 /// Gradient sky: linear RGB at the zenith, at the horizon and below it.
+/// The camera does not see what lies closer than `cerca` metres, measured along its axis (0: it sees everything).
+/// A camera behind a wall looks through it. Light, shadows and reflections still count the whole scene.
+@export("retina_set_near")
+pub fn c_set_near(h: u64, cerca: f32) -> i32 {
+    con(h, { mut m =>
+        if !valen([cerca]) || cerca < 0.0 { return C_BAD_ARGUMENT }
+        m.e.camara.cerca = cerca
+        C_OK
+    })
+}
+
 @export("retina_set_sky")
 pub fn c_set_sky(h: u64, cenit: [f32], horizonte: [f32], suelo: [f32]) -> i32 {
     con(h, { mut m =>

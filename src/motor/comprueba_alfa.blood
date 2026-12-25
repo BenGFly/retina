@@ -90,6 +90,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[0].en_camara = false
     mal += mira("una capa oculta a la cámara", centro(mut r, mut e)?, 0.25, 0.0001)?
     e.objetos[0].en_camara = true
+    // Las capas quedan a 3, 2,7 y 2,4 m de la cámara. El plano cercano quita de la vista las que tiene delante.
+    e.camara.cerca = 2.5
+    mal += mira("plano cercano tras una capa", centro(mut r, mut e)?, 0.25, 0.0001)?
+    e.camara.cerca = 2.9
+    mal += mira("plano cercano tras dos capas", centro(mut r, mut e)?, 0.5, 0.0001)?
+    e.camara.cerca = 0.0
+    mal += mira("sin plano cercano, 3 capas", centro(mut r, mut e)?, 0.125, 0.0001)?
     for i in 0..3 { e.objetos[i].visible = false }
     e.objetos[velo].visible = true
     mal += mira("factor × vértice × mapa", centro(mut r, mut e)?, 1.0 - 0.25 * 128.0 / 255.0, 0.001)?
