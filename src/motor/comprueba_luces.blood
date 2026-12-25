@@ -202,7 +202,8 @@ priv fn aparta(vale: Vec<f32>, esperado: Vec<f32>) -> f32 {
     for v in esperado { media += v / esperado.len().to_f32() }
     for z in 0..esperado.len() {
         let d = std.f32.abs(vale[z] - esperado[z]) / media
-        if !(d <= peor) { peor = d }
+        if d != d { return d }
+        if d > peor { peor = d }
     }
     peor
 }
