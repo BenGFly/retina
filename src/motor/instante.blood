@@ -10,10 +10,13 @@ needs { std.Unsafe } fails { motor.gpu.Error } {
     z.f32(m.rugosidad)
     z.vec3(m.emision)
     z.f32(m.metal)
-    z.vec3(if m.hoja > 0.0 { m.hoja_color } else { m.alcance })
+    // El vidrio fino no usa la difusión de la piel ni el color del dorso de las hojas.
+    let radio = if m.hoja > 0.0 { m.hoja_color } else { m.alcance }
+    z.vec3(if m.fino { m.reflejo_fresnel ?? radio } else { radio })
     z.f32(if m.hoja > 0.0 { m.hoja } else { m.translucido })
     z.vec3(m.base2)
-    z.f32(m.cristal)
+    // Una ventana de Transparent y Glossy no es además cristal macizo: su reflejo saldría por esa rama
+    z.f32(if m.fino && m.reflejo_fresnel is .Some(_) { 0.0 } else { m.cristal })
     z.f32(m.ior)
     z.f32(m.barniz)
     z.f32(m.barniz_rugosidad)
@@ -30,6 +33,7 @@ needs { std.Unsafe } fails { motor.gpu.Error } {
     if m.cara_emisora == .Dorso { marcas = marcas | 256 }
     if m.direccion_emision == .Reflejo { marcas = marcas | 512 }
     if m.direccion_emision == .Incidente { marcas = marcas | 1024 }
+    if m.fino && m.reflejo_fresnel is .Some(_) { marcas = marcas | 2048 }
     z.u32(marcas)
     z.f32(m.a_la_vista)
     z.vec3(m.tela)

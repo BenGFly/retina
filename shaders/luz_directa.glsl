@@ -20,6 +20,12 @@ vec3 paso(vec3 o, vec3 d, float t) {
       }
       n = normalize(n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, false)));
       float F = fresnel(abs(dot(n, d)), m.ior); vec3 color = (1. - 2. * F / (1. + F)) * m.base;
+#ifdef LUCES_BLENDER
+      if ((m.marcas & M_UNA_INTERFAZ) != 0u) {
+        float c = dot(n, d);
+        color = (1. - fresnel(abs(c), c > 0. ? 1. / m.ior : m.ior)) * m.base;
+      }
+#endif
       v *= CON_ALFA ? mix(vec3(1.), color, a) : color; continue;
     }
     if (a < 1.) { v *= 1. - a; continue; }

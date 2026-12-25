@@ -204,6 +204,17 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     vec3 cruda = s.n;
     if (dot(s.n, wo) <= .01) s.n = normalize(s.n + (0.02 - dot(s.n, wo)) * wo);
     float co = clamp(dot(s.n, wo), 1e-4, 1.);
+#ifdef LUCES_BLENDER
+    // Esta lámina es una mezcla de Transparent y Glossy. El cruce recto no
+    // consume un rebote. Un reflejo usa la rugosidad y el límite de Glossy.
+    if (CON_FINO_LLAMA && (s.marcas & M_UNA_INTERFAZ) != 0u) {
+      caustica = 0u;
+      if (azar1() >= fresnel(co, fuera ? s.ior : 1. / s.ior)) {
+        T *= s.base; o = aparta(g.p, -ng); continue;
+      }
+      s.base = s.radio; s.metal = 1.;
+    } else
+#endif
     if (CON_FINO_LLAMA && (s.marcas & M_FINO) != 0u) {
       caustica = 0u;
       recto = false;
