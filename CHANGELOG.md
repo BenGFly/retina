@@ -22,6 +22,8 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ### Fixed
 
+- Partly metal materials (`metal` between 0 and 1) came out up to 29 % too dark. Thanks to @alex-hughes-miris. ([#34])
+
 ## [0.0.4] - 2026-12-25
 
 Scenes from Blender now look closer to what Cycles makes of them: lamps, window glass, varnish and colored metals. Sunlight through glass is no longer too dim.
@@ -178,6 +180,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#37]: https://github.com/BenGFly/retina/pull/37
 [#36]: https://github.com/BenGFly/retina/pull/36
 [#35]: https://github.com/BenGFly/retina/pull/35
+[#34]: https://github.com/BenGFly/retina/pull/34
 [#33]: https://github.com/BenGFly/retina/pull/33
 [#31]: https://github.com/BenGFly/retina/pull/31
 [#30]: https://github.com/BenGFly/retina/pull/30

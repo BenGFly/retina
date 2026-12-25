@@ -82,11 +82,11 @@ vec3 toma_pelusa(Pelusa p, vec3 o, vec2 u) {
   return vec3(t * w.x + vec2(-t.y, t.x) * w.y, w.z);
 }
 // Superficie opaca en su sistema local (n = z): pelusa + barniz + reflejo + difuso
-struct Capas { vec3 lisa, espejo, barniz; vec3 dif, f0, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo, albedo_barniz, mas_barniz, llano; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue; llano: parte del reflejo que se sortea como si fuera mate
+struct Capas { vec3 lisa, espejo, barniz; vec3 dif, f0, fd, mas; float a, ac, bz, pd, ps, pc, pt; Pelusa pelo; vec3 pasa; float ph, eta, albedo, albedo_barniz, mas_barniz, llano; };   // pasa: color de la luz que cruza una lámina; ph: con qué frecuencia se sigue; llano: parte del reflejo que se sortea como si fuera mate
 // `co` es el coseno de quien mira con la normal del reflejo y `cb`, con la del barniz
 Capas capas(Sup s, float co, float cb) {
   Capas c; c.lisa = vec3(0., 0., 1.); c.espejo = c.barniz = c.lisa; c.a = max(s.rug * s.rug, 1e-3); c.ac = max(s.barniz_rug * s.barniz_rug, 1e-3); c.bz = CON_BARNIZ ? s.barniz : 0.;
-  float r = (s.ior - 1.) / (s.ior + 1.); c.f0 = mix(vec3(r * r), s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) c.f0 = s.f0;
+  float r = (s.ior - 1.) / (s.ior + 1.); c.fd = vec3(r * r); c.f0 = mix(c.fd, s.base, s.metal); c.dif = s.base * (1. - s.metal); c.ph = 0.; if (CON_HOJA) { c.pasa = (s.marcas & M_HOJA_INDEPENDIENTE) != 0u ? s.hoja * s.radio : c.dif * s.hoja * s.radio; c.dif *= 1. - s.hoja; } if (CON_SUELO && s.f0.x >= 0.) { c.f0 = s.f0; c.fd = s.f0; }
   c.eta = 0.; c.albedo = 0.;
   // El reflejo cuenta también los rebotes entre microcaras (`mas`), que reparten la luz casi como algo mate. Sorteado solo con las
   // normales visibles, en un metal muy rugoso cada rebote pesa de 0 a 3, y en una sala de metal los pesos se multiplican. Con parte
@@ -115,6 +115,11 @@ Capas capas(Sup s, float co, float cb) {
       float media = media_ggx(s.rug);
       vec3 f = c.f0 + (1. - c.f0) / 21.;
       varias = f * media / (1. - f + f * media);
+      if (s.metal < 1. && !(CON_SUELO && s.f0.x >= 0.)) {
+        // Con metal a medias cuenta cada parte por separado: la del metal entero y la del dieléctrico entero.
+        vec3 fm = s.base + (1. - s.base) / 21., entero = fm * media / (1. - fm + fm * media);
+        varias = (s.metal * s.base * entero + (1. - s.metal) * c.fd * c.fd) / max(c.f0, vec3(1e-6));
+      }
     }
     c.mas = 1. + varias * fa / (1. - fa);
     ws = max(lum(schlick(c.f0, co)), 1e-3);
@@ -195,7 +200,9 @@ vec3 evalua_capas(Capas c, vec3 o, vec3 i, float sin_difuso, bool del_espejo, ou
   float lo = lam(oz, c.a), D = refleja ? D_ggx(nh, c.a) : 0.;
   float G2 = 1. / (1. + lo + lam(iz, c.a));
   // El reflejo usa la microcara. Al difuso le llega lo que deja pasar toda la capa.
-  vec3 capa = reflejo_base(c, oh);
+  // El difuso es la parte no metálica del material: el reflejo que le quita luz es el de un dieléctrico (`fd`), no el de
+  // la mezcla con el metal. Con metal a medias sale así la mezcla de un dieléctrico y un metal completos, como en Cycles.
+  vec3 capa = reflejo_base(c, oh), sobre = c.eta > 0. || (EXACTO && c.ps == 0.) ? capa : schlick(c.fd, oh);
   vec3 F = EXACTO && c.eta > 1. ? max(c.f0, vec3(fresnel(min(oh, 1.), c.eta))) : capa;
   float Fc = EXACTO && CON_BARNIZ ? c.albedo_barniz : 0., bar = 0.;
   if (barniza) {
@@ -214,7 +221,8 @@ vec3 evalua_capas(Capas c, vec3 o, vec3 i, float sin_difuso, bool del_espejo, ou
     // el brillo de otra dirección, no al rebote sorteado por el propio GGX.
     if (!del_espejo && dot(i, c.lisa) * dot(c.lisa, c.espejo) * iz < 0.) F = vec3(0.);
   }
-  vec3 f = vec3(bar) + (1. - Fc) * (F * c.mas * D * G2 / (4. * co) + c.dif * (1. - capa) * (1. - sin_difuso) * ci / PI);
+  // `precise`: el controlador redondea igual esta suma en cada variante del trazador, y la imagen no cambia al adaptarlo.
+  precise vec3 f = vec3(bar) + (1. - Fc) * (F * c.mas * D * G2 / (4. * co) + c.dif * (1. - sobre) * (1. - sin_difuso) * ci / PI);
   if (CON_TELA && c.pt > 0.) { float r = peina(c.pelo, o, i); f = f * c.pelo.resto + c.pelo.color * r; pdf += c.pt * r; }
   return f;
 }
