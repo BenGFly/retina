@@ -1,0 +1,15 @@
+namespace motor.cpu
+
+test "CPU: revelado lineal, exposición, viñeta y grano estable" {
+    let a = motor.Ajustes { ancho: 13, alto: 9 }
+    let v = motor.Revelado { contraste: -1.0, grano: 0.0, exposicion: 1.0, vineta: 1.0 }
+    let c = math.Vec3.splat(0.25)
+    let centro = revela(c, v, a, 6, 4)
+    assert (centro.x - 0.735357).abs() < 0.004
+    assert revela(c, v, a, 0, 0).x < centro.x
+    v.grano = 0.1
+    assert revela(c, v, a, 6, 4).x == revela(c, v, a, 6, 4).x
+    let normal = motor.Revelado {}
+    assert agx(math.Vec3.ZERO, normal).length_sq() == 0.0
+    assert agx(c, normal).x < agx(c.scale(2.0), normal).x
+}

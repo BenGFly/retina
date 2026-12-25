@@ -1,0 +1,150 @@
+// Las mismas unidades y convenciones de cielo.glsl y lamparas.glsl.
+// Aquí se toma una muestra de cada lámpara en cada rebote difuso.
+namespace motor.cpu
+
+priv const PI_LUZ: f32 = 3.14159265
+
+priv fn rgb9e5(c: u32) -> math.Vec3 {
+    let v = math.Vec3.new((c & 511).to_f32(), ((c >> 9) & 511).to_f32(), ((c >> 18) & 511).to_f32())
+    v.scale(std.f32.pow(2.0, (c >> 27).to_f32() - 24.0))
+}
+
+priv fn panorama(p: motor.Panorama, d: math.Vec3) -> math.Vec3 {
+    let u = std.f32.atan2(d.x, -d.z) / (2.0 * PI_LUZ) + 0.5 + p.desplazamiento
+    let v = std.f32.acos(std.num.clamp(d.y, -1.0, 1.0)) / PI_LUZ
+    // La longitud se repite, la latitud se sujeta al primer o último paralelo.
+    let w = p.ancho.to_u64()
+    let x = (u - std.f32.floor(u)) * p.ancho.to_f32() + 0.5
+    let y = std.num.clamp(v * p.alto.to_f32() - 0.5, 0.0, p.alto.to_f32() - 1.0)
+    let x0 = (x.to_u64() + w - 1) % w
+    let x1 = x.to_u64() % w
+    let y0 = y.to_u64() * w
+    let y1 = std.num.min(y.to_u64() + 1, p.alto.to_u64() - 1) * w
+    let a = rgb9e5(p.pixeles[y0 + x0]).lerp(rgb9e5(p.pixeles[y0 + x1]), x - std.f32.floor(x))
+    let b = rgb9e5(p.pixeles[y1 + x0]).lerp(rgb9e5(p.pixeles[y1 + x1]), x - std.f32.floor(x))
+    a.lerp(b, y - std.f32.floor(y))
+}
+
+@overflow(wrap)
+fn mezcla_cielo(x: u32) -> u32 {
+    let a = (x ^ (x >> 16)) * 0x7feb352d
+    let b = (a ^ (a >> 15)) * 0x846ca68b
+    b ^ (b >> 16)
+}
+
+fn unidad_cielo(x: u32) -> f32 { std.num.min(0.99999994, x.to_f32() * 2.3283064365386963e-10) }
+
+@overflow(wrap)
+fn valor_cielo(a: u32, b: u32) -> f32 {
+    unidad_cielo(mezcla_cielo(a ^ (b * 0x9e3779b9 + 0x7f4a7c15 + (a << 6) + (a >> 2))))
+}
+
+@overflow(wrap)
+priv fn estrellas(d: math.Vec3, intensidad: f32) -> math.Vec3 {
+    let q = d.scale(170.0)
+    let i = q.floor()
+    let s = mezcla_cielo((i.x.to_i32().to_u32() * 73856093) ^ (i.y.to_i32().to_u32() * 19349663) ^ (i.z.to_i32().to_u32() * 83492791))
+    if unidad_cielo(s) <= 0.985 { return math.Vec3.ZERO }
+    let delta = math.Vec3.new(valor_cielo(s, 1), valor_cielo(s, 2), valor_cielo(s, 3))
+    let f = q.sub(i).sub(math.Vec3.splat(0.25)).sub(delta.scale(0.5))
+    let m = valor_cielo(s, 4)
+    let t = std.num.max(0.0, 1.0 - f.length() / 0.13)
+    let color = math.Vec3.new(1.0, 0.8, 0.6).lerp(math.Vec3.new(0.7, 0.85, 1.0), valor_cielo(s, 5))
+    color.scale(intensidad * m * m * m * t * t * (3.0 - 2.0 * t) * std.num.min(1.0, d.y * 5.0))
+}
+
+fn ambiente(e: motor.Escena, d: math.Vec3) -> math.Vec3 {
+    let p = e.panorama
+    if p.ancho > 0 && p.alto > 0 && p.pixeles.len() >= p.ancho.to_u64() * p.alto.to_u64() {
+        return panorama(p, d)
+    }
+    let c = e.cielo
+    if d.y <= 0.0 { return c.horizonte.lerp(c.suelo, std.num.min(1.0, -d.y * 6.0)) }
+    let l = c.horizonte.lerp(c.cenit, std.f32.pow(d.y, c.curva))
+    if c.estrellas > 0.0 { l.add(estrellas(d, c.estrellas)) } else { l }
+}
+
+fn disco_sol(c: motor.Cielo, d: math.Vec3, reflejo: bool) -> math.Vec3 {
+    let radio = if reflejo { std.num.min(c.radio_sol * c.sol_en_cristal, 90.0) } else { c.radio_sol }
+    let limite = std.f32.cos(radio * 0.017453292)
+    if limite >= 1.0 || d.dot(c.sol.normalize_or_zero()) <= limite { return math.Vec3.ZERO }
+    c.luz_sol.scale(1.0 / (2.0 * PI_LUZ * (1.0 - limite)))
+}
+
+fn apertura(l: motor.Lampara, d: math.Vec3, d2: f32) -> f32 {
+    let a = 1.0f32
+    if l.alcance > 0.0 {
+        let q = d2 / (l.alcance * l.alcance)
+        a = std.num.max(0.0, 1.0 - q * q)
+    }
+    if l.tipo == .Foco {
+        let c = -l.direccion.normalize_or_zero().dot(d) - l.borde
+        let t = std.num.clamp(c / std.num.max(l.transicion.abs(), 1.0e-8), 0.0, 1.0)
+        a = a * t * t
+        if l.suave { a = a * (3.0 - 2.0 * t) }
+    }
+    a
+}
+
+priv fn ancho_cono(s2: f32) -> f32 {
+    s2 / (1.0 + std.f32.sqrt(std.num.max(0.0, 1.0 - s2)))
+}
+
+priv fn cono_luz(eje: math.Vec3, ancho: f32, mut s: u32) -> math.Vec3 {
+    if ancho <= 0.0 { return eje }
+    let t = azar(mut s) * ancho
+    let r = std.f32.sqrt(std.num.max(0.0, t * (2.0 - t)))
+    let a = 2.0 * PI_LUZ * azar(mut s)
+    let x = motor.lado_camara(eje)
+    eje.scale(1.0 - t).add(x.scale(r * std.f32.cos(a))).add(eje.cross(x).scale(r * std.f32.sin(a)))
+}
+
+fn lamparas(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s: u32) -> math.Vec3 {
+    let l = math.Vec3.ZERO
+    if motor.luminancia(e.cielo.luz_sol) > 0.0 {
+        let ancho = 1.0 - std.f32.cos(e.cielo.radio_sol * 0.017453292)
+        let d = cono_luz(e.cielo.sol.normalize_or_zero(), ancho, mut s)
+        l = directa(b, e, o, n, d, e.cielo.luz_sol, LEJOS)
+    }
+    for f in e.lamparas {
+        let eje = f.direccion.normalize_or_zero()
+        if f.tipo == .Sol {
+            let seno = std.f32.sin(f.radio)
+            let ancho = ancho_cono(seno * seno)
+            let d = cono_luz(eje.neg(), ancho, mut s)
+            l = l.add(directa(b, e, o, n, d, f.luz.scale(2.0 / (2.0 - ancho)), LEJOS))
+            continue
+        }
+        let q = f.posicion.sub(o)
+        if f.tipo == .Rectangulo || f.tipo == .Elipse {
+            if f.u.cross(f.v).length_sq() == 0.0 { continue }
+            let a = if f.tipo == .Elipse { disco(mut s).scale(0.5) } else { math.Vec2.new(azar(mut s) - 0.5, azar(mut s) - 0.5) }
+            q = q.add(f.u.scale(a.x)).add(f.v.scale(a.y))
+            let t = q.length()
+            if t <= EPS { continue }
+            let d = q.scale(1.0 / t)
+            let c = -eje.dot(d)
+            if c > 0.0 { l = l.add(directa(b, e, o, n, d, f.luz.scale(c / (PI_LUZ * t * t)), t - EPS)) }
+            continue
+        }
+        let d2 = q.length_sq()
+        let r2 = f.radio * f.radio
+        let t = std.f32.sqrt(d2)
+        let d = q.normalize_or_zero()
+        let factor = 1.0 / std.num.max(1.0e-20, d2)
+        if r2 > 0.0 {
+            let ancho = if d2 <= r2 { 2.0 } else { ancho_cono(r2 / d2) }
+            d = cono_luz(if d2 <= r2 { math.Vec3.Z } else { d }, ancho, mut s)
+            let proy = q.dot(d)
+            let det = r2 - q.sub(d.scale(proy)).length_sq()
+            if det < 0.0 { continue }
+            let raiz = std.f32.sqrt(det)
+            t = if proy > raiz { proy - raiz } else { proy + raiz }
+            factor = 2.0 * ancho / r2
+        }
+        if t > EPS {
+            l = l.add(directa(b, e, o, n, d, f.luz.scale(factor * apertura(f, d, d2)), t - EPS))
+        }
+    }
+    l
+}

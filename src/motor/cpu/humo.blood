@@ -1,0 +1,119 @@
+// Seguimiento delta en cada volumen. Con solapes gana el primer choque
+// de todos los procesos independientes, incluso si el ojo empieza dentro.
+namespace motor.cpu
+
+priv fn curva_humo(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+
+@overflow(wrap)
+priv fn perlin_humo(p: math.Vec3) -> f32 {
+    let i = p.floor()
+    let f = p.sub(i)
+    let w = math.Vec3.new(curva_humo(f.x), curva_humo(f.y), curva_humo(f.z))
+    let inicio = i.x.to_i32().to_u32() * 0x8da6b343 + i.y.to_i32().to_u32() * 0xd8163841 + i.z.to_i32().to_u32() * 0xcb1ab31f
+    let suma = 0.0f32
+    for k in 0u32..8u32 {
+        let x = k & 1
+        let y = (k >> 1) & 1
+        let z = k >> 2
+        let a = inicio + x * 0x8da6b343 + y * 0xd8163841 + z * 0xcb1ab31f
+        let b = (a ^ (a >> 15)) * 0x2c1b3c6d
+        let h = ((b ^ (b >> 12)) * 0x297a2d39) >> 28
+        let q = f.sub(math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32()))
+        let u = if h < 8 { q.x } else { q.y }
+        let v = if h < 4 { q.y } else if (h & 13) == 12 { q.x } else { q.z }
+        let valor = (if (h & 1) == 0 { u } else { -u }) + (if (h & 2) == 0 { v } else { -v })
+        let wx = if x == 0 { 1.0 - w.x } else { w.x }
+        let wy = if y == 0 { 1.0 - w.y } else { w.y }
+        let wz = if z == 0 { 1.0 - w.z } else { w.z }
+        suma += valor * wx * wy * wz
+    }
+    0.982 * suma
+}
+
+priv fn suaviza_humo(x: f32, a: f32, b: f32) -> f32 {
+    if a == b { return if x < a { 0.0 } else { 1.0 } }
+    let t = std.num.clamp((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn remolinos(h: motor.Humo, x: math.Vec3) -> f32 {
+    if h.escala <= 0.0 { return 1.0 }
+    let p = x.add(h.deriva).scale(h.escala)
+    let w = h.tiempo * h.escala
+    let salto = math.Vec3.new(37.27, 91.73, 53.91)
+    let valor = 0.0f32
+    let suma = 0.0f32
+    let peso = 1.0f32
+    for _ in 0..6 {
+        let j = std.f32.floor(w)
+        let a = perlin_humo(p.add(salto.scale(j)))
+        let b = perlin_humo(p.add(salto.scale(j + 1.0)))
+        valor += peso * (a + (b - a) * curva_humo(w - j))
+        suma += peso
+        peso = peso * 0.6
+        p = p.scale(2.0)
+        w = w * 2.0
+    }
+    suaviza_humo(0.5 * valor / suma + 0.5, h.umbral.x, h.umbral.y)
+}
+
+fn contorno(h: motor.Humo, x: math.Vec3) -> f32 {
+    if h.forma == .Caja { return 1.0 }
+    let b = x.div(h.medio)
+    if h.forma == .Bola { return suaviza_humo(b.length(), 1.0, 0.4) }
+    if h.ancho <= 0.0 || h.alto <= 0.0 || h.estira.x == 0.0 || h.estira.y == 0.0 { return 0.0 }
+    let plano = math.Vec2.new(x.x / h.estira.x, x.z / h.estira.y)
+    let r = (plano.length() - h.radio) / h.ancho
+    let z = std.num.max(0.0, x.y + h.medio.y) / h.alto
+    let borde = suaviza_humo(b.x.abs(), 1.0, 0.8) * suaviza_humo(b.z.abs(), 1.0, 0.8)
+    std.f32.exp(-r * r - std.f32.pow(z, 1.5)) * borde * suaviza_humo(b.y, 1.0, 0.5)
+}
+
+priv fn tramo_humo(o: f32, d: f32, bajo: f32, alto: f32, mut inicio: f32, mut fin: f32) -> bool {
+    if d == 0.0 { return o >= bajo && o <= alto }
+    let a = (bajo - o) / d
+    let b = (alto - o) / d
+    inicio = std.num.max(inicio, std.num.min(a, b))
+    fin = std.num.min(fin, std.num.max(a, b))
+    inicio < fin
+}
+
+fn humo(e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> (f32, math.Vec3, math.Vec3) {
+    let t = fin
+    let color = math.Vec3.ZERO
+    let g = 0.0f32
+    for h in e.humos {
+        let m = h.medio
+        if h.densidad <= 0.0 || m.x <= 0.0 || m.y <= 0.0 || m.z <= 0.0 { continue }
+        let o = r.o.sub(h.centro)
+        let a = 0.0f32
+        let b = t
+        let techo = if h.forma == .Anillo { std.num.min(m.y, 3.7 * h.alto - m.y) } else { m.y }
+        if !tramo_humo(o.x, r.d.x, -m.x, m.x, mut a, mut b) { continue }
+        if !tramo_humo(o.y, r.d.y, -m.y, techo, mut a, mut b) { continue }
+        if !tramo_humo(o.z, r.d.z, -m.z, m.z, mut a, mut b) { continue }
+        for _ in 0..4096 {
+            a -= std.f32.log1p(-azar(mut s)) / h.densidad
+            if a >= b { break }
+            let x = o.add(r.d.scale(a))
+            let c = contorno(h, x)
+            let u = azar(mut s)
+            if u < c && u < c * remolinos(h, x) {
+                t = a
+                color = h.color
+                g = std.num.clamp(h.adelante, -0.99999, 0.99999)
+                break
+            }
+        }
+    }
+    if t >= fin { return (fin, color, r.d) }
+    // Muestreo de la fase de Henyey y Greenstein.
+    let u = azar(mut s)
+    let k = (1.0 - g * g) / (1.0 - g + 2.0 * g * u)
+    let c = if g.abs() < 0.001 { 1.0 - 2.0 * u } else { std.num.clamp((1.0 + g * g - k * k) / (2.0 * g), -1.0, 1.0) }
+    let radio = std.f32.sqrt(1.0 - c * c)
+    let ang = 6.283185307 * azar(mut s)
+    let lado = motor.lado_camara(r.d)
+    let d = r.d.scale(c).add(lado.scale(radio * std.f32.cos(ang))).add(r.d.cross(lado).scale(radio * std.f32.sin(ang)))
+    (t, color, d)
+}

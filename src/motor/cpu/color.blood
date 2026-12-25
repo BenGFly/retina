@@ -1,0 +1,78 @@
+// Mismo ajuste de AgX, viñeta y grano que el paso final de revelado.comp.
+// Las matrices del programa de la gráfica se escriben por columnas.
+namespace motor.cpu
+
+priv fn matiz(c: math.Vec3) -> f32 {
+    let alto = std.num.max(c.x, std.num.max(c.y, c.z))
+    let bajo = std.num.min(c.x, std.num.min(c.y, c.z))
+    let d = std.num.max(alto - bajo, 1.0e-12)
+    if alto == c.x { return ((c.y - c.z) / d) / 6.0 }
+    if alto == c.y { return ((c.z - c.x) / d + 2.0) / 6.0 }
+    ((c.x - c.y) / d + 4.0) / 6.0
+}
+
+priv fn log_agx(x: f32) -> f32 { std.f32.log2(std.num.max(x, 1.0e-10)) + 12.47393 }
+priv fn exp_agx(x: f32) -> f32 { std.f32.exp2(std.num.clamp(x, -1.0, 1.0) * 25.0 - 12.47393) }
+
+priv fn curva_agx(x: f32) -> f32 {
+    let v = std.num.clamp(log_agx(x) / 16.5, 0.0, 1.0)
+    let x2 = v * v
+    let x4 = x2 * x2
+    let q = 28.02145 * x4 * x2 - 76.57516 * x4 * v + 69.58227 * x4 - 19.49572 * x2 * v - 3.269171 * x2 + 2.717676 * v - 0.3377985
+    std.f32.pow(std.num.max(q, 0.0), 2.4829)
+}
+
+priv fn rueda(h: f32) -> f32 {
+    std.num.clamp(((h - std.f32.floor(h)) * 6.0 - 3.0).abs() - 1.0, 0.0, 1.0)
+}
+
+fn agx(c: math.Vec3, v: motor.Revelado) -> math.Vec3 {
+    let uno = math.Vec3.splat(1.0)
+    if v.contraste < 0.0 { return c.clamp(math.Vec3.ZERO, uno) }
+    let log = math.Vec3.new(
+        log_agx(0.544815 * c.x + 0.373787 * c.y + 0.0813978 * c.z),
+        log_agx(0.140417 * c.x + 0.754138 * c.y + 0.105445 * c.z),
+        log_agx(0.0888104 * c.x + 0.178872 * c.y + 0.732318 * c.z))
+    let gris = math.Vec3.splat(0.4)
+    let contraste = gris.lerp(log.scale(1.0 / 25.0), v.contraste)
+    let sat = math.Vec3.splat(motor.luminancia(contraste)).lerp(contraste, v.saturacion)
+    let p = math.Vec3.new(exp_agx(sat.x), exp_agx(sat.y), exp_agx(sat.z))
+    let q = math.Vec3.new(
+        1.32875 * p.x - 0.0965033 * p.y + 0.0571391 * p.z,
+        -0.0629764 * p.x + 1.34844 * p.y + 0.0172132 * p.z,
+        -0.0249284 * p.x - 0.000788765 * p.y + 1.32642 * p.z).max(math.Vec3.splat(1.0e-10))
+    let r = math.Vec3.new(curva_agx(q.x), curva_agx(q.y), curva_agx(q.z))
+    let h = matiz(r)
+    let delta = matiz(q) - h + 0.5
+    h += 0.5766 * (delta - std.f32.floor(delta) - 0.5)
+    let alto = std.num.max(r.x, std.num.max(r.y, r.z))
+    let bajo = std.num.min(r.x, std.num.min(r.y, r.z))
+    let t = math.Vec3.new(rueda(h + 1.0), rueda(h + 2.0 / 3.0), rueda(h + 1.0 / 3.0)).scale(alto - bajo).add(math.Vec3.splat(bajo))
+    math.Vec3.new(
+        6.14571 * t.x - 2.24889 * t.y - 0.705737 * t.z,
+        -0.770812 * t.x + 4.00619 * t.y - 0.0736548 * t.z,
+        -0.496903 * t.x - 0.766771 * t.y + 4.4288 * t.z).clamp(math.Vec3.ZERO, uno)
+}
+
+priv fn salida_srgb(c: f32) -> f32 {
+    if c <= 0.0031308 { 12.92 * c } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+}
+
+@overflow(wrap)
+priv fn mezcla_grano(a: u32, b: u32) -> u32 {
+    mezcla_cielo(a ^ (b * 0x9e3779b9 + 0x7f4a7c15 + (a << 6) + (a >> 2)))
+}
+
+fn revela(c: math.Vec3, v: motor.Revelado, a: motor.Ajustes, i: u32, j: u32) -> math.Vec3 {
+    let x = (i.to_f32() + 0.5 - a.ancho.to_f32() * 0.5) / a.alto.to_f32()
+    let y = (j.to_f32() + 0.5) / a.alto.to_f32() - 0.5
+    let q = 1.0 / (1.0 + x * x + y * y)
+    let brillo = std.f32.exp2(v.exposicion) * (1.0 + (q * q - 1.0) * v.vineta) * v.fundido
+    let t = agx(c.min(math.Vec3.splat(1.0e6)).mul(v.tinte).scale(brillo), v)
+    let color = math.Vec3.new(salida_srgb(t.x), salida_srgb(t.y), salida_srgb(t.z))
+    let s = mezcla_grano(mezcla_grano(i, j), a.semilla)
+    let g = unidad_cielo(s) + valor_cielo(s, 7) - 1.0
+    let l = motor.luminancia(color)
+    let ruido = g * (v.grano * (0.35 + 2.0 * l * (1.0 - l)) + 1.0 / 255.0)
+    color.add(math.Vec3.splat(ruido)).clamp(math.Vec3.ZERO, math.Vec3.splat(1.0))
+}

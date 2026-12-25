@@ -1,0 +1,26 @@
+namespace motor.cpu
+
+test "CPU: humo homogéneo, profundidad óptica y rebote normalizado" {
+    let e = motor.Escena.nueva()
+    let h = motor.Humo { centro: math.Vec3.ZERO, medio: math.Vec3.splat(1.0), densidad: 0.5, color: math.Vec3.Y }
+    e.humos.push(h)
+    let r = Rayo { o: math.Vec3.Z.scale(2.0), d: math.Vec3.Z.neg(), uso: .Camara }
+    let s = 29u32
+    let (limite, _, _) = humo(e, r, 0.9, mut s)
+    assert limite == 0.9
+    let pasan = 0u32
+    for _ in 0..4096 {
+        let (t, color, d) = humo(e, r, 4.0, mut s)
+        if t == 4.0 { pasan += 1; continue }
+        assert t >= 1.0 && t <= 3.0 && color.y == 1.0
+        assert (d.length() - 1.0).abs() < 0.00001
+    }
+    assert (pasan.to_f32() / 4096.0 - std.f32.exp(-1.0)).abs() < 0.04
+    h.forma = .Bola
+    assert contorno(h, math.Vec3.ZERO) == 1.0 && contorno(h, math.Vec3.X) == 0.0
+    h.forma = .Anillo
+    h.radio = 0.5
+    h.alto = 0.2
+    h.ancho = 0.1
+    assert contorno(h, math.Vec3.new(0.5, -1.0, 0.0)) == 1.0
+}

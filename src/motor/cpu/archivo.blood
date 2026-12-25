@@ -20,3 +20,23 @@ needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, im
     std.sys.Stdio.write_out("CPU ${w}x${a.alto}, $m muestras, $hilos hilos, SIMD=$vectorial, $us us\n")?
     0
 }
+
+/// Un fotograma de un corto con su obturador y su relación de aspecto.
+pub fn corto(mut e: motor.Escena, args: Vec<str>, ultimo: u64, pose: (f32, mut motor.Escena) -> ()) -> u8
+needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let f = if args.len() > 1 { std.num.parse_u64(args[1]) ?? (ultimo + 1) } else { ultimo + 1 }
+    let ancho = if args.len() > 3 { std.num.parse_u32(args[3]) ?? 0 } else { 320u32 }
+    let trozos = if args.len() > 4 { std.num.parse_u32(args[4]) ?? 0 } else { 1u32 }
+    let muestras = if args.len() > 5 { std.num.parse_u32(args[5]) ?? 0 } else { 2u32 }
+    if args.len() < 3 || args.len() > 6 || f > ultimo || ancho < 6 || ancho > 8192 || trozos == 0 || muestras == 0 {
+        std.sys.Stdio.eprintln("Uso: --cpu fotograma imagen.png [ancho] [instantes] [muestras]")
+        return 2
+    }
+    let a = motor.Ajustes { ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos, muestras }
+    let inicio = std.perf.now_ns()
+    let rgba = animado(mut e, a, Opciones {}, f.to_u32(), pose)
+    let ms = (std.perf.now_ns() - inicio) / 1000000
+    std.sys.Fs.write(args[2], motor.png.codifica_rgb(a.ancho, a.alto, rgba.view_of())?)?
+    std.sys.Stdio.write_out("CPU $f ${ancho}x${a.alto}, $ms ms\n")?
+    0
+}

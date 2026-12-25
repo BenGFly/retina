@@ -1,0 +1,7 @@
+// Compartir con la exportación GLB la evaluación de formas y huesos de piel.comp.
+namespace motor
+
+/// Posición y normal de un vértice en el espacio del objeto, tras aplicar la pose.
+pub fn Malla.vertice_en_pose(m: Malla, o: Objeto, i: u64) -> (math.Vec3, math.Vec3) {
+    vertice_glb(m, o, i)
+}

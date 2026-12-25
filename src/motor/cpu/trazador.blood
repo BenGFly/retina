@@ -27,12 +27,34 @@ fn difusa(n: math.Vec3, mut s: u32) -> math.Vec3 {
     x.scale(p.x).add(n.cross(x).scale(p.y)).add(n.scale(z))
 }
 
-fn directa(b: Arbol, o: math.Vec3, n: math.Vec3, d: math.Vec3, luz: math.Vec3, fin: f32) -> math.Vec3 {
+fn cobertura(m: motor.Material) -> f32 {
+    if m.alfa == .Recorte { return if m.opacidad >= m.corte { 1.0 } else { 0.0 } }
+    std.f32.clamp(m.opacidad, 0.0, 1.0)
+}
+
+fn directa(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, d: math.Vec3, luz: math.Vec3, fin: f32) -> math.Vec3 {
     let coseno = n.dot(d)
     if coseno <= 0.0 || motor.luminancia(luz) <= 0.0 { return math.Vec3.ZERO }
-    let h = busca(b, Rayo { o, d, uso: .Sombra }, fin)
-    if h.t < fin { return math.Vec3.ZERO }
-    luz.scale(coseno / 3.14159265)
+    let r = Rayo { o, d, uso: .Sombra }
+    let restante = fin
+    let paso = math.Vec3.splat(1.0)
+    for _ in 0..64 {
+        let h = busca(b, r, restante)
+        if h.t >= restante { return luz.mul(paso).scale(coseno / 3.14159265) }
+        let m = e.materiales[b.caras[h.cara].material]
+        if !m.sin_sombra && !m.llama {
+            if !m.usa_alfa() && !m.fino { return math.Vec3.ZERO }
+            let p = r.o.add(d.scale(h.t))
+            let (_, uv) = superficie(b, h, p)
+            let mat = patrones(b, b.caras[h.cara], p, evalua(e, m, uv, p))
+            let filtro = if mat.fino { mat.base.scale(mat.cristal) } else { math.Vec3.ZERO }
+            paso = paso.mul(math.Vec3.splat(1.0).lerp(filtro, cobertura(mat)))
+            if motor.luminancia(paso) <= 0.0 { return math.Vec3.ZERO }
+        }
+        r.o = r.o.add(d.scale(h.t + EPS))
+        restante -= h.t + EPS
+    }
+    math.Vec3.ZERO
 }
 
 // Una muestra uniforme sobre el área total emisora. El coseno de salida
@@ -54,24 +76,27 @@ fn emision_directa(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s:
     if distancia <= EPS { return math.Vec3.ZERO }
     let d = delta.scale(1.0 / distancia)
     let factor = b.area * t.normal.dot(d).abs() / (distancia * distancia)
-    directa(b, o, n, d, e.materiales[t.material].emision.scale(factor), distancia - EPS)
+    let h = Choque { cara: b.emisores[i].cara, t: distancia }
+    let p = o.add(delta)
+    let (_, uv) = superficie(b, h, p)
+    let m = patrones(b, t, p, evalua(e, e.materiales[t.material], uv, p))
+    directa(b, e, o, n, d, m.emision.scale(factor * cobertura(m)), distancia - EPS)
 }
 
 fn ilumina(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s: u32) -> math.Vec3 {
-    let l = directa(b, o, n, e.cielo.sol.normalize_or_zero(), e.cielo.luz_sol, LEJOS)
+    let l = lamparas(b, e, o, n, mut s)
     if b.area > 0.0 { l = l.add(emision_directa(b, e, o, n, mut s)) }
-    for f in e.lamparas {
-        if f.tipo == .Sol {
-            l = l.add(directa(b, o, n, f.direccion.neg().normalize_or_zero(), f.luz, LEJOS))
-        } else if f.tipo == .Punto {
-            let v = f.posicion.sub(o)
-            let d = v.length()
-            if d > EPS && (f.alcance <= 0.0 || d < f.alcance) {
-                l = l.add(directa(b, o, n, v.scale(1.0 / d), f.luz.scale(1.0 / (d * d)), d - EPS))
-            }
-        }
-    }
     l
+}
+
+// Distribución de pendientes GGX para el semivector especular.
+fn microfaceta(n: math.Vec3, rugosidad: f32, mut s: u32) -> math.Vec3 {
+    if rugosidad <= 0.001 { return n }
+    let u = azar(mut s)
+    let pendiente = rugosidad * rugosidad * std.f32.sqrt(u / (1.0 - u))
+    let angulo = azar(mut s) * 6.283185307
+    let x = motor.lado_camara(n)
+    n.add(x.scale(pendiente * std.f32.cos(angulo))).add(n.cross(x).scale(pendiente * std.f32.sin(angulo))).normalize_or_zero()
 }
 
 fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, rebotes: u32, mut s: u32) -> math.Vec3 {
@@ -79,60 +104,97 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, rebotes: u32, mut s: u32) ->
     let desde_difusa = false
     let luz = math.Vec3.ZERO
     let peso = math.Vec3.splat(1.0)
-    for paso in 0..(rebotes.to_u64() + 1) {
+    let paso = 0u64
+    let capas = 0u64
+    while paso <= rebotes.to_u64() && capas < 64 {
         let h = busca(b, r, LEJOS)
+        let (distancia, albedo, direccion) = humo(e, r, h.t, mut s)
+        if e.bruma.densidad > 0.0 {
+            let f = std.f32.exp(-e.bruma.densidad * distancia)
+            luz = luz.add(peso.mul(e.bruma.color).scale(1.0 - f))
+            peso = peso.scale(f)
+        }
+        if distancia < h.t {
+            peso = peso.mul(albedo)
+            r = Rayo { o: r.o.add(r.d.scale(distancia)), d: direccion, uso: .Rebote }
+            desde_difusa = false
+            paso += 1
+            continue
+        }
         if h.t == LEJOS {
-            let c = e.cielo
-            let polo = if r.d.y > 0.0 { c.cenit } else { c.suelo }
-            let cielo = c.horizonte.lerp(polo, std.f32.pow(r.d.y.abs(), c.curva))
+            let cielo = ambiente(e, r.d)
+            if !desde_difusa { cielo = cielo.add(disco_sol(e.cielo, r.d, paso > 0)) }
             return luz.add(peso.mul(cielo))
         }
         let t = b.caras[h.cara]
-        let m = e.materiales[t.material]
-        let entra = r.d.dot(t.normal) < 0.0
-        let n = if entra { t.normal } else { t.normal.neg() }
         let p = r.o.add(r.d.scale(h.t))
-        let o = p.add(n.scale(EPS))
-        // Tras Lambert ya se contó esta conexión al muestrear el emisor.
-        if !desde_difusa { luz = luz.add(peso.mul(m.emision)) }
+        let (suave, uv) = superficie(b, h, p)
+        let m = patrones(b, t, p, evalua(e, e.materiales[t.material], uv, p))
+        if (desde_difusa && m.sin_sombra) || (m.usa_alfa() && azar(mut s) >= cobertura(m)) {
+            r.o = p.add(r.d.scale(EPS))
+            capas += 1
+            continue
+        }
+        let entra = r.d.dot(t.normal) < 0.0
+        let g = if entra { t.normal } else { t.normal.neg() }
+        suave = normal_mapa(b, e, t, m, uv, suave)
+        let n = if entra { suave } else { suave.neg() }
+        if n.dot(r.d) >= 0.0 { n = g }
+        let o = p.add(g.scale(EPS))
+        if !desde_difusa || m.adorno || m.farol {
+            luz = luz.add(peso.mul(m.emision).scale(if paso == 0 { m.a_la_vista } else { 1.0 }))
+        }
+        if m.llama {
+            r.o = p.add(r.d.scale(EPS))
+            capas += 1
+            continue
+        }
         desde_difusa = false
-        let reflejo = r.d.sub(n.scale(2.0 * r.d.dot(n)))
-        // Mezcla estocástica de vidrio ideal, espejo coloreado y Lambert.
-        let d = reflejo
-        if azar(mut s) < m.cristal {
-            let ior = std.num.max(m.ior, 1.0)
-            let eta = if entra { 1.0 / ior } else { ior }
-            let coseno = -r.d.dot(n)
-            let k = 1.0 - eta * eta * (1.0 - coseno * coseno)
-            let a = (ior - 1.0) / (ior + 1.0)
-            let fresnel = a * a + (1.0 - a * a) * std.f32.pow(1.0 - coseno, 5.0)
-            if k > 0.0 && azar(mut s) >= fresnel {
-                d = r.d.scale(eta).add(n.scale(eta * coseno - std.f32.sqrt(k)))
-                o = p.sub(n.scale(EPS))
-                if entra { peso = peso.mul(m.base) }
+        let barniz = m.barniz > 0.0 && azar(mut s) < m.barniz * (0.04 + 0.96 * std.f32.pow(1.0 + n.dot(r.d), 5.0))
+        let vidrio = !barniz && azar(mut s) < m.cristal
+        let metal = !barniz && !vidrio && azar(mut s) < m.metal
+        let d = n
+        if vidrio || metal || barniz {
+            let facet = microfaceta(n, if barniz { m.barniz_rugosidad } else { m.rugosidad }, mut s)
+            if facet.dot(r.d) >= 0.0 { facet = g }
+            d = r.d.sub(facet.scale(2.0 * r.d.dot(facet)))
+            if d.dot(g) <= 0.0 { d = r.d.sub(g.scale(2.0 * r.d.dot(g))) }
+            if metal { peso = peso.mul(m.base) }
+            if vidrio {
+                let ior = std.num.max(m.ior, 1.0)
+                let eta = if entra { 1.0 / ior } else { ior }
+                let coseno = -r.d.dot(facet)
+                let k = 1.0 - eta * eta * (1.0 - coseno * coseno)
+                let a = (ior - 1.0) / (ior + 1.0)
+                let fresnel = a * a + (1.0 - a * a) * std.f32.pow(1.0 - coseno, 5.0)
+                if k > 0.0 && azar(mut s) >= fresnel {
+                    let refractado = if m.fino { r.d } else { r.d.scale(eta).add(facet.scale(eta * coseno - std.f32.sqrt(k))) }
+                    if refractado.dot(g) < 0.0 {
+                        d = refractado
+                        o = p.sub(g.scale(EPS))
+                        if entra || m.fino { peso = peso.mul(m.base) }
+                    }
+                }
             }
         } else {
-            peso = peso.mul(m.base)
-            if azar(mut s) >= m.metal {
-                luz = luz.add(peso.mul(ilumina(b, e, o, n, mut s)))
-                desde_difusa = true
-                d = difusa(n, mut s)
-            }
+            if m.hoja > 0.0 && azar(mut s) < m.hoja {
+                n = n.neg()
+                o = p.sub(g.scale(EPS))
+                peso = peso.mul(if m.hoja_independiente { m.hoja_color } else { m.base.mul(m.hoja_color) })
+            } else { peso = peso.mul(m.base) }
+            luz = luz.add(peso.mul(ilumina(b, e, o, n, mut s)))
+            desde_difusa = true
+            d = difusa(n, mut s)
+            if d.dot(g) * n.dot(g) <= 0.0 { break }
         }
-        if paso == rebotes.to_u64() || motor.luminancia(peso) <= 0.0 { break }
+        paso += 1
+        if paso > rebotes.to_u64() || motor.luminancia(peso) <= 0.0 { break }
         r = Rayo { o, d: d.normalize_or_zero(), uso: .Rebote }
     }
     luz
 }
 
-fn canal(x: f32) -> u8 {
-    let v = std.num.max(0.0, x)
-    let y = v / (1.0 + v)
-    let srgb = if y <= 0.0031308 { 12.92 * y } else { 1.055 * std.f32.pow(y, 1.0 / 2.4) - 0.055 }
-    (255.0 * srgb + 0.5).to_u32_sat().to_u8()
-}
-
-fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64) -> Vec<u8> {
+fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64) -> Vec<math.Vec3> {
     let c = e.camara
     let frente = c.mira.sub(c.ojo).normalize_or_zero()
     let lado = motor.lado_camara(frente)
@@ -143,8 +205,7 @@ fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64) -> Vec
     let y = alto.scale(cg).sub(lado.scale(sg))
     let foco = if c.foco > 0.0 { c.foco } else { c.mira.distance(c.ojo) }
     let escala = std.f32.tan(c.fov * 0.008726646) / a.alto.to_f32()
-    let ganancia = std.f32.pow(2.0, e.revelado.exposicion) * e.revelado.fundido / a.muestras.to_f32()
-    let rgb: Vec<u8> = []
+    let rgb: Vec<math.Vec3> = []
     let j = k
     while j < a.alto.to_u64() {
         for i in 0..a.ancho {
@@ -166,28 +227,44 @@ fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64) -> Vec
                 let r = Rayo { o, d: d.normalize_or_zero(), uso: .Camara }
                 suma = suma.add(camino(b, e, r, a.rebotes, mut s))
             }
-            let color = suma.mul(e.revelado.tinte).scale(ganancia)
-            rgb.push(canal(color.x))
-            rgb.push(canal(color.y))
-            rgb.push(canal(color.z))
-            rgb.push(255)
+            rgb.push(suma.scale(1.0 / a.muestras.to_f32()))
         }
         j += hilos
     }
     rgb
 }
 
-/// RGBA8 por filas. Como en Render, la escena debe tener índices válidos.
-pub fn fotograma(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<u8> needs { std.tasks.Tasks } {
-    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 { return [] }
+fn lineal(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
     let b = prepara(e, opciones.vectorial)
     let hilos = std.num.max(1u64, std.num.min(opciones.hilos, a.alto.to_u64()))
-    let partes = std.tasks.run_workers(hilos, |k: u64| -> Vec<u8> { filas(b, e, a, k, hilos) })
-    let rgb: Vec<u8> = []
-    let paso = a.ancho.to_u64() * 4
+    let partes = std.tasks.run_workers(hilos, |k: u64| -> Vec<math.Vec3> { filas(b, e, a, k, hilos) })
+    let w = a.ancho.to_u64()
+    let rgb: Vec<math.Vec3> = Vec.with_capacity(w * a.alto.to_u64())
     for y in 0..a.alto.to_u64() {
-        let i = (y / hilos) * paso
-        rgb.push_bytes(partes[y % hilos].view_of()[i..(i + paso)])
+        let i = (y / hilos) * w
+        for x in 0..w { rgb.push(partes[y % hilos][i + x]) }
     }
     rgb
+}
+
+/// Una pose, con la misma salida RGBA8 que Render.
+pub fn fotograma(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<u8> needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 { return [] }
+    let plano = lineal(e, a, opciones)
+    termina(plano, e.revelado, a)
+}
+
+/// Reconstruye el BVH en cada instante. Promedia en luz lineal antes de revelar.
+pub fn animado(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, pose: (f32, mut motor.Escena) -> ()) -> Vec<u8>
+needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 || a.trozos == 0 || a.fps <= 0.0 { return [] }
+    let suma: Vec<math.Vec3> = Vec.filled(a.ancho.to_u64() * a.alto.to_u64(), math.Vec3.ZERO)
+    for k in 0..a.trozos {
+        let t = (n.to_f32() + (k.to_f32() + 0.5) / a.trozos.to_f32() * a.obturador) / a.fps
+        pose(t, mut e)
+        let semilla = a.semilla ^ k.wrapping_mul(0x85ebca6b) ^ (if a.semilla_fija { 0u32 } else { n.wrapping_mul(0xc2b2ae35) })
+        let plano = lineal(e, motor.Ajustes { semilla, ..a }, opciones)
+        for i in 0..suma.len() { suma[i] = suma[i].add(plano[i].scale(1.0 / a.trozos.to_f32())) }
+    }
+    termina(suma, e.revelado, motor.Ajustes { semilla: n, ..a })
 }

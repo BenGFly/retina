@@ -201,11 +201,27 @@ blood test
 python3 benchmark/cpu.py
 ```
 
-Only these two programs accept `--cpu output.png [width] [samples] [workers] [simd|scalar]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or denoiser.
+The material demo and GLB loader accept `--cpu output.png [width] [samples] [workers] [simd|scalar]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or external denoiser.
 
-From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. Of `motor.Ajustes`, only `ancho`, `alto`, `muestras`, `rebotes` and `semilla` apply. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each leaf. Packing adds memory and can cost more than it saves on small scenes.
+From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. The still path uses `ancho`, `alto`, `muestras`, `rebotes` and `semilla`. Set `limpiar: false` or `exacto: true` to bypass the CPU bilateral filter. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each leaf. Packing adds memory and can cost more than it saves on small scenes.
 
-The CPU preview supports camera roll and depth of field, flat triangle normals, diffuse color, ideal mirrors and glass, emissive triangles, point and directional lights, a gradient sky and hard shadows. It uses exposure, tint, fade and a simple Reinhard curve. Roughness, textures, alpha, patterns, skinning, morphs, strands, volumes, spot and area lamps, environment maps, motion blur, denoising and the GPU finishing pipeline are omitted. Unsupported features are skipped or use the base material. Interiors can be dark and noisy. The live session and other films still use the GPU.
+For animated shots, pass `--cpu frame output.png [width] [shutter steps] [samples per step]` to either film. Defaults are 320, 1 and 2. These use four workers, SIMD and the film aspect ratio. Each step calls the original pose function and rebuilds the BVH. `motor.cpu.animado` uses `fps`, `obturador`, `trozos` and `semilla_fija`, accumulating linear light before grading.
+
+```sh
+blood build cortos.feria.main --release -o salida/feria
+blood build cortos.vela.main --release -o salida/vela
+salida/feria --cpu 95 salida/fur.png 120 1 2
+salida/vela --cpu 130 salida/candle.png 120 2 2
+```
+
+| Area | CPU implementation | Differences from GPU |
+|---|---|---|
+| Geometry | Smooth normals, UVs, morphs, skinning, six-sided strand tubes | No swept spheres. Dense fur and repeated instances can use substantial memory. |
+| Materials | Bilinear color, emission, normal and metal/roughness maps, alpha, vertex colors, wood, checker, eye and other patterns, rough reflections, refraction, thin sheets and coat | No mip selection or high-precision texture levels. Approximate lobes and patterns. Missing full skin, cloth and fiber scattering. |
+| Lighting | All five lamp shapes, mesh emission, shadows, sky, stars, HDR panorama, fog and stochastic smoke | No specular lamp intersections, environment importance sampling, photon cache or direct volume lighting. Interiors and smoke can look darker and noisier. |
+| Output | Depth of field, shutter sampling, two-scale bilateral filtering, bloom, AgX, vignette and grain | No OIDN guides, temporal stabilization, adaptive sampling or live editing. |
+
+Other film entry points still use the GPU. Unsupported material properties may fall back to base values. CPU and Vulkan images have not been validated against each other.
 
 `benchmark/cpu.py` checks identical PNG bytes across both kernels and worker counts for each scene. It reports the median of five runs after one warm-up per configuration. Timing includes BVH construction, tracing and conversion to RGBA8, excluding scene loading, PNG compression and disk I/O.
 

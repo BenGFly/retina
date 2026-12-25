@@ -1,0 +1,43 @@
+namespace motor.cpu
+
+test "CPU: vecinos a ambos lados de la costura y espejo negativo" {
+    let e = motor.Escena.nueva()
+    let t = e.imagen(image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 0] })
+    let c = mapa(e, t, math.Vec2.new(0.0, 0.0), true)
+    assert c.x == 0.5 && c.z == 0.5 && c.w == 0.5
+    t.u = .Sujeta
+    assert mapa(e, t, math.Vec2.new(-0.75, 0.5), true).x == 1.0
+    t.u = .Espejo
+    assert mapa(e, t, math.Vec2.new(-0.75, 0.5), true).z == 1.0
+}
+
+test "CPU: color lineal, datos sin curva, emisión y recorte inclusivo" {
+    let e = motor.Escena.nueva()
+    let t = e.imagen(image.Image { w: 1, h: 1, pixels: [128, 128, 255, 128] })
+    let m = motor.Material { base: math.Vec3.splat(1.0), emision: math.Vec3.splat(2.0),
+        mapa_base: t, mapa_emision: t, mapa_metal_rugosidad: t, metal: 0.7,
+        rugosidad: 1.0, alfa: .Recorte, corte: 128.0 / 255.0 }
+    let s = evalua(e, m, math.Vec2.ZERO, math.Vec3.ZERO)
+    assert (s.base.x - 0.21586).abs() < 0.00001
+    assert (s.rugosidad - 128.0 / 255.0).abs() < 0.00001 && s.metal == 0.7
+    assert s.opacidad == 1.0 && s.emision.z == 2.0
+    m.corte = 0.51
+    assert evalua(e, m, math.Vec2.ZERO, math.Vec3.ZERO).opacidad == 0.0
+}
+
+test "CPU: el verde de la normal apunta a la primera fila, UV degeneradas conservan la normal" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let t = e.imagen(image.Image { w: 1, h: 1, pixels: [128, 255, 255, 255] })
+        let m = motor.Material { mapa_normal: t }
+        let mat = e.material(m)
+        let suelo = e.malla(motor.formas.suelo(2.0, 2.0))
+        let _ = e.objeto(suelo, mat, math.Transform.IDENTITY)
+        let b = prepara(e, false)
+        let cara = b.caras[0]
+        let n = normal_mapa(b, e, cara, m, math.Vec2.ZERO, math.Vec3.Y)
+        assert n.z < -0.7 && n.y > 0.7
+        b.atributos[cara.ib].uv = b.atributos[cara.ia].uv
+        assert normal_mapa(b, e, cara, m, math.Vec2.ZERO, math.Vec3.Y).y == 1.0
+    }
+}
