@@ -5,6 +5,8 @@
 <p align="center"><b>The organ that turns light into images.</b><br>
 A GPU path tracer for animated films, written in <a href="https://github.com/anomalyco/blood">Blood</a>. The first one, as far as we know.</p>
 
+<p align="center"><a href="CHANGELOG.md"><b>What's new, version by version</b></a> · <a href="#run-it">Run it</a></p>
+
 ---
 
 Retina follows light ray by ray, like the renderers used for film, and does it on the graphics card with hardware ray tracing. The engine, the scenes and the animation are Blood. It talks to Vulkan directly, with no graphics library in between.
