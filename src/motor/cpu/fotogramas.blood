@@ -38,8 +38,8 @@ fn reduce_cpu(color: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes) -> Vec
 /// Una pose, con la misma salida RGBA8 que Render.
 pub fn fotograma(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<u8> needs { std.tasks.Tasks } {
     if a.ancho == 0 || a.alto == 0 || a.muestras == 0 { return [] }
-    let alta = amplia(a)
-    let plano = lineal(e, alta, opciones, [], false, Escuela {}, CacheCPU {}, 1, 0, [])
+    let alta = motor.Ajustes { trozos: 1, ..amplia(a) }
+    let plano = lineal(e, alta, opciones, [], false, Escuela {}, CacheCPU {}, 1, 0, [], 0)
     termina(plano.color, e.revelado, alta, false)
 }
 
@@ -62,8 +62,8 @@ fn instante_cpu(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u3
         let centro = if turno == fases { 0.5f32 } else { (turno.to_f32()+0.5)/fases.to_f32() }
         let t = (n.to_f32() + (k.to_f32() + centro) / a.trozos.to_f32() * a.obturador) / a.fps
         pose(t, mut e)
-        let semilla = a.semilla ^ k.wrapping_mul(0x85ebca6b) ^ (if a.semilla_fija { 0u32 } else { n.wrapping_mul(0xc2b2ae35) })
-        let plano = lineal(e, motor.Ajustes { semilla, ..a }, opciones, veces, guardar || adapta, escuela, cache, fases, turno, mapa)
+        let semilla = a.semilla ^ (if a.semilla_fija { 0u32 } else { n.wrapping_mul(0xc2b2ae35) })
+        let plano = lineal(e, motor.Ajustes { semilla, ..a }, opciones, veces, guardar || adapta, escuela, cache, fases, turno, mapa, k)
         if ronda+1 < a.trozos*turnos {
             if escuela.activa { actualiza(mut escuela, a, plano.notas, plano.color, e.revelado.exposicion) }
             aprende_cache(mut cache, plano.apuntes)
@@ -78,7 +78,7 @@ fn instante_cpu(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u3
             if guardar {
                 let g = plano.guias[i]
                 let prev = suma.guias[i]
-                suma.guias[i] = Guia { p: g.p, rastro: g.rastro, vidrio: g.vidrio || prev.vidrio,
+                suma.guias[i] = Guia { p: g.p, fondo: g.fondo, transmite: g.transmite, rastro: g.rastro, vidrio: g.vidrio || prev.vidrio,
                     normal: prev.normal.add(g.normal.scale(q)), albedo: prev.albedo.add(g.albedo.scale(q)) }
             }
         }

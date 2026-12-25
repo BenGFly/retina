@@ -17,7 +17,7 @@ test "CPU: el paseo atraviesa una pared fina y conserva el peso sin choques" {
         let _ = e.objeto(k, i, math.Transform.from_translation(math.Vec3.Y.scale(-0.001)))
         let b = prepara(e, false)
         let s = 42u32
-        let (o, d, w, _) = paseo(b, e, math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y, mat, math.Vec3.splat(1.0), mut s)
+        let (o, d, w, _) = paseo(b, e, math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y, mat, math.Vec3.splat(1.0), 4, 8, true, mut s)
         assert o.y < -0.001 && d.y < 0.0 && (w.x - 1.0).abs() < 1.0e-5
         assert supervivencia(0.1) < supervivencia(0.8)
     }

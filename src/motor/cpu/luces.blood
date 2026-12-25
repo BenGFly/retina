@@ -185,9 +185,11 @@ fn muestra_lampara(f: motor.Lampara, o: math.Vec3, mut s: u32) -> (math.Vec3, f3
     (d, t, f.luz.scale(factor * apertura(f, d, d2)))
 }
 
-// Para el camino especular la lámpara no se muestreó en el vértice
-// anterior: corresponde todo su brillo, sin ponderación entre técnicas.
 fn reflejo_lamparas(e: motor.Escena, r: Rayo, limite: f32) -> math.Vec3 {
+    reflejo_mis(e, r, limite, 0.0)
+}
+
+fn reflejo_mis(e: motor.Escena, r: Rayo, limite: f32, pdf: f32) -> math.Vec3 {
     let suma = math.Vec3.ZERO
     for f in e.lamparas {
         let q = f.posicion.sub(r.o)
@@ -208,17 +210,17 @@ fn reflejo_lamparas(e: motor.Escena, r: Rayo, limite: f32) -> math.Vec3 {
                 if u * u + v * v > 0.25 { continue }
                 area = area * PI_LUZ * 0.25
             } else if u.abs() > 0.5 || v.abs() > 0.5 { continue }
-            suma = suma.add(f.luz.scale(1.0 / (PI_LUZ * area)))
+            suma = suma.add(f.luz.scale(peso_rebote(pdf, densidad_lampara(f, r.o, r.d, t)) / (PI_LUZ * area)))
         } else if f.radio > 0.0 {
             if f.tipo == .Sol {
                 if limite < 1.0e6 || coseno <= std.f32.cos(f.radio) { continue }
                 let seno = std.f32.sin(f.radio)
-                suma = suma.add(f.luz.scale(1.0 / (PI_LUZ * seno * seno)))
+                suma = suma.add(f.luz.scale(peso_rebote(pdf, densidad_lampara(f, r.o, r.d, LEJOS)) / (PI_LUZ * seno * seno)))
             } else {
                 let r2 = f.radio * f.radio
                 let t = distancia_bola(q, r.d, r2)
                 if t <= 0.0 || t >= limite { continue }
-                suma = suma.add(f.luz.scale(apertura(f, r.d, q.length_sq()) / (PI_LUZ * r2)))
+                suma = suma.add(f.luz.scale(peso_rebote(pdf, densidad_lampara(f, r.o, r.d, t)) * apertura(f, r.d, q.length_sq()) / (PI_LUZ * r2)))
             }
         }
     }

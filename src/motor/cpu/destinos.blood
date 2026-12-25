@@ -1,0 +1,81 @@
+namespace motor.cpu
+
+struct DestinosCPU {
+    cristales: Vec<motor.CristalCPU>
+    indices: Vec<u64>
+    foco: math.Vec3
+    ancho: f32
+    sol: math.Vec3
+}
+
+fn destinos_cpu(b: Arbol, e: motor.Escena, foco: f32) -> DestinosCPU {
+    let (cristales, inicio, cantidad) = motor.cristales_cpu(e)
+    let indices = Vec.filled(cantidad, b.caras.len())
+    if cantidad > 0 {
+        for i in 0..b.caras.len() {
+            let t = b.caras[i]
+            let base = inicio[t.objeto]
+            if base < cantidad && t.cara_local < cantidad - base { indices[base + t.cara_local] = i }
+        }
+    }
+    // Una caja sin bisel contiene caras de área cero. Retirarlas antes del
+    // sorteo y usar la cuenta efectiva en el peso evita perder propuestas.
+    for j in 0..cristales.len() {
+        let d = cristales[j]
+        let n = 0u64
+        for k in 0..d.cantidad {
+            let i = indices[d.inicio+k]
+            if i >= b.caras.len() { continue }
+            let t = b.caras[i]
+            if t.u.cross(t.v).length_sq() <= 0.0 { continue }
+            indices[d.inicio+n] = i
+            n += 1
+        }
+        cristales[j].cantidad = n
+    }
+    let c = e.camara
+    let centro = c.ojo.add(c.mira.sub(c.ojo).normalize_or_zero().scale(foco))
+    let ancho = std.num.max(2.0 * std.f32.tan(c.fov * 0.008726646) * foco, 1.0e-6)
+    let sol = if motor.luminancia(e.cielo.luz_sol) > 0.0 { e.cielo.sol.normalize_or_zero() } else { math.Vec3.ZERO }
+    DestinosCPU { cristales, indices, foco: centro, ancho, sol }
+}
+
+// Cuatro propuestas, con la misma preferencia por el foco y las caras
+// al sol de elige_cristal. La compensación conserva el flujo de las zonas
+// alejadas. Las doce dimensiones de Sobol no dependen del camino anterior.
+fn elige_cristal(b: Arbol, destinos: DestinosCPU, i: u32, sem: u32, mut s: u32) -> (u64, math.Vec3, f32) {
+    let suma = 0.0f32
+    let elegido = 1.0f32
+    let peso = 0.0f32
+    let p = math.Vec3.ZERO
+    let cara = 0u64
+    let tabla = destinos.cristales
+    let total = tabla[tabla.len()-1].acumulada
+    for j in 0..4u32 {
+        let u = par_sobol(i, sem, j*3).x * total
+        let a = 0u64
+        let z = tabla.len()-1
+        while a < z {
+            let m = (a+z)/2
+            if u < tabla[m].acumulada { z = m } else { a = m+1 }
+        }
+        let ob = tabla[a]
+        if ob.cantidad == 0 { continue }
+        let f = par_sobol(i, sem, j*3+1).x
+        let k = destinos.indices[ob.inicio + std.num.min((f*ob.cantidad.to_f32()).to_u64(), ob.cantidad-1)]
+        if k >= b.caras.len() { continue }
+        let t = b.caras[k]
+        let x = punto_foton(t, par_sobol(i, sem, j*3+2))
+        let r2 = x.sub(destinos.foco).length_sq() / (destinos.ancho * destinos.ancho)
+        let v = 0.08 + 0.92 / (1.0 + r2*r2)
+        if destinos.sol.length_sq() > 0.0 { v *= 0.25 + 0.75 * std.num.max(0.0, t.normal.dot(destinos.sol)) }
+        suma += v
+        if azar(mut s) * suma < v {
+            elegido = v
+            cara = k
+            p = x
+            peso = 0.5 * t.u.cross(t.v).length() * (ob.cantidad.to_f32() * total / ob.peso)
+        }
+    }
+    (cara, p, peso * (suma / (4.0*elegido)))
+}

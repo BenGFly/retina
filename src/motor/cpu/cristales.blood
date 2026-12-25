@@ -1,0 +1,30 @@
+// El orden y el peso de las instancias coinciden con escribe_cristales.
+// Los triángulos del BVH están reordenados. El campo inicio permite volver
+// a su índice local sin hacer otra búsqueda por cada fotón.
+namespace motor
+
+@derive(Copy)
+pub struct CristalCPU {
+    pub inicio: u64
+    pub cantidad: u64
+    pub peso: f32
+    pub acumulada: f32
+}
+
+pub fn cristales_cpu(e: Escena) -> (Vec<CristalCPU>, Vec<u64>, u64) {
+    let destinos: Vec<CristalCPU> = []
+    let inicio = Vec.filled(e.objetos.len(), 0xFFFF_FFFF_FFFF_FFFFu64)
+    let cantidad = 0u64
+    let acumulada = 0.0f32
+    for i in 0..e.objetos.len() {
+        let o = e.objetos[i]
+        if !o.visible || !cristal_macizo(e, o) { continue }
+        let m = e.mallas[o.malla]
+        let peso = tamano_cristal(m, o.t)
+        acumulada += peso
+        inicio[i] = cantidad
+        destinos.push(CristalCPU { inicio: cantidad, cantidad: m.n_triangulos(), peso, acumulada })
+        cantidad += m.n_triangulos()
+    }
+    (destinos, inicio, cantidad)
+}

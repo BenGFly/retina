@@ -15,7 +15,7 @@ fn perdida(st: math.Vec3, t: f32) -> math.Vec3 {
 }
 
 fn paseo(b: Arbol, e: motor.Escena, p: math.Vec3, g: math.Vec3, n: math.Vec3, m: motor.Material,
-    peso: math.Vec3, mut s: u32) -> (math.Vec3, math.Vec3, math.Vec3, math.Vec3) {
+    peso: math.Vec3, faltan: u64, alto: u32, fino: bool, mut s: u32) -> (math.Vec3, math.Vec3, math.Vec3, math.Vec3) {
     let al = math.Vec3.new(supervivencia(m.base.x), supervivencia(m.base.y), supervivencia(m.base.z))
     let st = math.Vec3.splat(1.0).div(m.alcance.max(math.Vec3.splat(1.0e-5)))
     let ss = st.mul(al)
@@ -39,11 +39,21 @@ fn paseo(b: Arbol, e: motor.Escena, p: math.Vec3, g: math.Vec3, n: math.Vec3, m:
             let salida = o.add(d.scale(h.t))
             let cara = b.caras[h.cara]
             let (suave, uv) = superficie(b, h, salida)
-            suave = normal_mapa(b, e, cara, e.materiales[cara.material], uv, suave)
+            let mat = e.materiales[cara.material]
+            let dist = salida.distance(e.camara.ojo)
+            let huella = huella_cpu(b, cara, d, dist, e.camara.fov, alto)
+            suave = normal_nivel(b, e, cara, mat, uv, suave, huella)
+            if fino && (mat.patron == .Escamas || mat.patron == .EscamasOjo || mat.patron == .Granos) {
+                let pixel = dist*2.0*std.f32.tan(e.camara.fov*0.008726646)/alto.to_f32()
+                let _ = superficie_cpu(b, e, cara, salida, uv, d, huella, pixel, true, mut suave)
+            }
             let ng = if cara.normal.dot(d) > 0.0 { cara.normal } else { cara.normal.neg() }
             if suave.dot(ng) < 0.0 { suave = suave.neg() }
             let inicio = salida.add(ng.scale(EPS))
             let directa = ilumina(b, e, inicio, suave, mut s).mul(w)
+            if b.fotones.sol && faltan > 0 {
+                directa = directa.add(recoge_fotones(b, h, salida, ng, suave, faltan).mul(w))
+            }
             let siguiente = difusa(suave, mut s)
             if siguiente.dot(ng) <= 0.0 { w = math.Vec3.ZERO }
             return (inicio, siguiente, w, directa)
@@ -74,34 +84,4 @@ fn pelusa(m: motor.Material, x: f32) -> (math.Vec3, f32, f32) {
     let a = std.num.max((2.58126 * x + 0.813703 * y) * y / (1.0 + 0.310327 * x * x + 2.60994 * x * y), 1.0e-4)
     let b = std.f32.sqrt(std.num.max(0.0, 1.0 - x)) * (y - 1.0) * y * y * y / (2.54053e-5 + 1.71228 * x - 1.71506 * x * y + 1.34174 * y * y)
     (m.tela.scale(luz).clamp(math.Vec3.ZERO, math.Vec3.splat(1.0)), a, b)
-}
-
-fn dispersion(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, p: math.Vec3,
-    g: math.Vec3, n: math.Vec3, d: math.Vec3, peso: math.Vec3, mut s: u32)
-    -> (bool, math.Vec3, math.Vec3, math.Vec3, math.Vec3, bool) {
-    let cero = math.Vec3.ZERO
-    if m.pelo is .Some(_) {
-        let (o, dir, factor, directa) = sigue_fibra(b, e, t, m, p, g, n, d, mut s)
-        return (true, o, dir, factor, directa, true)
-    }
-    if m.tela.length_sq() > 0.0 {
-        let co = std.f32.clamp(-n.dot(d), 0.0, 1.0)
-        let (color, a, c) = pelusa(m, co)
-        let prob = std.num.max(color.x, std.num.max(color.y, color.z))
-        if azar(mut s) < prob {
-            let x = d.neg().sub(n.scale(co)).try_normalize() ?? motor.lado_camara(n)
-            let q = disco(mut s)
-            let z = std.f32.sqrt(std.num.max(0.0, 1.0 - q.length_sq()))
-            let dir = x.scale(q.x - z * c).add(n.cross(x).scale(q.y)).add(n.scale(z * a)).normalize_or_zero()
-            let o = p.add(g.scale(EPS))
-            let factor = color.scale(1.0 / prob)
-            let directa = ilumina(b, e, o, n, mut s).mul(factor)
-            return (true, o, dir, if dir.dot(g) > 0.0 { factor } else { cero }, directa, true)
-        }
-    }
-    if m.translucido > 0.0 && azar(mut s) < m.translucido * (1.0 - m.metal) {
-        let (o, dir, factor, directa) = paseo(b, e, p, g, n, m, peso, mut s)
-        return (true, o, dir, factor, directa, true)
-    }
-    (false, p, d, cero, cero, false)
 }

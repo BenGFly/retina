@@ -103,8 +103,9 @@ fn usa_cache(c: CacheCPU, mut r: CadenaCPU, cam: motor.Camara, p: math.Vec3, g: 
     let lado = std.f32.exp2(-std.f32.floor(-std.f32.log2(pixel)))
     if c.instante > 0 && r.huella > 3.0*lado {
         let x = motor.lado_camara(g)
-        let u = azar(mut s) - 0.5
-        let v = azar(mut s) - 0.5
+        let azar_celda = mezcla_grano(s, 0x47a931df)
+        let u = azar(mut azar_celda) - 0.5
+        let v = azar(mut azar_celda) - 0.5
         let q = p.add(x.scale(lado*u)).add(g.cross(x).scale(lado*v))
         let (indice, clave) = clave_luz(q, g, lado)
         let i = sitio_luz(c, indice, clave)

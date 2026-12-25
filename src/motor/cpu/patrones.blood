@@ -2,7 +2,7 @@
 // descodifica por separado, antes de interpolar en luz lineal.
 namespace motor.cpu
 
-priv fn color_vertice(x: f32) -> math.Vec3 {
+fn color_vertice(x: f32) -> math.Vec3 {
     let c = x.to_u32_sat()
     let rgb = math.Vec3.new((c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32()).scale(1.0 / 255.0)
     rgb.mul(rgb)

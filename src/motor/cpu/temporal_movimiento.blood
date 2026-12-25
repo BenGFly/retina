@@ -8,10 +8,15 @@ priv const TUBO: u64 = 0xffff_ffff_ffff_ffff
 struct Rastro {
     objeto: u64 = 0 // índice + 1; cero para el fondo
     cara: u64 = 0
+    tramo: f32 = -1.0
     coordenadas: math.Vec3 = math.Vec3.ZERO
 }
 
 fn ancla(b: Arbol, t: Triangulo, p: math.Vec3) -> Rastro {
+    if t.barrida {
+        let (tramo, coordenadas) = seccion(b, t, p)
+        return Rastro { objeto: t.objeto + 1, cara: t.cara_local, tramo, coordenadas }
+    }
     let area = t.u.cross(t.v).dot(t.normal)
     if area <= 0.0 { return Rastro {} }
     let delta = p.sub(t.a)
@@ -33,6 +38,12 @@ fn punto_vecino(e: motor.Escena, g: Guia) -> Option<math.Vec3> {
     let o = e.objetos[r.objeto-1]
     if !o.visible || !o.en_camara { return .None }
     let m = e.mallas[o.malla]
+    if r.tramo >= 0.0 {
+        if !m.curvas || r.cara + 1 >= m.n_vertices() || m.vertices[8*r.cara+7] < 0.0 { return .None }
+        let (a, _) = m.vertice_en_pose(o, r.cara)
+        let (b, _) = m.vertice_en_pose(o, r.cara+1)
+        return .Some(o.t.transform_point3(a.lerp(b, r.tramo).add(r.coordenadas)))
+    }
     if r.cara == TUBO {
         if !m.curvas || m.con_huesos() || m.n_formas > 0 { return .None }
         return .Some(o.t.transform_point3(r.coordenadas))

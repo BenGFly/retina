@@ -1,0 +1,62 @@
+// En el cociente f/pdf de vidrio.glsl se cancelan la densidad de
+// microcaras, Fresnel y el jacobiano de refracción de Walter et al.
+namespace motor.cpu
+
+fn vidrio_cpu(m: motor.Material, n: math.Vec3, g: math.Vec3, wo: math.Vec3, entra: bool, exacto: bool, mut s: u32)
+    -> (math.Vec3, math.Vec3, bool) {
+    let eta = if entra || m.fino { m.ior } else { 1.0/m.ior }
+    let a = m.rugosidad*m.rugosidad
+    let rugoso = !m.fino && a > 0.001 && (!exacto || eta != 1.0)
+    let h = if rugoso { microcara(n, wo, a, mut s) } else { n }
+    let co = std.num.clamp(wo.dot(h), 0.0, 1.0)
+    let f = fresnel_cpu(co, eta)
+    if m.fino { f = 2.0*f/(1.0+f) }
+    let pasa = azar(mut s) >= f
+    let d = h.scale(2.0*co).sub(wo)
+    let color = math.Vec3.splat(1.0)
+    if m.fino {
+        if pasa { return (wo.neg(), m.base, true) }
+        if d.dot(g) <= 0.0 { d = g.scale(2.0*g.dot(wo)).sub(wo) }
+        return (d, color, false)
+    }
+    if pasa {
+        let k = 1.0-(1.0-co*co)/(eta*eta)
+        if k < 0.0 { return (n, math.Vec3.ZERO, true) }
+        d = h.scale(co/eta-std.f32.sqrt(k)).sub(wo.scale(1.0/eta)).normalize_or_zero()
+        if exacto {
+            let t = m.base.clamp(math.Vec3.ZERO, color)
+            color = math.Vec3.new(std.f32.sqrt(t.x), std.f32.sqrt(t.y), std.f32.sqrt(t.z))
+        } else if entra { color = m.base }
+    }
+    if (if pasa { d.dot(g) >= 0.0 } else { d.dot(g) <= 0.0 }) { color = math.Vec3.ZERO }
+    if exacto && rugoso {
+        if (d.dot(n) < 0.0) != pasa { color = math.Vec3.ZERO }
+        let lo = 1.0+lam_cpu(wo.dot(n), a)
+        color = color.scale(lo/(lo+lam_cpu(d.dot(n), a)))
+    }
+    (d, color, pasa)
+}
+
+// Walter et al. (2007), ec. 17 y 21. Para las muestras de lámparas
+// se necesitan el valor por coseno y su densidad por separado.
+fn evalua_vidrio(c: CapasCPU, n: math.Vec3, wo: math.Vec3, wi: math.Vec3) -> (math.Vec3, f32) {
+    let co = wo.dot(n)
+    let ci = wi.dot(n)
+    let pasa = ci < 0.0
+    let v = wo.add(wi.scale(if pasa { c.eta } else { 1.0 }))
+    let r2 = v.length_sq()
+    if co <= 0.0 || ci == 0.0 || r2 < 1.0e-16 { return (math.Vec3.ZERO, 0.0) }
+    let h = v.scale((if v.dot(n) < 0.0 { -1.0f32 } else { 1.0f32 })/std.f32.sqrt(r2))
+    let oh = wo.dot(h)
+    let ih = wi.dot(h)
+    if oh <= 0.0 || (if pasa { ih >= 0.0 } else { ih <= 0.0 }) { return (math.Vec3.ZERO, 0.0) }
+    let f = fresnel_cpu(std.num.min(1.0, oh), c.eta)
+    let nh = h.dot(n)
+    let a2 = c.a*c.a
+    let q = h.sub(n.scale(nh)).length_sq()+a2*nh*nh
+    let cambio = if pasa { (1.0-f)*c.eta*c.eta*(oh*ih).abs()/r2 } else { 0.25*f }
+    let peso = a2*cambio/(3.14159265*q*q*co)
+    let lo = 1.0+lam_cpu(co, c.a)
+    let tinte = if pasa { c.pasa } else { math.Vec3.splat(1.0) }
+    (tinte.scale(peso/(lo+lam_cpu(ci, c.a))), peso/lo)
+}

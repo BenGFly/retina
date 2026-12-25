@@ -53,10 +53,81 @@ test "CPU: la hebra se estrecha y proyecta sombra con el radio de cada anillo" {
         let fibra = e.pelo(motor.Pelo {})
         let _ = e.objeto(k, fibra, math.Transform.IDENTITY)
         let b = prepara(e, true)
-        assert b.caras.len() == 24
+        assert b.caras.len() == 1 && b.caras[0].barrida
+        assert prepara_con_hebras(e, true, .Tubos).caras.len() == 24
         let r = Rayo { o: math.Vec3.new(0.1, 0.2, 1.0), d: math.Vec3.Z.neg(), uso: .Sombra }
         assert busca(b, r, 2.0).t < 2.0
         r.o = math.Vec3.new(0.1, 0.9, 1.0)
         assert busca(b, r, 2.0).t == 2.0
     }
+}
+
+test "CPU: envolvente tangente, tapas, radios anidados y rayos que salen de la fibra" {
+    let d = math.Vec3.Z.neg()
+    let u = math.Vec3.Y
+    let p = math.Vec3.new(0.0, 0.5, 10.0)
+    // Radio lineal 0,3; la tangencia está desplazada hacia la raíz.
+    let t = impacto_hebra(p, d, u, 0.4, 0.2, true)
+    assert (t - (10.0 - 0.3/std.f32.sqrt(0.96))).abs() < 1.0e-5
+    assert (impacto_hebra(u.scale(-2.0), u, u, 0.25, 0.25, true) - 1.75).abs() < 1.0e-6
+    assert (impacto_hebra(u.scale(3.0), u.neg(), u, 0.25, 0.25, true) - 1.75).abs() < 1.0e-6
+    assert impacto_hebra(u.scale(-2.0), u, u, 0.25, 0.25, false) == LEJOS
+    assert impacto_hebra(u.scale(0.5), d, u, 0.25, 0.25, true) < EPS
+    assert impacto_hebra(u.scale(4.0), u.neg(), u, 0.1, 2.0, true) == 1.0
+    let fino = impacto_hebra(math.Vec3.new(0.0, 0.5, 20.0), d, u, 0.0001, 0.0001, true)
+    assert (fino - 19.9999).abs() < 0.000003
+}
+
+test "CPU: BVH mixto, hebras no uniformes y reproyección con huesos" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let m = motor.Malla.vacia()
+        let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.25, 0.25)
+        m.huesos = [0, 1]
+        m.pesos = [255, 255]
+        let k = e.malla(m)
+        let fibra = e.pelo(motor.Pelo {})
+        let tr = math.Transform.from_scale(math.Vec3.new(2.0, 1.0, 0.5))
+        tr.translation = math.Vec3.X.scale(2.0)
+        let j = e.objeto(k, fibra, tr)
+        e.objetos[j].huesos = [math.Transform.IDENTITY, math.Transform.IDENTITY]
+        let b = prepara(e, true)
+        let v = prepara(e, false)
+        let s = 22u32
+        for _ in 0..256 {
+            let r = Rayo { o: math.Vec3.new(azar(mut s)*4.0-1.0, azar(mut s)*2.0, 3.0), d: math.Vec3.Z.neg(), uso: .Camara }
+            let h = Choque { t: LEJOS, cara: b.caras.len() }
+            for i in 0..b.caras.len() { primitiva(mut h, r, i, b) }
+            let x = busca(b, r, LEJOS)
+            let y = busca(v, r, LEJOS)
+            assert h.cara == x.cara && x.cara == y.cara && h.t == x.t && x.t == y.t
+        }
+        let r = Rayo { o: math.Vec3.new(2.0, 0.5, 3.0), d: math.Vec3.Z.neg(), uso: .Camara }
+        let h = busca(b, r, LEJOS)
+        assert h.t == 2.875
+        let p = r.o.add(r.d.scale(h.t))
+        let g = Guia { p, rastro: ancla(b, b.caras[h.cara], p) }
+        e.objetos[j].huesos[1] = math.Transform.from_translation(math.Vec3.X)
+        let q = punto_vecino(e, g) ?? math.Vec3.ZERO
+        assert q.distance(p.add(math.Vec3.X)) < 1.0e-6
+    }
+}
+
+test "CPU: al integrar las cuatro rutas de una fibra se recupera su energía" {
+    let borde = std.f32.exp(-3.14159265 / 0.32)
+    let c = CapaFibra { eje: math.Vec3.X, frente: math.Vec3.Y, z: math.Vec3.Z,
+        so: 0.4, h: -0.15, st: -0.09, escala: 0.32, cola: borde/(1.0+borde),
+        inclinacion: 0.03, varianza: 0.1, r: 0.1, tt: math.Vec3.splat(0.6),
+        trt: math.Vec3.splat(0.2), otras: math.Vec3.splat(0.1) }
+    let energia = 0.0f32
+    for i in 0u32..64 {
+        let x = (i.to_f32()+0.5)/32.0-1.0
+        let r = std.f32.sqrt(1.0-x*x)
+        for j in 0u32..64 {
+            let a = j.to_f32()*6.283185307/64.0
+            let d = math.Vec3.new(x, r*std.f32.cos(a), r*std.f32.sin(a))
+            energia += evalua_fibra(c, d).x
+        }
+    }
+    assert (energia*12.566370614/4096.0-1.0).abs() < 0.003
 }

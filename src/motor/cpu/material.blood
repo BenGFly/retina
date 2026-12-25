@@ -181,3 +181,24 @@ fn normal_nivel(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, uv: 
     let r = tangente.scale(q.x).add(bitangente.scale(q.y)).scale(m.escala_normal).add(n.scale(q.z))
     if r.length_sq() > 1.0e-20 { r.normalize_or_zero() } else { n }
 }
+
+// altura() de patrones.glsl en coordenadas de reposo.
+priv fn altura_cpu(patron: motor.Patron, p: math.Vec3) -> f32 {
+    if patron == .Madera {
+        let t = (fraccion(p.z*0.8)-0.5).abs()
+        return 0.35*vetas(p)+0.5*fbm(math.Vec3.new(p.x*3.0,p.y*70.0,p.z*70.0),3)-2.5*transicion_patron(0.485,0.5,t)
+    }
+    if patron == .Cera { return fbm(p.scale(2.0),4)+0.25*ruido_patron(p.scale(14.0)) }
+    if patron == .MetalUsado { return fbm(p.scale(3.0),3)+0.15*ruido_patron(p.scale(40.0)) }
+    fbm(p,4)
+}
+
+fn relieve_cpu(m: motor.Material, p: math.Vec3, o: motor.Objeto, n: math.Vec3) -> math.Vec3 {
+    let q = p.scale(m.escala)
+    let h = altura_cpu(m.patron, q)
+    let g = math.Vec3.new(altura_cpu(m.patron, q.add(math.Vec3.X.scale(0.004)))-h,
+        altura_cpu(m.patron, q.add(math.Vec3.Y.scale(0.004)))-h,
+        altura_cpu(m.patron, q.add(math.Vec3.Z.scale(0.004)))-h)
+    let v = o.t.x_axis.scale(g.x).add(o.t.y_axis.scale(g.y)).add(o.t.z_axis.scale(g.z)).scale(m.relieve/0.004)
+    n.sub(v.sub(n.scale(v.dot(n)))).normalize_or_zero()
+}

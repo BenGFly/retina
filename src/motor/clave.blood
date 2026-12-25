@@ -157,7 +157,7 @@ priv fn clave_vecinas(p: u64, objetos: u64, huesos: u64, formas: u64, nh: u64, n
 
 priv fn memoria_cpu(e: Escena) -> MemoriaCPU {
     let claves = claves_de(e, Shaders { trazador: [], piel: [], revelado: [], movimiento: [], estabiliza: [] }, 0)
-    claves.escena.dato(0x435055_00000001)
+    claves.escena.dato(0x435055_00000002)
     for m in e.materiales { claves.escena.bytes(std.bytes.of_str(cuenta_material(m)).view_of()) }
     for o in e.objetos {
         claves.escena.dato(o.material.to_u64())
@@ -177,5 +177,6 @@ priv fn calidad_cpu(claves: Claves, a: Ajustes, n: u32) -> u64 {
     h.par(if a.busca_cielo { 1 } else { 0 }, if a.archivar { 1 } else { 0 })
     let filtro = match a.filtro_pixel { .Original => 0u32, .Caja => 1, .Gaussiano => 2, .Harris => 3 }
     h.par(filtro, std.f32.to_bits(a.ancho_filtro))
+    h.par(match a.hebras { .Automatico => 0u32, .Barridas => 1, .Tubos => 2 }, 0)
     h.valor
 }

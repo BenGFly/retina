@@ -17,24 +17,38 @@ priv fn tramo_emisor(e: Escuela, base: u64, u: f32) -> f32 {
 
 fn ilumina_guiada(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3,
     escuela: Escuela, mut nota: Nota, mut s: u32) -> math.Vec3 {
-    if escuela.luces.len() == 0 || b.area <= 0.0 || nota.antes >= 0.0 {
-        return ilumina(b, e, o, n, mut s)
+    let c = capas_cpu(motor.Material { base: math.Vec3.splat(1.0), ior: 1.0 }, 1.0, false)
+    let v = VerticeCPU { p: o, n, g: n, wo: n, c, guia: 0.0, fin: true }
+    ilumina_capas(b, e, v, escuela, mut nota, false, mut s)
+}
+
+fn ilumina_capas(b: Arbol, e: motor.Escena, punto: VerticeCPU, escuela: Escuela, mut nota: Nota,
+    cielo: bool, mut s: u32) -> math.Vec3 {
+    let l = luces_capas(b, e, punto, escuela, nota, cielo, mut s)
+    if b.area <= 0.0 { return l }
+    let o = punto.p
+    let aprende_aqui = escuela.luces.len() > 0 && nota.antes < 0.0
+    // Reservar tres dimensiones del camino en ambos modos. Las seis
+    // candidatas y el remuestreo tienen su propio flujo.
+    let reserva = mezcla_grano(s, 0x581da71b)
+    if aprende_aqui {
+        for _ in 0..3u32 { let _ = azar(mut s) }
     }
-    let l = lamparas(b, e, o, n, mut s)
+    let cantidad = if aprende_aqui { 6u64 } else { 1u64 }
     let base = nota.zona*129
-    let tabla = escuela.luces[base+128] > 0.0
+    let tabla = aprende_aqui && escuela.luces[base+128] > 0.0
     let suma = 0.0f32
     let suya = 0.0f32
     let mejor = math.Vec3.ZERO
     let direccion = math.Vec3.ZERO
     let lejos = 0.0f32
-    for j in 0..6u64 {
-        let r = azar(mut s)
-        let q = if !tabla { (j.to_f32()+r)/6.0 }
+    for j in 0..cantidad {
+        let r = if aprende_aqui { azar(mut reserva) } else { azar(mut s) }
+        let q = if !tabla { (j.to_f32()+r)/cantidad.to_f32() }
             else if j < 3 { tramo_emisor(escuela, base, std.num.min((j.to_f32()+r)/3.0, 0.99999994)) }
             else { ((j-3).to_f32()+r)/3.0 }
         let tramo = std.num.min(127u64, (q*128.0).to_u64())
-        let masa = escuela.luces[base+tramo+1]-escuela.luces[base+tramo]
+        let masa = if tabla { escuela.luces[base+tramo+1]-escuela.luces[base+tramo] } else { 0.0f32 }
         let mezcla = if tabla { 0.5+64.0*masa } else { 1.0f32 }
         let objetivo = q*b.area
         let i = 0u64
@@ -45,31 +59,34 @@ fn ilumina_guiada(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3,
         }
         let cara = b.emisores[i].cara
         let t = b.caras[cara]
-        let u = std.f32.sqrt(azar(mut s))
-        let v = azar(mut s)
+        let u = std.f32.sqrt(if aprende_aqui { azar(mut reserva) } else { azar(mut s) })
+        let v = if aprende_aqui { azar(mut reserva) } else { azar(mut s) }
         let p = t.a.add(t.u.scale(u*(1.0-v))).add(t.v.scale(u*v))
         let delta = p.sub(o)
         let distancia = delta.length()
         if distancia <= EPS { continue }
         let d = delta.scale(1.0/distancia)
-        if n.dot(d) <= 0.0 { continue }
         let (_, uv) = superficie(b, Choque { cara, t: distancia }, p)
         let m = patrones(b, t, p, evalua(e, e.materiales[t.material], uv, p))
         let factor = b.area*t.normal.dot(d).abs()/(mezcla*distancia*distancia)
-        let luz = m.emision.scale(factor*cobertura(m))
-        let peso = motor.luminancia(luz)*n.dot(d)
+        // Ambos caminos usan el área total como referencia para el peso MIS.
+        // La probabilidad real del tramo ya se compensa en factor.
+        if factor <= 0.0 { continue }
+        let f = respuesta(punto, escuela, nota, d, 1.0/(factor*mezcla))
+        let luz = m.emision.mul(f).scale(factor*cobertura(m))
+        let peso = motor.luminancia(luz)
         if peso <= 0.0 { continue }
         suma += peso
-        if azar(mut s)*suma < peso {
+        if !aprende_aqui || azar(mut reserva)*suma < peso {
             suya = peso
             mejor = luz
             direccion = d
             lejos = distancia
-            nota.tramo = tramo
+            if aprende_aqui { nota.tramo = tramo }
         }
     }
     if suya <= 0.0 { return l }
-    let c = ilumina_muestra(b, e, o, n, 2.0, direccion, mejor.scale(suma/(suya*6.0)), lejos-EPS, mut s)
-    nota.emision = motor.luminancia(c)
+    let c = visible_cpu(b, e, punto, direccion, mejor.scale(suma/(suya*cantidad.to_f32())), lejos-EPS, mut s)
+    if aprende_aqui { nota.emision = motor.luminancia(c) }
     l.add(c)
 }

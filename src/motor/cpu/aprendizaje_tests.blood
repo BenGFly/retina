@@ -1,7 +1,7 @@
 namespace motor.cpu
 
 test "CPU: la tabla aprende una ventana y el estimador guiado conserva el blanco" {
-    let a = motor.Ajustes { ancho: 1, alto: 1, guia: true, trozos: 4 }
+    let a = motor.Ajustes { ancho: 1, alto: 1, guia: true, trozos: 4, muestras: 1 }
     let e = aprende(a)
     for i in 0..256u64 {
         let d = direccion_cpu(i, 0.5, 0.5)
@@ -11,7 +11,13 @@ test "CPU: la tabla aprende una ventana y el estimador guiado conserva el blanco
     let notas: Vec<Nota> = [Nota { valida: true, antes: 0.0, color: 1.0, densidad: 0.3, celda: ventana }]
     let color: Vec<math.Vec3> = [math.Vec3.splat(1.0)]
     actualiza(mut e, a, notas, color, 1.0)
-    assert e.parte[0] == 0.5 && e.tabla[ventana+1]-e.tabla[ventana] > 0.97
+    assert e.parte[0] == 0.0 && e.tabla[ventana+1]-e.tabla[ventana] > 0.97
+    notas[0].material = 0.3
+    notas[0].tabla = 20.0
+    actualiza(mut e, a, notas, color, 1.0)
+    assert e.parte[0] > 0.0
+    // Fijamos la mezcla solo para medir la frecuencia y la compensación.
+    e.parte[0] = 0.5
     let s = 123u32
     let cuenta = 0u32
     let media = 0.0f32
@@ -28,7 +34,7 @@ test "CPU: la tabla aprende una ventana y el estimador guiado conserva el blanco
 }
 
 test "CPU: la ruleta ajusta su coste y compensa los caminos que sobreviven" {
-    let a = motor.Ajustes { ancho: 1, alto: 1, ruleta: true, trozos: 4 }
+    let a = motor.Ajustes { ancho: 1, alto: 1, ruleta: true, trozos: 4, muestras: 32 }
     let e = aprende(a)
     assert !aprende(motor.Ajustes { trozos: 3, ..a }).activa
     assert !aprende(motor.Ajustes { exacto: true, ..a }).activa
@@ -85,5 +91,16 @@ test "CPU: guiar emisores compensa la mezcla aunque solo se conozca una zona lum
         assert guiada.x > 0.0 && guiada.z > 0.0 && nota.emision > 0.0
         assert (guiada.x/directa.x-1.0).abs() < 0.05
         assert (guiada.z/directa.z-1.0).abs() < 0.05
+    }
+}
+
+test "CPU: a cuatro muestras se conservan los cinco primeros rebotes de baja energía" {
+    let e = aprende(motor.Ajustes { ancho: 1, alto: 1, trozos: 4, muestras: 1, ruleta: true })
+    let s = 12u32
+    let nota = inicia_nota(e, 0, 0, mut s)
+    let peso = math.Vec3.splat(0.02)
+    for i in 1..6u64 {
+        assert continua(mut peso, math.Vec3.ZERO, i, mut nota, mut s)
+        assert nota.alza == 1.0 && peso.x == 0.02
     }
 }

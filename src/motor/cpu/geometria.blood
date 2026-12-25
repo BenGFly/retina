@@ -49,6 +49,11 @@ fn agrega_caras(mut b: Arbol, m: motor.Malla, o: motor.Objeto, indice: u64, tubo
 // baricéntricas por áreas orientadas solo en la cara que se va a sombrear.
 fn superficie(b: Arbol, h: Choque, p: math.Vec3) -> (math.Vec3, math.Vec2) {
     let t = b.caras[h.cara]
+    if t.barrida {
+        let (_, resto) = seccion(b, t, p)
+        let normal = b.instancias_pelo[t.objeto].inversa.transpose().mul_vec3(resto).normalize_or_zero()
+        return (normal, math.Vec2.ZERO)
+    }
     let a = b.atributos[t.ia]
     let y = b.atributos[t.ib]
     let z = b.atributos[t.ic]

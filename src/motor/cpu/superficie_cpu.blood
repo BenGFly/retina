@@ -1,0 +1,73 @@
+namespace motor.cpu
+
+// granos.glsl. Se atenúan tanto el relieve como el contraste según el
+// tamaño proyectado. En los bordes lisos manda la máscara del vértice.
+fn granos_cpu(mut m: motor.Material, mut n: math.Vec3, local: math.Vec3, uv: math.Vec2,
+    t: Triangulo, r1: math.Vec3, r2: math.Vec3, huella: f32) {
+    let escala = m.escala
+    let ve = 1.0-transicion_patron(0.22,0.9,huella*escala)
+    let liso = std.num.max(uv.y,0.0)
+    let cima = 0.6f32
+    if ve > 0.0 && escala > 0.0 && liso < 1.0 {
+        let p = local.scale(escala*0.5)
+        let q = local.add(math.Vec3.new(perlin_cpu(p),perlin_cpu(p.add(math.Vec3.splat(31.7))),
+            perlin_cpu(p.add(math.Vec3.splat(77.1)))).scale(0.35/escala))
+        let (d, _, c) = celdas_cpu(q, escala, 0.85, false)
+        let k = sm_g_cpu(d, 0.66, 0.04)
+        cima += (k.w-cima)*ve
+        let a = k.scale(0.45+0.85*c.x*c.x).add(nube_g_cpu(local, escala*2.6, 3, 0.55, huella).scale(0.3))
+        n = inclina_cpu(n, t, r1, r2, a.truncate().scale(ve/escala*m.relieve*(1.0-liso)))
+    }
+    m.base = m.base.scale((0.80+0.33*cima)*(1.0-liso)+liso)
+}
+
+fn color_llama(v: f32, coseno: f32) -> math.Vec3 {
+    let k = math.Vec3.new(1.0,0.42,0.09).lerp(math.Vec3.new(1.0,0.78,0.42),transicion_patron(0.95,0.3,v))
+    math.Vec3.new(0.042,0.07,0.35).lerp(k,transicion_patron(0.02,0.3,v))
+        .scale((0.15+1.6*coseno*coseno)*transicion_patron(1.02,0.6,v))
+}
+
+// Los patrones se adhieren al objeto en reposo incluso si cambia su pose.
+fn superficie_cpu(b: Arbol, e: motor.Escena, t: Triangulo, p: math.Vec3, uv: math.Vec2,
+    d: math.Vec3, huella: math.Vec2, pixel: f32, detalle: bool, mut n: math.Vec3) -> (motor.Material, math.Vec3) {
+    let m = e.materiales[t.material]
+    let f0 = math.Vec3.splat(-1.0)
+    if m.pelo is .Some(_) || (m.patron == .Liso && m.relieve <= 0.0) {
+        return (evalua_nivel(b.mapas,e,m,uv,p,huella), f0)
+    }
+    let a = b.atributos[t.ia]
+    let y = b.atributos[t.ib]
+    let z = b.atributos[t.ic]
+    let r1 = y.local.sub(a.local)
+    let r2 = z.local.sub(a.local)
+    let area = t.u.cross(t.v).dot(t.normal)
+    if area <= 0.0 { return (evalua_nivel(b.mapas,e,m,uv,p,huella),f0) }
+    let delta = p.sub(t.a)
+    let u = delta.cross(t.v).dot(t.normal)/area
+    let v = t.u.cross(delta).dot(t.normal)/area
+    let w = 1.0-u-v
+    let local = a.local.add(r1.scale(u)).add(r2.scale(v))
+    let s = patrones(b,t,p,evalua_nivel(b.mapas,e,m,uv,local,huella))
+    if m.patron == .Llama { s.emision = s.emision.mul(color_llama(uv.y,n.dot(d))) }
+    if m.patron == .Granos {
+        granos_cpu(mut s,mut n,local,uv,t,r1,r2,pixel)
+    } else {
+        if m.patron == .Escamas || m.patron == .EscamasOjo || m.patron == .Suelo || m.patron == .Iris || m.patron == .Mosca || m.patron == .OjoMosca {
+            let col = color_vertice(a.datos.x).scale(w).add(color_vertice(y.datos.x).scale(u)).add(color_vertice(z.datos.x).scale(v))
+            if m.patron == .Escamas || m.patron == .EscamasOjo {
+                escamas_cpu(mut s,mut n,local,col,uv,t,r1,r2,if detalle { pixel } else { -1.0 },p.distance(e.camara.ojo))
+            } else {
+                f0 = suelo_cpu(mut s,mut n,local,col,uv,t,r1,r2,d,if detalle { pixel } else { -1.0 })
+            }
+        }
+        if m.relieve > 0.0 { n = relieve_cpu(m,local,e.objetos[t.objeto],n) }
+    }
+    (s,f0)
+}
+
+test "CPU: la llama cambia de azul a naranja y pierde intensidad en el borde" {
+    let pie = color_llama(0.0,1.0)
+    let cima = color_llama(0.8,1.0)
+    assert pie.z > pie.x && cima.x > cima.z
+    assert cima.x > color_llama(0.8,0.0).x
+}

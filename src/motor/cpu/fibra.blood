@@ -15,22 +15,48 @@ priv fn fresnel_fibra(c: f32, eta: f32) -> f32 {
 
 fn sigue_fibra(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, p: math.Vec3,
     g: math.Vec3, n: math.Vec3, d: math.Vec3, mut s: u32) -> (math.Vec3, math.Vec3, math.Vec3, math.Vec3) {
-    // En los laterales del tubo, una arista enlaza dos anillos por el mismo índice.
     let a = b.atributos[t.ia].datos
-    let x = b.atributos[t.ib].datos
-    let y = b.atributos[t.ic].datos
-    let eje = if x.y == a.y { t.v } else { t.u }
-    if a.y == y.y { eje = t.normal }
+    let eje = t.u
+    let centro = p.add(g.scale(EPS))
+    let radial = n
+    let raiz = (t.ia / 7).to_u32().wrapping_sub(a.y.abs().to_u32_sat())
+    if t.barrida {
+        let (k, resto) = seccion(b, t, p)
+        let malla = b.instancias_pelo[t.objeto].directa
+        let x = b.atributos[t.ia].local
+        let y = b.atributos[t.ib].local
+        let medio = y.sub(x).try_normalize() ?? math.Vec3.Y
+        let ta = medio
+        let tb = medio
+        if a.y > 0.0 {
+            let ant = x.sub(b.atributos[t.ia-1].local).try_normalize() ?? medio
+            ta = ant.add(medio).try_normalize() ?? medio
+        }
+        if b.atributos[t.ib].datos.y >= 0.0 {
+            let sig = b.atributos[t.ib+1].local.sub(y).try_normalize() ?? medio
+            tb = sig.add(medio).try_normalize() ?? medio
+        }
+        eje = malla.mul_vec3(ta.lerp(tb, k))
+        centro = t.a.add(t.u.scale(k))
+        radial = malla.mul_vec3(resto)
+        raiz = t.cara_local.to_u32() - a.y.to_u32_sat()
+    } else {
+        if b.atributos[t.ib].datos.y == a.y { eje = t.v }
+        if b.atributos[t.ic].datos.y == a.y { eje = t.normal }
+    }
     eje = eje.try_normalize() ?? math.Vec3.Y
     let z = eje.cross(d.neg()).try_normalize() ?? motor.lado_camara(eje)
     let frente = z.cross(eje)
     let so = std.f32.clamp(-d.dot(eje), -1.0, 1.0)
     let co = coseno_fibra(so)
-    let h = std.f32.clamp(-n.dot(z), -0.99999, 0.99999)
+    let ancho = if t.barrida {
+        let radio = b.instancias_pelo[t.objeto].inversa.mul_vec3(radial).length()
+        std.num.max(1.0e-12, radio * b.instancias_pelo[t.objeto].directa.transpose().mul_vec3(z).length())
+    } else { 1.0f32 }
+    let h = std.f32.clamp(-radial.dot(z)/ancho, -0.99999, 0.99999)
     let ct = std.num.max(0.0001, coseno_fibra(so / m.ior))
     let st = std.f32.clamp(h * co / (m.ior * ct), -1.0, 1.0)
     let f = fresnel_fibra(co * coseno_fibra(h), m.ior)
-    let raiz = (t.ia / 7).to_u32().wrapping_sub(a.y.abs().to_u32_sat())
     let variacion = 1.0 + m.alcance.z * (2.0 * unidad_cielo(mezcla_cielo(raiz)) - 1.0)
     let paso = perdida(m.base2, variacion * 2.0 * coseno_fibra(st) / ct)
     let vuelta = paso.scale(f)
@@ -75,9 +101,11 @@ fn sigue_fibra(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, p: ma
     let phi = if ruta == 3 { 6.283185307 * w } else { azimut + m.alcance.x * std.f32.ln(r / (1.0 - r)) }
     let dir = eje.scale(si).add(frente.scale(ci * std.f32.cos(phi))).add(z.scale(ci * std.f32.sin(phi))).normalize_or_zero()
     let factor = energia.scale(total / std.num.max(1.0e-20, motor.luminancia(energia)))
-    let o = p.add(g.scale(EPS))
-    let directa = ilumina(b, e, o, n, mut s).mul(m.base)
+    let capa = CapaFibra { eje, frente, z, so, h, st, escala: m.alcance.x, cola, inclinacion: m.alcance.y,
+        varianza: m.rugosidad, r: f, tt, trt, otras }
+    let directa = ilumina_fibra(b, e, centro, capa, mut s)
+    if t.barrida { return (centro, dir, factor, directa) }
     // TT ya incluye el cruce de la fibra. Salta la otra pared del tubo.
-    let salida = if dir.dot(g) < 0.0 { p.add(dir.scale(EPS + 2.0 * a.x.abs() / std.num.max(ci, 0.001))) } else { o }
+    let salida = if dir.dot(g) < 0.0 { p.add(dir.scale(EPS + 2.0 * a.x.abs() / std.num.max(ci, 0.001))) } else { centro }
     (salida, dir, factor, directa)
 }

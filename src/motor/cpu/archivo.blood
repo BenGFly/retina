@@ -12,10 +12,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks, std.s
         std.sys.Stdio.eprintln("Uso: --cpu imagen.png [ancho 2..8192] [muestras] [hilos 1..64] [simd|scalar] [oidn]")
         return 2
     }
-    let a = motor.Ajustes { ancho: w, alto: w * 9 / 16, muestras: m, rebotes: 5 }
+    let a = motor.Ajustes { ancho: w, alto: w * 9 / 16, trozos: 1, muestras: m, rebotes: 5 }
     let hilos = std.num.min(h, a.alto.to_u64())
     let inicio = std.perf.now_ns()
-    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn, Escuela {}, CacheCPU {}, 1, 0, [])
+    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn, Escuela {}, CacheCPU {}, 1, 0, [], 0)
     if oidn && !limpia_plano(mut plano, a) { return 1 }
     let rgb = termina(plano.color, e.revelado, a, oidn)
     let us = (std.perf.now_ns() - inicio) / 1000

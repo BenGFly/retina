@@ -121,3 +121,16 @@ test "CPU: la ventana reúne las posturas crudas antes de limpiar y vuelve al ce
         assert e.revelado.exposicion == 2.25
     }
 }
+
+test "CPU: el fondo solo gira con la cámara y el cristal conserva su propia capa" {
+    let a = motor.Ajustes { ancho: 1, alto: 1 }
+    let c = motor.Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.Z.neg() }
+    let movida = motor.Camara { ojo: math.Vec3.X, mira: math.Vec3.X.sub(math.Vec3.Z) }
+    let cielo = Guia { fondo: true, p: math.Vec3.Z.neg() }
+    let cristal = Guia { p: math.Vec3.Z.neg(), vidrio: true, transmite: true, normal: math.Vec3.Z }
+    let x: Vec<math.Vec3> = [math.Vec3.X]
+    let y: Vec<math.Vec3> = [math.Vec3.X.scale(1.1)]
+    assert par_estable(x, [cielo], c, y, [cielo], movida, a, 1)[0].x > 1.0
+    assert par_estable(x, [cristal], c, y, [cristal], c, a, 1)[0].x > 1.0
+    assert par_estable(x, [cristal], c, y, [cielo], c, a, 1)[0].x == 1.0
+}

@@ -33,6 +33,13 @@ priv fn bits_muestra(x: u64) -> u32 {
     n
 }
 
+// La primera vuelta de cada instante ocupa un tramo consecutivo. Las
+// muestras adaptativas van detrás sin cambiar los índices de la base.
+fn indice_trozo(trozo: u64, pasos: u64, n: u64, limite: u64, m: u64) -> u64 {
+    if m < n { return trozo*n+m }
+    pasos*n+trozo*n*(limite-1)+(m-n)
+}
+
 fn siembra(a: motor.Ajustes, x: u32, y: u32, total: u64) -> (u32, u32) {
     let b = bits_muestra(total)
     if b + 2*bits_muestra(std.num.max(a.ancho, a.alto).to_u64()) <= 32 {
@@ -62,4 +69,17 @@ test "CPU: cada eje de Sobol cubre los 16 estratos una vez" {
         y = y | (1u32 << (p.y*16.0).to_u32())
     }
     assert x == 65535 && y == 65535
+}
+
+test "CPU: los instantes y las muestras adicionales ocupan intervalos disjuntos de Sobol" {
+    let usados = Vec.filled(60, false)
+    for k in 0..5u64 {
+        for j in 0..12u64 {
+            let i = indice_trozo(k, 5, 3, 4, j)
+            assert i < 60 && !usados[i]
+            usados[i] = true
+            if j < 3 { assert i == k*3+j }
+        }
+    }
+    for visto in usados { assert visto }
 }

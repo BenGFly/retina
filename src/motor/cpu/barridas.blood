@@ -1,0 +1,102 @@
+// Envolvente de una esfera de centro y radio lineales. Se interseca en
+// coordenadas del objeto para conservar también las escalas no uniformes.
+namespace motor.cpu
+
+@derive(Copy)
+struct InstanciaPelo { directa: math.Mat3, inversa: math.Mat3 }
+
+fn agrega_barridas(mut b: Arbol, m: motor.Malla, o: motor.Objeto, indice: u64) {
+    let directa = o.t.matrix3()
+    let inversa = match directa.try_inverse() { .Some(i) => i, .None => return }
+    b.instancias_pelo[indice] = InstanciaPelo { directa, inversa }
+    let inicio = b.atributos.len()
+    for j in 0..m.n_vertices() {
+        let (local, _) = m.vertice_en_pose(o, j)
+        let datos = math.Vec2.new(m.vertices[j*8+3], m.vertices[j*8+7])
+        b.atributos.push(Atributos { local, datos, uv: math.Vec2.ZERO, normal: math.Vec3.ZERO })
+    }
+    let mt = directa.transpose()
+    let v = math.Vec3.new(mt.x_axis.length(), mt.y_axis.length(), mt.z_axis.length())
+    for k in m.indices {
+        let ia = inicio + k.to_u64()
+        let p = b.atributos[ia].local
+        let q = b.atributos[ia+1].local
+        b.caras.push(Triangulo { barrida: true, objeto: indice, cara_local: k.to_u64(), ia, ib: ia+1, ic: ia,
+            a: o.t.transform_point3(p), u: directa.mul_vec3(q.sub(p)), v, normal: math.Vec3.ZERO,
+            material: o.material.to_u64(), camara: o.en_camara, sombra: o.da_sombra })
+    }
+}
+
+// Como en movimiento.comp y pelo.glsl, el centro de la esfera tangente
+// sigue ambas posturas. Se conserva el desplazamiento radial en el objeto.
+fn seccion(b: Arbol, t: Triangulo, p: math.Vec3) -> (f32, math.Vec3) {
+    let a = b.atributos[t.ia]
+    let z = b.atributos[t.ib]
+    let u = z.local.sub(a.local)
+    let x = b.instancias_pelo[t.objeto].inversa.mul_vec3(p.sub(t.a))
+    let dr = z.datos.x - a.datos.x
+    let den = u.length_sq() - dr*dr
+    let f = if den > 1.0e-22 { std.f32.clamp((x.dot(u) + a.datos.x*dr)/den, 0.0, 1.0) }
+        else if dr > 0.0 { 1.0f32 } else { 0.0f32 }
+    (f, x.sub(u.scale(f)))
+}
+
+// Acercar el origen al centro evita restar dos cuadrados grandes al
+// resolver fibras subpíxel. Solo cuenta la entrada, pues la salida se
+// incluye en el modelo de dispersión de la fibra.
+priv fn esfera_hebra(o: math.Vec3, d: math.Vec3, dd: f32, radio: f32) -> f32 {
+    let t = -d.dot(o)/dd
+    let h = radio*radio - o.add(d.scale(t)).length_sq()
+    if h < 0.0 || radio <= 0.0 { return LEJOS }
+    t - std.f32.sqrt(h/dd)
+}
+
+fn impacto_hebra(o: math.Vec3, d: math.Vec3, u: math.Vec3, ra: f32, rb: f32, raiz: bool) -> f32 {
+    let dd = d.length_sq()
+    if dd <= 0.0 { return LEJOS }
+    let dr = rb - ra
+    let den = u.length_sq() - dr*dr
+    if den <= 1.0e-22 {
+        if dr > 0.0 { return esfera_hebra(o.sub(u), d, dd, rb) }
+        return esfera_hebra(o, d, dd, ra)
+    }
+    let du = d.dot(u)
+    // En la zona lateral se minimiza |x - f*u|² - (ra + f*dr)².
+    // Derivar respecto a f da una función afín de la distancia al rayo.
+    let cerca = -o.dot(d)/dd
+    let x = o.add(d.scale(cerca))
+    let f = (x.dot(u) + ra*dr)/den
+    let y = x.sub(u.scale(f))
+    let radio = ra + f*dr
+    let a = dd - du*du/den
+    let b = y.dot(d)
+    let c = y.length_sq() - radio*radio
+    let disc = b*b - a*c
+    if disc >= 0.0 {
+        let s = std.f32.sqrt(disc)
+        if b < 0.0 || a != 0.0 {
+            let z = if b < 0.0 { c/(s-b) } else { (-b-s)/a }
+            let k = f + z*du/den
+            if k >= 0.0 && k <= 1.0 { return cerca + z }
+        }
+    }
+    // Tapas encadenadas: solo la primera raíz y el final de cada tramo.
+    if raiz {
+        let t = esfera_hebra(o, d, dd, ra)
+        if t < LEJOS && o.add(d.scale(t)).dot(u) + ra*dr <= 0.0 { return t }
+    }
+    let z = esfera_hebra(o.sub(u), d, dd, rb)
+    if z < LEJOS && o.sub(u).add(d.scale(z)).dot(u) + rb*dr >= 0.0 { return z }
+    LEJOS
+}
+
+fn primitiva(mut h: Choque, r: Rayo, i: u64, b: Arbol) {
+    let t = b.caras[i]
+    if !t.barrida { escalar(mut h, r, i, t); return }
+    let m = b.instancias_pelo[t.objeto].inversa
+    let a = b.atributos[t.ia]
+    let z = b.atributos[t.ib]
+    let distancia = impacto_hebra(m.mul_vec3(r.o.sub(t.a)), m.mul_vec3(r.d), z.local.sub(a.local),
+        a.datos.x, z.datos.x, a.datos.y == 0.0)
+    registra(mut h, r.uso, i, t, distancia)
+}

@@ -5,6 +5,7 @@ namespace motor.cpu
 struct Escuela {
     activa: bool = false
     ruleta: bool = false
+    minimo: f32 = 0.0
     k: u32 = 0
     ancho: u64 = 0
     alto: u64 = 0
@@ -37,6 +38,7 @@ struct Nota {
     fuerza: f32 = -1.0
     prob: f32 = 1.0
     alza: f32 = 1.0
+    minimo: f32 = 0.0
     empeno: f32 = 1.0
     directa: f32 = 0.0
 }
@@ -45,7 +47,11 @@ fn aprende(a: motor.Ajustes) -> Escuela {
     if a.exacto || a.trozos < 4 || (!a.guia && !a.ruleta) { return Escuela {} }
     let w = a.ancho.to_u64()
     let h = a.alto.to_u64()
-    let e = Escuela { activa: true, ruleta: a.ruleta, ancho: w, alto: h, media: Vec.filled(w*h, 0.0f32) }
+    // Con pocas muestras, cortar los primeros rebotes deja muchos
+    // píxeles sin luz indirecta. Reducir gradualmente la protección.
+    let total = a.trozos.to_f32()*a.muestras.to_f32()
+    let minimo = std.num.min(1.0, 8.0/total)
+    let e = Escuela { activa: true, minimo, ruleta: a.ruleta, ancho: w, alto: h, media: Vec.filled(w*h, 0.0f32) }
     if a.guia {
         let n = ((w+15)/16)*((h+15)/16)
         e.masa = Vec.filled(n*389, 0.0f32)
@@ -68,7 +74,7 @@ priv fn zona_eje(i: u64, lado: u64, tam: u64, mut s: u32) -> u64 {
 }
 
 fn inicia_nota(e: Escuela, x: u64, y: u64, mut s: u32) -> Nota {
-    let n = Nota { valida: true }
+    let n = Nota { valida: true, minimo: e.minimo }
     if e.ruleta && e.k > 1 {
         let i = zona_eje(x, 8, e.ancho, mut s)
         let j = zona_eje(y, 8, e.alto, mut s)
@@ -84,8 +90,10 @@ fn inicia_nota(e: Escuela, x: u64, y: u64, mut s: u32) -> Nota {
 
 fn continua(mut peso: math.Vec3, luz: math.Vec3, paso: u64, mut nota: Nota, mut s: u32) -> bool {
     let m = std.num.max(peso.x, std.num.max(peso.y, peso.z))
-    let p = if paso > 2 { std.num.min(0.95, std.num.min(nota.empeno, 1.0)*m) }
-        else { std.num.clamp(nota.empeno*m, 0.1, 1.0) }
+    // En tomas breves no hay margen para perder el camino que cruza
+    // dos caras de un vidrio antes de encontrar una superficie mate.
+    let p = if nota.minimo == 1.0 && paso <= 5 { 1.0f32 } else if paso > 2 { std.num.clamp(std.num.min(nota.empeno, 1.0)*m, 0.95*nota.minimo, 0.95) }
+        else { std.num.clamp(nota.empeno*m, std.num.max(nota.minimo, 0.1), 1.0) }
     nota.paso = paso
     if nota.fuerza < 0.0 {
         nota.fuerza = m
@@ -123,12 +131,12 @@ fn direccion_cpu(c: u64, u: f32, v: f32) -> math.Vec3 {
         std.f32.sin(f)*(if y < 0.0 { -k } else { k }), if h < 0.0 { r*r-1.0 } else { 1.0-r*r })
 }
 
-priv fn pdf_tabla(e: Escuela, zona: u64, c: u64) -> f32 {
+fn pdf_tabla(e: Escuela, zona: u64, c: u64) -> f32 {
     let i = zona*257+c
     (e.tabla[i+1]-e.tabla[i])*20.37183272
 }
 
-priv fn sortea_cpu(e: Escuela, zona: u64, mut s: u32) -> math.Vec3 {
+fn sortea_cpu(e: Escuela, zona: u64, mut s: u32) -> math.Vec3 {
     let u = azar(mut s)
     let a = zona*257
     let b = a+256
@@ -143,7 +151,8 @@ priv fn sortea_cpu(e: Escuela, zona: u64, mut s: u32) -> math.Vec3 {
 fn rebote_guiado(e: Escuela, mut nota: Nota, n: math.Vec3, luz: math.Vec3, mut peso: math.Vec3, mut s: u32) -> (math.Vec3, f32) {
     let aprende_aqui = e.parte.len() > 0 && nota.antes < 0.0
     let t = if aprende_aqui { e.parte[nota.zona] } else { 0.0f32 }
-    let d = if t > 0.0 && azar(mut s) < t { sortea_cpu(e, nota.zona, mut s) } else { difusa(n, mut s) }
+    let selector = mezcla_grano(s, 0xadab1234)
+    let d = if t > 0.0 && azar(mut selector) < t { sortea_cpu(e, nota.zona, mut s) } else { difusa(n, mut s) }
     let coseno = std.num.max(0.0, d.dot(n))/3.14159265
     if !aprende_aqui { return (d, coseno) }
     nota.antes = motor.luminancia(luz)
@@ -181,7 +190,7 @@ priv fn registra_guia(mut e: Escuela, nota: Nota, escala: f32) {
     let i = nota.zona*389
     let x = std.num.max(nota.color-nota.antes, 0.0)*nota.prob*escala
     e.masa[i+nota.celda] += std.num.min(x*x*nota.densidad, 1.0)
-    if e.parte[nota.zona] == 0.0 { return }
+    if nota.tabla <= 0.0 { return }
     for j in 0..5u64 {
         let t = alfa_cpu(j)
         let p = (1.0-t)*nota.material + t*nota.tabla
@@ -233,7 +242,14 @@ priv fn prepara_zonas(mut e: Escuela) {
             num += peso*alfa_cpu(t)
             den += peso
         }
-        e.parte[i] = if e.k == 0 { 0.5 } else { num/den }
+        // Las primeras tablas apenas tienen observaciones por casilla.
+        // En tomas breves se conserva una mayoría de muestras del material.
+        // A baja resolución de muestreo se mide primero la tabla sin
+        // usarla para desviar caminos. Hace falta ganar al material.
+        let ventaja = (total[256]-menor)/std.num.max(total[256], 1.0)
+        let confianza = std.num.clamp((ventaja-0.05)*2.0, 0.0, 1.0)
+        let parte = if e.k == 0 { 0.5f32 } else { num/den }
+        e.parte[i] = parte*(1.0-e.minimo*(1.0-confianza))
     }
 }
 

@@ -1,0 +1,72 @@
+namespace motor.cpu
+
+test "CPU: Fresnel, reflexión interna total y lámina con dos interfaces" {
+    assert (fresnel_cpu(1.0, 1.5)-0.04).abs() < 0.00001
+    assert fresnel_cpu(0.5, 1.0/1.5) == 1.0
+    assert fresnel_cpu(0.0, 1.0) == 0.0
+    let m = motor.Material { fino: true, base: math.Vec3.X }
+    let s = 120u32
+    let reflejos = 0u32
+    for _ in 0..8192u32 {
+        let (d, f, pasa) = vidrio_cpu(m, math.Vec3.Y, math.Vec3.Y, math.Vec3.Y, true, true, mut s)
+        if pasa { assert d.y == -1.0 && f.y == 0.0 }
+        else { assert d.y == 1.0 && f.y == 1.0; reflejos += 1 }
+    }
+    assert (reflejos.to_f32()/8192.0-2.0*0.04/1.04).abs() < 0.012
+}
+
+test "CPU: el vidrio GGX usa el mismo cociente en el muestreo y la evaluación" {
+    let m = motor.Material { cristal: 1.0, rugosidad: 0.4, base: math.Vec3.splat(0.25) }
+    let c = CapasCPU { vidrio: true, pasa: math.Vec3.splat(0.5), eta: 1.5, ..capas_cpu(m, 1.0, false) }
+    let s = 801u32
+    let wo = math.Vec3.new(0.6, 0.8, 0.0)
+    let cuenta = 0u32
+    for _ in 0..4096u32 {
+        let (d, peso, pasa) = vidrio_cpu(m, math.Vec3.Y, math.Vec3.Y, wo, true, true, mut s)
+        if peso.x == 0.0 { continue }
+        assert pasa == (d.y < 0.0)
+        let (f, pdf) = evalua_vidrio(c, math.Vec3.Y, wo, d)
+        assert pdf > 0.0 && (peso.x-f.x/pdf).abs() < 0.0001
+        cuenta += 1
+    }
+    assert cuenta > 3900
+}
+
+test "CPU: la mezcla de capas conserva el mate y distingue el reflejo de una luz puntual" {
+    let n = math.Vec3.Y
+    let m = motor.Material { ior: 1.0, base: math.Vec3.splat(0.75) }
+    let c = capas_cpu(m, 1.0, true)
+    let (f, pdf) = evalua_capas(c, n, n, n)
+    assert c.ps == 0.0 && (f.x/pdf-0.75).abs() < 0.00001
+    let mixto = capas_cpu(motor.Material { ior: 1.5, barniz: 0.8, tela: math.Vec3.X, hoja: 0.3 }, 0.45, true)
+    assert (mixto.pd+mixto.ps+mixto.pt+mixto.pc+mixto.ph-1.0).abs() < 0.00001
+    assert mixto.pd > 0.0 && mixto.ps > 0.0 && mixto.pt > 0.0 && mixto.pc > 0.0 && mixto.ph > 0.0
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        e.lamparas.push(motor.Lampara { tipo: .Punto, posicion: n, luz: math.Vec3.splat(1.0), radio: 0.0 })
+        let b = prepara(e, false)
+        let s = 123u32
+        let metal = capas_cpu(motor.Material { metal: 1.0, rugosidad: 0.2 }, 1.0, false)
+        let v = VerticeCPU { p: math.Vec3.ZERO, n, g: n, wo: n, c: metal, guia: 0.0, fin: false }
+        let brillo = luces_capas(b, e, v, Escuela {}, Nota {}, false, mut s)
+        assert brillo.x > 20.0
+    }
+}
+
+test "CPU: los reflejos bajo una hoja no suman transmisión difusa" {
+    let n = math.Vec3.Y
+    let c = capas_cpu(motor.Material { hoja: 0.6, rugosidad: 1.0 }, 1.0, false)
+    let v = VerticeCPU { p: math.Vec3.ZERO, n, g: n, wo: n, c, guia: 0.0, fin: false }
+    let s = 221u32
+    let nota = Nota {}
+    let nulas = 0u32
+    for _ in 0..128u32 {
+        let (d, f, pdf, mate) = rebote_capas(v, Escuela {}, mut nota, math.Vec3.ZERO, c.pd+c.ph+0.5*c.ps, mut s)
+        assert !mate
+        if d.y < 0.0 {
+            assert f.length_sq() == 0.0 && pdf == 0.0
+            nulas += 1
+        }
+    }
+    assert nulas > 0 && nulas < 128
+}
