@@ -1,0 +1,164 @@
+namespace motor.cpu
+
+fn muestra() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let rojo = e.material(motor.Material { base: math.Vec3.new(0.85, 0.03, 0.01) })
+    let gris = e.material(motor.Material {})
+    let suelo = e.malla(motor.formas.suelo(7.0, 7.0))
+    let bola = e.malla(motor.formas.esfera(12, 6))
+    let _ = e.objeto(suelo, gris, math.Transform.IDENTITY)
+    let _ = e.objeto(bola, rojo, math.Transform.from_translation(math.Vec3.Y))
+    e.camara = motor.Camara { ojo: math.Vec3.new(0.0, 1.5, 5.0), mira: math.Vec3.Y, fov: 40.0 }
+    e.lamparas.push(motor.Lampara { tipo: .Punto, luz: math.Vec3.splat(32.0), posicion: math.Vec3.new(1.0, 3.0, 4.0) })
+    e
+}
+
+test "CPU: el BVH y las hojas SIMD encuentran el mismo triángulo que la búsqueda exhaustiva" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let b = prepara(e, false)
+        let v = prepara(e, true)
+        assert b.nodos.len() > 1 && v.paquetes.len() > 0
+        let s = 71u32
+        let aciertos = 0u64
+        for i in 0..2048 {
+            let o = math.Vec3.new(azar(mut s) * 8.0 - 4.0, azar(mut s) * 4.0, azar(mut s) * 8.0 - 4.0)
+            let d = if i % 3 == 0 { math.Vec3.Y.neg() } else {
+                math.Vec3.new(azar(mut s) - 0.5, azar(mut s) - 0.5, azar(mut s) - 0.5).normalize_or_zero()
+            }
+            let r = Rayo { o, d, uso: .Camara }
+            let h = Choque { t: LEJOS, cara: b.caras.len() }
+            for j in 0..b.caras.len() { escalar(mut h, r, j, b.caras[j]) }
+            if h.t < LEJOS { aciertos += 1 }
+            let x = busca(b, r, LEJOS)
+            let y = busca(v, r, LEJOS)
+            assert x.cara == h.cara && y.cara == h.cara && x.t == h.t && y.t == h.t
+        }
+        assert aciertos > 0 && aciertos < 2048
+    }
+}
+
+test "CPU: límites de sombra, rayo sobre el borde, visibilidad y árbol vacío" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = e.malla(motor.formas.suelo(2.0, 2.0))
+        let gris = e.material(motor.Material {})
+        let i = e.objeto(m, gris, math.Transform.IDENTITY)
+        let r = Rayo { o: math.Vec3.new(1.0, 2.0, 0.0), d: math.Vec3.Y.neg(), uso: .Sombra }
+        let b = prepara(e, true)
+        assert busca(b, r, 3.0).t == 2.0
+        assert busca(b, r, 1.0).cara == 2
+        e.objetos[i].da_sombra = false
+        e.objetos[i].en_camara = false
+        let v = prepara(e, true)
+        assert busca(v, r, LEJOS).t == LEJOS
+        r.uso = .Camara
+        assert busca(v, r, LEJOS).t == LEJOS
+        r.uso = .Rebote
+        assert busca(v, r, LEJOS).t == 2.0
+        e.objetos[i].visible = false
+        assert busca(prepara(e, false), r, LEJOS).t == LEJOS
+    }
+}
+
+test "CPU: imagen reproducible con filas impares, SIMD y varios hilos, hasta el PNG" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let a = motor.Ajustes { ancho: 33, alto: 19, muestras: 4, rebotes: 3, semilla: 81 }
+        let ref = fotograma(e, a, Opciones { hilos: 1, vectorial: false })
+        assert ref.len() == 33 * 19 * 4
+        let centro = (9u64 * 33 + 16) * 4
+        assert ref[centro] > 100 && ref[centro] > ref[centro + 1]
+        for h in [1u64, 4u64] {
+            for vectorial in [true, false] {
+                let px = fotograma(e, a, Opciones { hilos: h, vectorial })
+                let png = motor.png.codifica_rgb(a.ancho, a.alto, px.view_of())?
+                let img = image.decode(png.view_of(), image.Caps.default())?
+                assert img.w == a.ancho && img.h == a.alto
+                for i in 0..ref.len() { assert img.pixels[i] == ref[i] }
+            }
+        }
+        a.rebotes = 0
+        let directa = fotograma(e, a, Opciones {})
+        assert directa[centro] < ref[centro]
+    }
+}
+
+test "CPU: una malla emisora ilumina el suelo y una cara interpuesta la tapa" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = e.malla(motor.formas.suelo(2.0, 2.0))
+        let luz = e.material(motor.Material { emision: math.Vec3.splat(10.0) })
+        let gris = e.material(motor.Material {})
+        let _ = e.objeto(m, luz, math.Transform.from_translation(math.Vec3.Y.scale(2.0)))
+        let s = 7u32
+        let b = prepara(e, true)
+        assert b.area == 4.0
+        let l = ilumina(b, e, math.Vec3.ZERO, math.Vec3.Y, mut s)
+        assert l.x > 0.0
+        let _ = e.objeto(m, gris, math.Transform.from_translation(math.Vec3.Y))
+        let tapado = ilumina(prepara(e, true), e, math.Vec3.ZERO, math.Vec3.Y, mut s)
+        assert tapado.x == 0.0
+    }
+}
+
+test "CPU: dos instantes del obturador se promedian antes de la curva" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        e.revelado = motor.Revelado { contraste: -1.0, grano: 0.0, vineta: 0.0, resplandor: 0.0 }
+        let a = motor.Ajustes { ancho: 5, alto: 3, fps: 1.0, trozos: 2, obturador: 1.0, muestras: 1 }
+        let im = animado(mut e, a, Opciones {}, 0, { t, mut x =>
+            let c = math.Vec3.splat(t)
+            x.cielo = motor.Cielo { cenit: c, horizonte: c, suelo: c }
+        })
+        assert im.len() == 60 && im[0] >= 186 && im[0] <= 189
+    }
+}
+
+test "CPU: dos láminas atenúan la sombra en orden de profundidad" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = e.malla(motor.formas.suelo(2.0, 2.0))
+        let gris = e.material(motor.Material { opacidad: 0.5 })
+        for altura in [2.0f32, 1.0f32] {
+            let _ = e.objeto(m, gris, math.Transform.from_translation(math.Vec3.Y.scale(altura)))
+        }
+        let b = prepara(e, true)
+        let c = directa(b, e, math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y, math.Vec3.splat(3.14159265), 3.0)
+        assert (c.x - 0.25).abs() < 0.0001
+    }
+}
+
+test "CPU: detalle, filtro, reparto y vecinos mantienen el tamaño y la secuencia por píxel" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let a = motor.Ajustes { ancho: 9, alto: 5, muestras: 1, trozos: 8, detalle: 2, filtro_pixel: .Harris,
+            rebotes: 2, reparto: 3, fallo: 0.001, estabiliza: 1, fps: 1.0 }
+        let uno = animado(mut e, a, Opciones { hilos: 1, vectorial: false, ultimo: 1 }, 0, { t, mut x => {
+            x.camara.toma = t.to_u32()
+        } })
+        assert e.camara.toma == 0 && uno.len() == 180
+        let varios = animado(mut e, motor.Ajustes { estabiliza: 0, ..a }, Opciones {}, 0, { t, mut x => { x.camara.toma = t.to_u32() } })
+        for i in 0..uno.len() { assert uno[i] == varios[i] }
+    }
+}
+
+test "CPU: el tope solo recorta la luz indirecta fuera del modo exacto" {
+    let c = math.Vec3.splat(20.0)
+    let a = motor.Ajustes { tope: 5.0 }
+    assert recorta(c, a, 0).x == 20.0
+    assert (recorta(c, a, 1).x - 5.0).abs() < 0.001
+    assert recorta(c, motor.Ajustes { exacto: true, ..a }, 1).x == 20.0
+}
+
+test "CPU: cada factor de detalle reduce en luz lineal antes de revelar" {
+    let v = motor.Revelado { contraste: -1.0, grano: 0.0, vineta: 0.0, resplandor: 0.0 }
+    for d in 1..5u32 {
+        let a = amplia(motor.Ajustes { ancho: 1, alto: 1, detalle: d })
+        assert a.alto == d && a.ancho == d
+        let plano: Vec<math.Vec3> = Vec.filled((d*d).to_u64(), math.Vec3.ZERO)
+        plano[0] = math.Vec3.splat((d*d).to_f32()*0.5)
+        let rgba = reduce_cpu(plano, v, a)
+        assert rgba.len() == 4 && rgba[0] >= 186 && rgba[0] <= 189
+    }
+}

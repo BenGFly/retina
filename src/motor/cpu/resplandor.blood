@@ -1,0 +1,77 @@
+// Pirámide de siete niveles y pesos de revelado.comp para detalle 1.
+namespace motor.cpu
+
+fn toma(datos: Vec<math.Vec3>, w: u64, h: u64, u: f32, v: f32) -> math.Vec3 {
+    let x = std.f32.clamp(u * w.to_f32() - 0.5, 0.0, (w - 1).to_f32())
+    let y = std.f32.clamp(v * h.to_f32() - 0.5, 0.0, (h - 1).to_f32())
+    let i = x.to_u64()
+    let j = y.to_u64()
+    let ii = std.num.min(i + 1, w - 1)
+    let jj = std.num.min(j + 1, h - 1)
+    let f = x - i.to_f32()
+    let a = datos[j*w+i].lerp(datos[j*w+ii], f)
+    let b = datos[jj*w+i].lerp(datos[jj*w+ii], f)
+    a.lerp(b, y - j.to_f32())
+}
+
+fn brillo(datos: Vec<math.Vec3>, w: u64, h: u64, nivel: u32) -> Vec<math.Vec3> {
+    let ancho = std.num.max(1u64, w / 2)
+    let alto = std.num.max(1u64, h / 2)
+    let sal: Vec<math.Vec3> = Vec.with_capacity(ancho * alto)
+    for j in 0..alto {
+        for i in 0..ancho {
+            let u = (i.to_f32() + 0.5) / ancho.to_f32()
+            let v = (j.to_f32() + 0.5) / alto.to_f32()
+            let c = toma(datos, w, h, u, v).scale(0.25)
+            for k in 0..4 {
+                let x = (if k % 2 == 0 { -1.0f32 } else { 1.0 }) / w.to_f32()
+                let y = (if k < 2 { -1.0f32 } else { 1.0 }) / h.to_f32()
+                c = c.add(toma(datos, w, h, u+x, v+y).scale(0.125))
+                c = c.add(toma(datos, w, h, u+2.0*x, v+2.0*y).scale(0.0625))
+            }
+            sal.push(c.min(math.Vec3.splat(400.0)))
+        }
+    }
+    if nivel == 7 { return sal }
+    let menor = brillo(sal, ancho, alto, nivel + 1)
+    let a = std.num.max(1u64, ancho / 2)
+    let b = std.num.max(1u64, alto / 2)
+    for j in 0..alto {
+        for i in 0..ancho {
+            let u = (i.to_f32() + 0.5) / ancho.to_f32()
+            let v = (j.to_f32() + 0.5) / alto.to_f32()
+            let c = toma(menor, a, b, u, v).scale(0.25)
+            for k in 0..4 {
+                let x = (if k % 2 == 0 { -1.0f32 } else { 1.0 }) / a.to_f32()
+                let y = (if k < 2 { -1.0f32 } else { 1.0 }) / b.to_f32()
+                c = c.add(toma(menor, a, b, u+x, v+y).scale(0.0625))
+                let lateral = if k < 2 { toma(menor, a, b, u+x, v) }
+                    else { toma(menor, a, b, u, v + x * a.to_f32() / b.to_f32()) }
+                c = c.add(lateral.scale(0.125))
+            }
+            sal[j*ancho+i] = sal[j*ancho+i].lerp(c, 0.5)
+        }
+    }
+    sal
+}
+
+fn convierte(plano: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes) -> Vec<u8> {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    let halo: Vec<math.Vec3> = if v.resplandor > 0.0 { brillo(plano, w, h, 1) } else { [] }
+    let salida: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for j in 0..h {
+        for i in 0..w {
+            let c = plano[j*w+i]
+            if halo.len() > 0 {
+                let luz = toma(halo, std.num.max(w/2, 1), std.num.max(h/2, 1),
+                    (i.to_f32()+0.5)/w.to_f32(), (j.to_f32()+0.5)/h.to_f32())
+                c = c.lerp(luz, v.resplandor)
+            }
+            let rgb = revela(c, v, a, i.to_u32(), j.to_u32())
+            for x in [rgb.x, rgb.y, rgb.z] { salida.push((x * 255.0 + 0.5).to_u32_sat().to_u8()) }
+            salida.push(255)
+        }
+    }
+    salida
+}

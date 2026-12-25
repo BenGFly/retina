@@ -1,0 +1,87 @@
+// Paseo de piel_luz.glsl y coseno deformado de reflejo.glsl.
+// La selección del canal se actualiza en cada choque con el peso del camino.
+namespace motor.cpu
+
+fn supervivencia(base: f32) -> f32 {
+    let x = std.f32.clamp(base, 0.001, 0.999)
+    let t = std.f32.sqrt(std.f32.sqrt(x))
+    let a = 1.8260523782 * std.f32.pow(std.f32.atan(4.98511194385 * x), 1.09686102424)
+    let b = 0.496310210422 * std.f32.pow(std.f32.atan(4.23190299701 * x), 2.40602999408)
+    std.num.min(0.999999, a + (b - a) * t)
+}
+
+fn perdida(st: math.Vec3, t: f32) -> math.Vec3 {
+    math.Vec3.new(std.f32.exp(-st.x * t), std.f32.exp(-st.y * t), std.f32.exp(-st.z * t))
+}
+
+fn paseo(b: Arbol, e: motor.Escena, p: math.Vec3, g: math.Vec3, n: math.Vec3, m: motor.Material,
+    peso: math.Vec3, faltan: u64, alto: u32, fino: bool, mut s: u32) -> (math.Vec3, math.Vec3, math.Vec3, math.Vec3) {
+    let al = math.Vec3.new(supervivencia(m.base.x), supervivencia(m.base.y), supervivencia(m.base.z))
+    let st = math.Vec3.splat(1.0).div(m.alcance.max(math.Vec3.splat(1.0e-5)))
+    let ss = st.mul(al)
+    let w = math.Vec3.splat(1.0)
+    let o = p.sub(g.scale(EPS))
+    let d = difusa(n.neg(), mut s)
+    if d.dot(g) >= 0.0 { d = d.sub(g.scale(2.0 * d.dot(g))) }
+    for k in 0..160 {
+        let pr = w.mul(peso)
+        let total = pr.x + pr.y + pr.z
+        if total <= 1.0e-20 { break }
+        pr = pr.scale(1.0 / total)
+        let u = azar(mut s)
+        let tasa = if u < pr.x { st.x } else if u < pr.x + pr.y { st.y } else { st.z }
+        let t = -std.f32.ln(1.0 - azar(mut s)) / tasa
+        let r = Rayo { o, d, uso: .Rebote }
+        let h = busca(b, r, t)
+        let tr = perdida(st, h.t)
+        if h.t < t {
+            w = w.mul(tr).scale(1.0 / std.num.max(1.0e-20, pr.dot(tr)))
+            let salida = o.add(d.scale(h.t))
+            let cara = b.caras[h.cara]
+            let (suave, uv) = superficie(b, h, salida)
+            let mat = e.materiales[cara.material]
+            let dist = salida.distance(e.camara.ojo)
+            let huella = huella_cpu(b, cara, d, dist, e.camara.fov, alto)
+            suave = normal_nivel(b, e, cara, mat, uv, suave, huella)
+            if fino && (mat.patron == .Escamas || mat.patron == .EscamasOjo || mat.patron == .Granos) {
+                let pixel = dist*2.0*std.f32.tan(e.camara.fov*0.008726646)/alto.to_f32()
+                let _ = superficie_cpu(b, e, cara, salida, uv, d, huella, pixel, true, mut suave)
+            }
+            let ng = if cara.normal.dot(d) > 0.0 { cara.normal } else { cara.normal.neg() }
+            if suave.dot(ng) < 0.0 { suave = suave.neg() }
+            let inicio = salida.add(ng.scale(EPS))
+            let directa = ilumina(b, e, inicio, suave, mut s).mul(w)
+            if b.fotones.sol && faltan > 0 {
+                directa = directa.add(recoge_fotones(b, h, salida, ng, suave, faltan).mul(w))
+            }
+            let siguiente = difusa(suave, mut s)
+            if siguiente.dot(ng) <= 0.0 { w = math.Vec3.ZERO }
+            return (inicio, siguiente, w, directa)
+        }
+        w = w.mul(ss).mul(tr).scale(1.0 / std.num.max(1.0e-20, pr.dot(st.mul(tr))))
+        o = o.add(d.scale(t))
+        let z = 1.0 - 2.0 * azar(mut s)
+        let radio = std.f32.sqrt(std.num.max(0.0, 1.0 - z * z))
+        let angulo = 6.283185307 * azar(mut s)
+        d = math.Vec3.new(radio * std.f32.cos(angulo), radio * std.f32.sin(angulo), z)
+        if k > 12 {
+            let continuar = std.num.min(0.98, std.num.max(w.x, std.num.max(w.y, w.z)))
+            if azar(mut s) >= continuar { break }
+            w = w.scale(1.0 / continuar)
+        }
+    }
+    (p, n, math.Vec3.ZERO, math.Vec3.ZERO)
+}
+
+// Ajuste de MaterialX (Zeltner, Burley y Chiang 2022).
+fn pelusa(m: motor.Material, x: f32) -> (math.Vec3, f32, f32) {
+    let y = std.f32.clamp(m.tela_rugosidad, 0.01, 1.0)
+    let s = y * (0.0206607 + 1.58491 * y) / (0.0379424 + y * (1.32227 + y))
+    let media = y * (-0.193854 + y * (-1.14885 + y * (1.7932 - 0.95943 * y * y))) / (0.046391 + y)
+    let o = y * (0.000654023 + (-0.0207818 + 0.119681 * y) * y) / (1.26264 + y * (-1.92021 + y))
+    let z = (x - media) / s
+    let luz = std.f32.exp(-0.5 * z * z) / (s * 2.506628275) + o
+    let a = std.num.max((2.58126 * x + 0.813703 * y) * y / (1.0 + 0.310327 * x * x + 2.60994 * x * y), 1.0e-4)
+    let b = std.f32.sqrt(std.num.max(0.0, 1.0 - x)) * (y - 1.0) * y * y * y / (2.54053e-5 + 1.71228 * x - 1.71506 * x * y + 1.34174 * y * y)
+    (m.tela.scale(luz).clamp(math.Vec3.ZERO, math.Vec3.splat(1.0)), a, b)
+}

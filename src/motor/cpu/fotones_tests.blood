@@ -1,0 +1,60 @@
+namespace motor.cpu
+
+test "CPU: una placa de cristal transmite fotones al suelo, sin fugas por detrás" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let cristal = e.material(motor.Material { cristal: 1.0, ior: 1.5, rugosidad: 0.0, base: math.Vec3.splat(1.0) })
+        let mate = e.material(motor.Material {})
+        let caja = e.malla(motor.formas.caja(math.Vec3.new(2.0, 0.2, 2.0), 0.0, 1))
+        let suelo = e.malla(motor.formas.suelo(8.0, 8.0))
+        let _ = e.objeto(caja, cristal, math.Transform.from_translation(math.Vec3.Y))
+        let _ = e.objeto(suelo, mate, math.Transform.IDENTITY)
+        e.cielo = motor.Cielo { sol: math.Vec3.Y, radio_sol: 0.0, luz_sol: math.Vec3.X }
+        let a = motor.Ajustes { ancho: 12, alto: 8, causticas: 4096, rebotes: 4 }
+        let b = prepara(e, true)
+        assert !lanza_fotones(b, e, motor.Ajustes { exacto: true, ..a }).sol
+        assert !lanza_fotones(b, e, motor.Ajustes { causticas: 0, ..a }).sol
+        b.fotones = lanza_fotones(b, e, a)
+        assert b.fotones.sol && b.fotones.datos.len() > 1000
+        let o = math.Vec3.new(0.05, 0.5, 0.05)
+        let h = busca(b, Rayo { o, d: math.Vec3.Y.neg(), uso: .Rebote }, LEJOS)
+        let p = o.sub(math.Vec3.Y.scale(h.t))
+        let l = recoge_fotones(b, h, p, math.Vec3.Y, math.Vec3.Y, 4)
+        assert l.x > 0.0 && l.y == 0.0 && l.z == 0.0
+        assert recoge_fotones(b, h, p, math.Vec3.Y.neg(), math.Vec3.Y.neg(), 4).x == 0.0
+        let escalar = prepara(e, false)
+        escalar.fotones = lanza_fotones(escalar, e, a)
+        assert recoge_fotones(escalar, h, p, math.Vec3.Y, math.Vec3.Y, 4).x == l.x
+        e.materiales[cristal.to_u64()].fino = true
+        assert !lanza_fotones(b, e, a).sol
+    }
+}
+
+test "CPU: el paseo recoge fotones en la cara de salida y respeta el límite de rebotes" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let piel = motor.Material { translucido: 1.0, alcance: math.Vec3.splat(1.0) }
+        let mate = e.material(piel)
+        let cristal = e.material(motor.Material { cristal: 1.0, rugosidad: 0.18, base: math.Vec3.splat(1.0) })
+        let placa = e.malla(motor.formas.caja(math.Vec3.new(2.0, 0.2, 2.0), 0.0, 1))
+        let pared = e.malla(motor.formas.suelo(8.0, 8.0))
+        let _ = e.objeto(placa, cristal, math.Transform.from_translation(math.Vec3.Y.neg()))
+        let _ = e.objeto(pared, mate, math.Transform.from_translation(math.Vec3.Y.scale(-0.001)))
+        e.cielo = motor.Cielo { sol: math.Vec3.Y.neg(), radio_sol: 0.2, luz_sol: math.Vec3.X }
+        let a = motor.Ajustes { ancho: 12, alto: 8, causticas: 4096, rebotes: 4 }
+        let b = prepara(e, true)
+        b.fotones = lanza_fotones(b, e, a)
+        assert b.fotones.sol
+        let s = 42u32
+        let (_, _, _, con) = paseo(b, e, math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y, piel, math.Vec3.splat(1.0), 4, 8, true, mut s)
+        s = 42
+        let (_, _, _, sin) = paseo(b, e, math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y, piel, math.Vec3.splat(1.0), 0, 8, true, mut s)
+        assert con.is_finite() && con.x > sin.x && con.y == 0.0 && con.z == 0.0
+        let lado = b.fotones.lado
+        let otro = lanza_fotones_en(b, e, a, a.semilla, 1)
+        assert otro.lado != lado
+        let cantidad = e.mallas[placa].n_triangulos()
+        e.mallas[placa].mats = Vec.filled(cantidad, cristal)
+        assert !lanza_fotones(b, e, a).sol
+    }
+}

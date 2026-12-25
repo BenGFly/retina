@@ -1,0 +1,50 @@
+namespace motor
+
+priv fn rechaza_cpu(n: u32, a: Ajustes, clave: u64) -> bool needs { std.sys.Fs } {
+    let _ = lee_cpu("/prueba.rcpu", n, a, clave) catch { ErrorCrudo { .. } => return true }
+    false
+}
+
+test "CPU: guardar y abrir en directo y Zstd conserva cada bit del color lineal" {
+    provide { std.sys.MemFs } {
+        let a = Ajustes { ancho: 32, alto: 16, detalle: 2 }
+        let color: Vec<math.Vec3> = Vec.filled(512, math.Vec3.new(0.25, 8.0, 0.123))
+        color[511] = math.Vec3.new(-0.15, 0.0, 20.0)
+        for comprime in [false, true] {
+            let tam = guarda_cpu("/prueba.rcpu", 3, a, 12345, color, comprime)?
+            if comprime { assert tam < 48+512*12 } else { assert tam == 48+512*12 }
+            let rec = lee_cpu("/prueba.rcpu", 3, a, 12345)?
+            assert rec.len() == color.len()
+            for i in 0..color.len() {
+                assert std.f32.to_bits(rec[i].x) == std.f32.to_bits(color[i].x)
+                assert std.f32.to_bits(rec[i].y) == std.f32.to_bits(color[i].y)
+                assert std.f32.to_bits(rec[i].z) == std.f32.to_bits(color[i].z)
+            }
+            assert rechaza_cpu(4, a, 12345)
+            assert rechaza_cpu(3, a, 12344)
+            assert rechaza_cpu(3, Ajustes { ancho: 16, alto: 32, ..a }, 12345)
+            assert rechaza_cpu(3, Ajustes { detalle: 1, ..a }, 12345)
+            let b = std.sys.Fs.read("/prueba.rcpu")?
+            b[48] = b[48] ^ 1
+            std.sys.Fs.write_atomic("/prueba.rcpu", b.view_of())?
+            assert rechaza_cpu(3, a, 12345)
+            std.sys.Fs.write_atomic("/prueba.rcpu", b.view_of()[0..20])?
+            assert rechaza_cpu(3, a, 12345)
+        }
+    }
+}
+
+test "CPU: una carga Zstd con suma válida no puede exceder el plano de la sesión" {
+    provide { std.sys.MemFs } {
+        let a = Ajustes { ancho: 32, alto: 16 }
+        let color: Vec<math.Vec3> = Vec.filled(512, math.Vec3.ZERO)
+        let _ = guarda_cpu("/prueba.rcpu", 4, a, 19, color, true)?
+        let b = std.sys.Fs.read("/prueba.rcpu")?
+        let dst = b.view_of_mut()
+        std.bytes.store_u32_le_slice(mut dst, 8, 16)
+        let suma = suma_sesion_cpu(dst)
+        std.bytes.store_u64_le_slice(mut dst, 40, suma)
+        std.sys.Fs.write_atomic("/prueba.rcpu", b.view_of())?
+        assert rechaza_cpu(4, Ajustes { ancho: 16, ..a }, 19)
+    }
+}

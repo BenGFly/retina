@@ -1,0 +1,202 @@
+// Una instantánea en coordenadas del mundo. El orden de los nodos es el del
+// recorrido: si falla la caja, saltamos todo el subárbol sin usar una pila.
+namespace motor.cpu
+
+@derive(Copy)
+struct Triangulo {
+    // Barrida: a y u son el inicio y el tramo en el mundo, v contiene
+    // los semiejes de la caja de una esfera de radio unidad, ic repite ia.
+    barrida: bool = false
+    objeto: u64 = 0
+    cara_local: u64 = 0
+    a: math.Vec3
+    u: math.Vec3
+    v: math.Vec3
+    normal: math.Vec3
+    ia: u64
+    ib: u64
+    ic: u64
+    material: u64
+    camara: bool
+    sombra: bool
+}
+
+@derive(Copy)
+struct Nodo {
+    bajo: math.Vec3
+    alto: math.Vec3
+    salto: u64
+    inicio: u64
+    cantidad: u64
+    paquete: u64
+}
+
+@derive(Copy)
+struct Emisor { cara: u64, acumulada: f32 }
+
+struct Arbol {
+    instancias_pelo: Vec<InstanciaPelo> = []
+    fotones: MapaFotones = MapaFotones {}
+    mapas: MapasCPU = MapasCPU {}
+    tabla: Vec<u32> = []
+    atributos: Vec<Atributos> = []
+    emisores: Vec<Emisor> = []
+    area: f32 = 0.0
+    caras: Vec<Triangulo> = []
+    nodos: Vec<Nodo> = []
+    paquetes: Vec<Paquete> = []
+}
+
+fn prepara(e: motor.Escena, vectorial: bool) -> Arbol needs { std.tasks.Tasks } {
+    prepara_con_hebras(e, vectorial, .Automatico)
+}
+
+fn prepara_con_hebras(e: motor.Escena, vectorial: bool, hebras: motor.GeometriaPelo) -> Arbol needs { std.tasks.Tasks } {
+    let b = Arbol {}
+    b.instancias_pelo = Vec.filled(e.objetos.len(), InstanciaPelo { directa: math.Mat3.IDENTITY, inversa: math.Mat3.IDENTITY })
+    b.mapas = piramides_cpu(e)
+    if e.panorama.pixeles.len() == e.panorama.ancho.to_u64() * e.panorama.alto.to_u64() { b.tabla = motor.tabla_del_cielo(e.panorama) }
+    for indice in 0..e.objetos.len() {
+        let o = e.objetos[indice]
+        if !o.visible { continue }
+        if e.mallas[o.malla].curvas && hebras != .Tubos {
+            agrega_barridas(mut b, e.mallas[o.malla], o, indice)
+        } else { agrega_malla(mut b, e.mallas[o.malla], o, indice) }
+    }
+    let n = b.caras.len()
+    if n > 0 { divide(mut b, 0, n, vectorial) }
+    // Tras la partición ya no cambia el índice de cada cara.
+    for i in 0..n {
+        let t = b.caras[i]
+        if !t.barrida && !e.materiales[t.material].adorno && !e.materiales[t.material].farol && motor.luminancia(e.materiales[t.material].emision) > 0.0 {
+            let area = t.u.cross(t.v).length() * 0.5
+            if area > 0.0 {
+                b.area += area
+                b.emisores.push(Emisor { cara: i, acumulada: b.area })
+            }
+        }
+    }
+    b
+}
+
+fn centro(t: Triangulo) -> math.Vec3 {
+    if t.barrida { t.a.add(t.u.scale(0.5)) } else { t.a.add(t.u.add(t.v).scale(1.0 / 3.0)) }
+}
+
+fn divide(mut b: Arbol, inicio: u64, fin: u64, vectorial: bool) {
+    let bajo = math.Vec3.splat(1.0e30)
+    let alto = bajo.neg()
+    let minimo = bajo
+    let maximo = alto
+    let paquete = vectorial
+    for i in inicio..fin {
+        let t = b.caras[i]
+        if t.barrida {
+            let ra = t.v.scale(b.atributos[t.ia].datos.x)
+            let rb = t.v.scale(b.atributos[t.ib].datos.x)
+            bajo = bajo.min(t.a.sub(ra)).min(t.a.add(t.u).sub(rb))
+            alto = alto.max(t.a.add(ra)).max(t.a.add(t.u).add(rb))
+            paquete = false
+        } else {
+            bajo = bajo.min(t.a).min(t.a.add(t.u)).min(t.a.add(t.v))
+            alto = alto.max(t.a).max(t.a.add(t.u)).max(t.a.add(t.v))
+        }
+        minimo = minimo.min(centro(t))
+        maximo = maximo.max(centro(t))
+    }
+    let k = b.nodos.len()
+    let hoja = fin - inicio <= 4
+    let margen = bajo.abs().max(alto.abs()).add(math.Vec3.splat(1.0)).scale(1.0e-6)
+    b.nodos.push(Nodo { bajo: bajo.sub(margen), alto: alto.add(margen), salto: k + 1,
+        inicio, cantidad: if hoja { fin - inicio } else { 0 }, paquete: if paquete { b.paquetes.len() } else { 0xffff_ffff_ffff_ffff } })
+    if hoja {
+        if paquete { b.paquetes.push(empaqueta(b.caras, inicio, fin)) }
+        return
+    }
+    let d = maximo.sub(minimo)
+    let eje = if d.x >= d.y && d.x >= d.z { math.Vec3.X } else if d.y >= d.z { math.Vec3.Y } else { math.Vec3.Z }
+    let corte = minimo.add(maximo).dot(eje) * 0.5
+    let medio = inicio
+    for i in inicio..fin {
+        if centro(b.caras[i]).dot(eje) < corte {
+            b.caras.swap(i, medio)
+            medio += 1
+        }
+    }
+    // Limita la profundidad incluso con centros coincidentes o muy sesgados.
+    let limite = (fin - inicio + 7) / 8
+    if medio - inicio < limite || fin - medio < limite { medio = inicio + (fin - inicio) / 2 }
+    divide(mut b, inicio, medio, vectorial)
+    divide(mut b, medio, fin, vectorial)
+    b.nodos[k].salto = b.nodos.len()
+}
+
+@derive(Copy, Eq)
+enum Uso { Camara, Rebote, Sombra }
+
+@derive(Copy)
+struct Rayo { o: math.Vec3, d: math.Vec3, uso: Uso }
+
+@derive(Copy)
+struct Choque { t: f32, cara: u64 }
+
+const EPS: f32 = 0.0001
+const LEJOS: f32 = 1.0e30
+
+// Un rayo paralelo no recorta el intervalo si ya está entre ambos planos.
+fn inverso(d: f32) -> f32 { if d == 0.0 { LEJOS } else { 1.0 / d } }
+
+@inline(always)
+fn menor(x: f32, y: f32) -> f32 { if x < y { x } else { y } }
+
+@inline(always)
+fn mayor(x: f32, y: f32) -> f32 { if x > y { x } else { y } }
+
+@inline(always)
+fn caja(n: Nodo, r: Rayo, inv: math.Vec3, tope: f32) -> bool {
+    if (r.d.x == 0.0 && (r.o.x < n.bajo.x || r.o.x > n.alto.x))
+        || (r.d.y == 0.0 && (r.o.y < n.bajo.y || r.o.y > n.alto.y))
+        || (r.d.z == 0.0 && (r.o.z < n.bajo.z || r.o.z > n.alto.z)) { return false }
+    let a = n.bajo.sub(r.o).mul(inv)
+    let b = n.alto.sub(r.o).mul(inv)
+    let lo = mayor(menor(a.x, b.x), mayor(menor(a.y, b.y), menor(a.z, b.z)))
+    let hi = menor(mayor(a.x, b.x), menor(mayor(a.y, b.y), mayor(a.z, b.z)))
+    mayor(EPS, lo) <= menor(tope, hi)
+}
+
+@inline(always)
+fn registra(mut h: Choque, uso: Uso, i: u64, c: Triangulo, z: f32) {
+    if (uso == .Camara && !c.camara) || (uso == .Sombra && !c.sombra) { return }
+    if z > EPS && z < h.t { h = Choque { t: z, cara: i } }
+}
+
+@inline(always)
+fn escalar(mut h: Choque, r: Rayo, i: u64, c: Triangulo) {
+    let p = r.d.cross(c.v)
+    let s = r.o.sub(c.a)
+    let q = s.cross(c.u)
+    let det = c.u.dot(p)
+    if det.abs() < 1.0e-10 { return }
+    let x = s.dot(p) / det
+    let y = r.d.dot(q) / det
+    if x < 0.0 || y < 0.0 || x + y > 1.0 { return }
+    registra(mut h, r.uso, i, c, c.v.dot(q) / det)
+}
+
+fn busca(b: Arbol, r: Rayo, tope: f32) -> Choque {
+    let h = Choque { t: tope, cara: b.caras.len() }
+    let inv = math.Vec3.new(inverso(r.d.x), inverso(r.d.y), inverso(r.d.z))
+    let i = 0u64
+    while i < b.nodos.len() {
+        let n = b.nodos[i]
+        if !caja(n, r, inv, h.t) { i = n.salto; continue }
+        i += 1
+        if n.cantidad == 0 { continue }
+        if n.paquete < b.paquetes.len() {
+            cuatro(mut h, r, n, b.caras, b.paquetes[n.paquete])
+        } else {
+            for j in n.inicio..(n.inicio + n.cantidad) { primitiva(mut h, r, j, b) }
+        }
+    }
+    h
+}

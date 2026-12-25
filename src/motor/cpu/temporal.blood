@@ -1,0 +1,59 @@
+// Reproyección de las guías de superficie y rechazo de desoclusiones.
+namespace motor.cpu
+
+fn estabilizado(e: motor.Escena, actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
+    vecino: Vec<math.Vec3>, otra: Vec<Guia>, cam: motor.Camara,
+    a: motor.Ajustes, distancia: u32, crudo: bool, mut sal: Vec<math.Vec3>, mut pesos: Vec<f32>) {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    if c.toma != cam.toma || w == 0 || h == 0 || guia.len() != w * h || otra.len() != w * h
+        || vecino.len() != w * h || actual.len() != w * h || cam.fov <= 0.0 || cam.fov >= 180.0 { return }
+    let frente = cam.mira.sub(cam.ojo).normalize_or_zero()
+    let lado = motor.lado_camara(frente)
+    let alto = lado.cross(frente)
+    let cg = std.f32.cos(cam.giro)
+    let sg = std.f32.sin(cam.giro)
+    let x = lado.scale(cg).add(alto.scale(sg))
+    let y = alto.scale(cg).sub(lado.scale(sg))
+    let foco = 0.5 * h.to_f32() / std.f32.tan(cam.fov * 0.008726646)
+    let demora = 1.0 / std.num.max(1.0, distancia.to_f32())
+    for i in 0..guia.len() {
+        let g = guia[i]
+        if !g.fondo && g.normal.length_sq() < 0.5 { continue }
+        let punto = match punto_vecino(e, g) { .Some(q) => q, .None => continue }
+        let r = if g.fondo { punto } else { punto.sub(cam.ojo) }
+        let z = frente.dot(r)
+        if z <= EPS { continue }
+        let u = 0.5 * w.to_f32() + x.dot(r) * foco / z
+        let v = 0.5 * h.to_f32() - y.dot(r) * foco / z
+        if !(u >= 0.0 && u < w.to_f32() && v >= 0.0 && v < h.to_f32()) { continue }
+        let x0 = std.f32.floor(u - 0.5)
+        let y0 = std.f32.floor(v - 0.5)
+        let tam = z / foco
+        let suma = math.Vec3.ZERO
+        let peso = 0.0f32
+        for j in 0u32..4 {
+            let xx = x0 + (j & 1).to_f32()
+            let yy = y0 + (j >> 1).to_f32()
+            if xx < 0.0 || yy < 0.0 || xx >= w.to_f32() || yy >= h.to_f32() { continue }
+            let k = yy.to_u64() * w + xx.to_u64()
+            let b = otra[k]
+            if b.fondo != g.fondo || b.transmite != g.transmite || b.vidrio != g.vidrio { continue }
+            if !g.fondo && (b.normal.dot(g.normal) < 0.92 || (!g.transmite && b.albedo.distance_sq(g.albedo) > 0.02)) { continue }
+            if b.rastro.objeto != g.rastro.objeto { continue }
+            let delta = b.p.sub(punto)
+            if !g.fondo && delta.dot(frente).abs() > 0.05 * z || delta.length_sq() > 4.0 * tam * tam { continue }
+            if !g.fondo && delta.dot(g.normal).abs() > 0.25 * tam + EPS { continue }
+            // Un cambio grande de luz (por ejemplo el paso de una sombra)
+            // tampoco se arrastra sobre una superficie que sigue en su sitio.
+            let radio = 0.02 + (if crudo { 1.2f32 } else { 0.5f32 }) * std.num.max(actual[i].length(), vecino[k].length())
+            let diferencia = actual[i].distance_sq(vecino[k]) / (radio * radio)
+            if diferencia >= 1.0 { continue }
+            let bilineal = (1.0 - (u - xx - 0.5).abs()) * (1.0 - (v - yy - 0.5).abs())
+            let aporte = demora * bilineal * (1.0 - diferencia)
+            suma = suma.add(vecino[k].scale(aporte))
+            peso += aporte
+        }
+        if peso > 0.0 { sal[i] = sal[i].add(suma); pesos[i] += peso }
+    }
+}

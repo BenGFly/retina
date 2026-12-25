@@ -1,0 +1,83 @@
+// Los colores empaquetados comparten los huecos de UV. Cada vértice se
+// descodifica por separado, antes de interpolar en luz lineal.
+namespace motor.cpu
+
+fn color_vertice(x: f32) -> math.Vec3 {
+    let c = x.to_u32_sat()
+    let rgb = math.Vec3.new((c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32()).scale(1.0 / 255.0)
+    rgb.mul(rgb)
+}
+
+priv fn alfa_vertice(x: f32) -> f32 { if x < 0.0 { 1.0 } else { x } }
+
+// Ojo orientado en +Z en el espacio local del objeto.
+priv fn ojo(p: math.Vec3, m: motor.Material) -> motor.Material {
+    let s = m
+    let e = p.normalize_or_zero()
+    let a = std.f32.acos(std.f32.clamp(e.z, -1.0, 1.0))
+    if a >= 0.635 { return s }
+    let t = std.f32.atan2(e.y, e.x)
+    let rayos = fbm(math.Vec3.new(std.f32.cos(t) * 5.0, std.f32.sin(t) * 5.0, a * 4.0), 4)
+    let f = std.f32.clamp(rayos * 1.1 + transicion_patron(0.34, 0.55, a) * 0.3, 0.0, 1.0)
+    let iris = m.base2.scale((0.35 + 1.15 * f) * (1.0 - 0.75 * transicion_patron(0.52, 0.62, a)))
+    s.base = iris.lerp(m.base, transicion_patron(0.60, 0.635, a))
+    s.base = math.Vec3.splat(0.004).lerp(s.base, transicion_patron(0.33, 0.36, a))
+    s.translucido = 0.0
+    s
+}
+
+fn patrones(b: Arbol, t: Triangulo, p: math.Vec3, m: motor.Material) -> motor.Material {
+    if m.patron != .Vertices && m.patron != .Ojo && m.patron != .OjoMosca && m.patron != .Granos { return m }
+    let area = t.u.cross(t.v).dot(t.normal)
+    if area <= 0.0 { return m }
+    let delta = p.sub(t.a)
+    let u = delta.cross(t.v).dot(t.normal) / area
+    let v = t.u.cross(delta).dot(t.normal) / area
+    let w = 1.0 - u - v
+    let a = b.atributos[t.ia]
+    let y = b.atributos[t.ib]
+    let z = b.atributos[t.ic]
+    if m.patron == .Ojo {
+        return ojo(a.local.scale(w).add(y.local.scale(u)).add(z.local.scale(v)), m)
+    }
+    let s = m
+    let col = color_vertice(a.datos.x).scale(w).add(color_vertice(y.datos.x).scale(u)).add(color_vertice(z.datos.x).scale(v))
+    s.base = m.base.mul(col)
+    if m.patron == .OjoMosca {
+        s.base = col
+        s.rugosidad = 0.2
+    } else if m.patron == .Vertices {
+        if m.usa_alfa() {
+            s.opacidad *= w * alfa_vertice(a.datos.y) + u * alfa_vertice(y.datos.y) + v * alfa_vertice(z.datos.y)
+        } else {
+            let rug = w * a.datos.y + u * y.datos.y + v * z.datos.y
+            if rug >= 0.0 { s.rugosidad = rug }
+        }
+    }
+    s
+}
+
+test "CPU: el color por vértice se interpola tras descodificar y admite UV independientes" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = motor.Malla.vacia()
+        motor.formas.vertice(mut m, math.Vec3.ZERO, math.Vec3.Z, 255.0, 0.0)
+        motor.formas.vertice(mut m, math.Vec3.X, math.Vec3.Z, 65280.0, 0.5)
+        motor.formas.vertice(mut m, math.Vec3.Y, math.Vec3.Z, 16711680.0, 1.0)
+        m.indices = [0, 1, 2]
+        m.uv = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0]
+        let k = e.malla(m)
+        let mat = motor.Material { patron: .Vertices, base: math.Vec3.splat(1.0) }
+        let i = e.material(mat)
+        let _ = e.objeto(k, i, math.Transform.IDENTITY)
+        let b = prepara(e, false)
+        let p = math.Vec3.new(0.25, 0.25, 0.0)
+        let s = patrones(b, b.caras[0], p, mat)
+        assert s.base.distance(math.Vec3.new(0.5, 0.25, 0.25)) < 1.0e-6
+        assert s.rugosidad == 0.375
+        mat.alfa = .Mezcla
+        mat.opacidad = 0.5
+        let a = patrones(b, b.caras[0], p, mat)
+        assert a.opacidad == 0.1875 && a.rugosidad == mat.rugosidad
+    }
+}

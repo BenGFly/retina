@@ -1,0 +1,155 @@
+// ruido.glsl en coordenadas de reposo. xyz es la pendiente y w el valor.
+namespace motor.cpu
+
+fn sm_cpu(v: f32, a: f32, b: f32) -> f32 {
+    let t = std.num.clamp((v-a)/(b-a), 0.0, 1.0)
+    t*t*(3.0-2.0*t)
+}
+
+fn pasa_cpu(v: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
+    c + (d-c)*sm_cpu(v, a, b)
+}
+
+fn sm_g_cpu(v: math.Vec4, a: f32, b: f32) -> math.Vec4 {
+    let k = 1.0/(b-a)
+    let t = std.num.clamp((v.w-a)*k, 0.0, 1.0)
+    v.truncate().scale(6.0*t*(1.0-t)*k).extend(t*t*(3.0-2.0*t))
+}
+
+fn por_cpu(a: math.Vec4, b: math.Vec4) -> math.Vec4 {
+    a.truncate().scale(b.w).add(b.truncate().scale(a.w)).extend(a.w*b.w)
+}
+
+@overflow(wrap)
+fn tres_cpu(p: math.Vec3) -> math.Vec3 {
+    let x = p.x.to_i32().to_u32()*1664525 + 1013904223
+    let y = p.y.to_i32().to_u32()*1664525 + 1013904223
+    let z = p.z.to_i32().to_u32()*1664525 + 1013904223
+    x += y*z
+    y += z*x
+    z += x*y
+    x = x ^ (x >> 16)
+    y = y ^ (y >> 16)
+    z = z ^ (z >> 16)
+    x += y*z
+    y += z*x
+    z += x*y
+    math.Vec3.new((x & 0x7fffffff).to_f32(), (y & 0x7fffffff).to_f32(), (z & 0x7fffffff).to_f32()).scale(1.0/2147483647.0)
+}
+
+@overflow(wrap)
+priv fn esquina_cpu(p: math.Vec3) -> math.Vec3 {
+    let h = p.x.to_i32().to_u32()*0x8da6b343 + p.y.to_i32().to_u32()*0xd8163841 + p.z.to_i32().to_u32()*0xcb1ab31f
+    h = (h ^ (h >> 15))*0x2c1b3c6d
+    h = ((h ^ (h >> 12))*0x297a2d39) >> 28
+    let a = if (h & 1) == 0 { 1.0f32 } else { -1.0f32 }
+    let b = if (h & 2) == 0 { 1.0f32 } else { -1.0f32 }
+    if h < 4 { return math.Vec3.new(a,b,0.0) }
+    if h < 8 { return math.Vec3.new(a,0.0,b) }
+    if (h & 13) == 12 { math.Vec3.new(b,a,0.0) } else { math.Vec3.new(0.0,a,b) }
+}
+
+priv fn curva_ruido(x: f32) -> f32 { x*x*x*(x*(x*6.0-15.0)+10.0) }
+priv fn deriva_ruido(x: f32) -> f32 { 30.0*x*x*(x*(x-2.0)+1.0) }
+
+// Derivar tanto el producto escalar como los tres pesos de interpolación.
+fn perlin_g_cpu(p: math.Vec3) -> math.Vec4 {
+    let i = p.floor()
+    let f = p.sub(i)
+    let w = math.Vec3.new(curva_ruido(f.x), curva_ruido(f.y), curva_ruido(f.z))
+    let dw = math.Vec3.new(deriva_ruido(f.x), deriva_ruido(f.y), deriva_ruido(f.z))
+    let valor = 0.0f32
+    let gr = math.Vec3.ZERO
+    for k in 0..8u32 {
+        let o = math.Vec3.new((k & 1).to_f32(), ((k >> 1) & 1).to_f32(), (k >> 2).to_f32())
+        let g = esquina_cpu(i.add(o))
+        let d = g.dot(f.sub(o))
+        let signo = o.scale(2.0).sub(math.Vec3.splat(1.0))
+        let q = w.mul(signo).sub(o).add(math.Vec3.splat(1.0))
+        let peso = q.x*q.y*q.z
+        valor += peso*d
+        let derivada = math.Vec3.new(q.y*q.z, q.z*q.x, q.x*q.y).mul(signo).mul(dw)
+        gr = gr.add(g.scale(peso)).add(derivada.scale(d))
+    }
+    gr.extend(valor).scale(0.982)
+}
+
+fn perlin_cpu(p: math.Vec3) -> f32 { perlin_g_cpu(p).w }
+
+fn nube_g_cpu(p: math.Vec3, escala: f32, octavas: u32, r: f32, huella: f32) -> math.Vec4 {
+    let s = math.Vec4.ZERO
+    let e = escala
+    let a = 1.0f32
+    let m = 0.0f32
+    for i in 0..octavas {
+        if i == 0 || e*huella < 1.0 {
+            let g = perlin_g_cpu(p.scale(e))
+            s = s.add(g.truncate().scale(e).extend(g.w).scale(a))
+        }
+        m += a
+        a *= r
+        e *= 2.0
+    }
+    s = s.scale(0.5/std.num.max(1.0,m))
+    s.w += 0.5
+    s
+}
+
+fn nube_cpu(p: math.Vec3, octavas: u32, r: f32) -> f32 { nube_g_cpu(p,1.0,octavas,r,0.0).w }
+
+priv fn cerca_celda(o: math.Vec3, f: math.Vec3, variacion: f32) -> f32 {
+    o.sub(f).max(f.sub(o).sub(math.Vec3.splat(variacion))).max(math.Vec3.ZERO).length_sq()
+}
+
+fn celdas_cpu(p: math.Vec3, escala: f32, variacion: f32, con_borde: bool) -> (math.Vec4, math.Vec4, math.Vec3) {
+    let pos = p.scale(escala)
+    let i = pos.floor()
+    let f = pos.sub(i)
+    let propia = tres_cpu(i)
+    let mr = propia.scale(variacion).sub(f)
+    let d = mr.length_sq()
+    for k in 0..27u32 {
+        if k == 13 { continue }
+        let o = math.Vec3.new((k%3).to_f32()-1.0, ((k/3)%3).to_f32()-1.0, (k/9).to_f32()-1.0)
+        if cerca_celda(o,f,variacion) >= d { continue }
+        let c = tres_cpu(i.add(o))
+        let r = o.add(c.scale(variacion)).sub(f)
+        if r.length_sq() < d {
+            d = r.length_sq()
+            mr = r
+            propia = c
+        }
+    }
+    d = std.f32.sqrt(d)
+    let borde = math.Vec4.new(0.0,0.0,0.0,1.0)
+    if con_borde {
+        let a = f.sub(math.Vec3.splat(d+0.22+variacion)).ceil()
+        let b = f.add(math.Vec3.splat(d+0.22)).floor()
+        let o = a
+        while o.z <= b.z {
+            let m = d+2.0*std.num.min(borde.w,0.11)
+            if cerca_celda(o,f,variacion) <= m*m {
+                let r = o.add(tres_cpu(i.add(o)).scale(variacion)).sub(f)
+                let e = r.sub(mr)
+                if e.length_sq() > 1.0e-4 {
+                    e = e.normalize_or_zero()
+                    let q = 0.5*mr.add(r).dot(e)
+                    if q < borde.w { borde = e.scale(-escala).extend(q) }
+                }
+            }
+            o.x += 1.0
+            if o.x > b.x {
+                o.x = a.x
+                o.y += 1.0
+                if o.y > b.y { o.y = a.y; o.z += 1.0 }
+            }
+        }
+    }
+    (mr.scale(-escala/std.num.max(d,1.0e-6)).extend(d), borde, propia)
+}
+
+fn inclina_cpu(n: math.Vec3, t: Triangulo, r1: math.Vec3, r2: math.Vec3, gr: math.Vec3) -> math.Vec3 {
+    let c = t.u.cross(t.v)
+    let cambio = t.v.cross(c).scale(gr.dot(r1)).add(c.cross(t.u).scale(gr.dot(r2)))
+    n.sub(cambio.scale(1.0/std.num.max(c.length_sq(),1.0e-30))).try_normalize() ?? n
+}

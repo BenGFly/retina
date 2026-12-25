@@ -1,0 +1,116 @@
+// Material del camaleón. Las tres escalas de detalle y sus pendientes
+// se calculan en reposo para que sigan a la piel cuando se dobla.
+namespace motor.cpu
+
+@derive(Copy)
+priv struct EscamaCPU {
+    alto: math.Vec4
+    surco: f32
+    boton: f32
+    celda: f32
+    dist: f32
+    fin: f32
+}
+
+priv fn tuerce_cpu(q: math.Vec3, escala: f32) -> math.Vec3 {
+    let a = nube_cpu(q, 2, 0.5)
+    let b = nube_cpu(q.add(math.Vec3.splat(31.7)), 2, 0.5)
+    let c = nube_cpu(q.add(math.Vec3.splat(77.1)), 2, 0.5)
+    math.Vec3.new(a-0.5,b-0.5,c-0.5).scale(escala)
+}
+
+priv fn relieve_escama(p: math.Vec3, ojo: bool, grande: f32, quita: f32, nr: f32, huella: f32) -> EscamaCPU {
+    let w = p.add(tuerce_cpu(p.scale(55.0), 0.006))
+    let (d, e, c) = celdas_cpu(w, if ojo { 520.0 } else { 330.0 }, 0.85, true)
+    let cupula = sm_g_cpu(d, 0.60, 0.05)
+    let surco = sm_g_cpu(e, 0.0, 0.11)
+    let fin = nube_g_cpu(p, 160.0, 4, 0.6, huella)
+    let alto = math.Vec4.ZERO
+    let boton = math.Vec4.ZERO
+    if ojo {
+        alto = cupula.scale(0.5).add(fin).scale(0.00021)
+        if nr > 0.001 && quita > 0.001 {
+            let q = p.add(tuerce_cpu(p.scale(420.0),0.0011))
+            let (pequena, _, _) = celdas_cpu(q, 1500.0, 0.9, false)
+            let grano = nube_g_cpu(p,2600.0,5,0.65,huella)
+            alto = alto.add(sm_g_cpu(pequena,0.55,0.05).add(grano.scale(0.45)).scale(0.000165*nr*quita))
+        }
+    } else {
+        let cs = por_cpu(cupula,surco)
+        let (db, _, cb) = celdas_cpu(w,88.0,1.0,false)
+        if cb.y > 0.62 { boton = sm_g_cpu(db,0.42,0.12).scale(sm_cpu(cb.y,0.62,0.66)) }
+        alto = cs.scale(pasa_cpu(grande,0.3,0.7,0.40,0.70)).add(boton).scale(0.00165*quita).add(fin.scale(0.00012))
+        if 720.0*huella < 1.0 && quita > 0.001 {
+            let (pequena, _, _) = celdas_cpu(w,720.0,1.0,false)
+            alto = alto.add(sm_g_cpu(pequena,0.6,0.0).scale(0.000165*quita))
+        }
+        if nr > 0.001 {
+            let grano = nube_g_cpu(p,1500.0,5,0.65,huella)
+            alto = alto.add(cs.add(grano.scale(0.3)).scale(0.00052*nr))
+        }
+    }
+    EscamaCPU { alto, surco: surco.w, boton: boton.w, celda: c.x, dist: d.w, fin: fin.w }
+}
+
+fn escamas_cpu(mut m: motor.Material, mut n: math.Vec3, local: math.Vec3, col: math.Vec3, uv: math.Vec2,
+    t: Triangulo, r1: math.Vec3, r2: math.Vec3, huella: f32, distancia: f32) {
+    let ojo = m.patron == .EscamasOjo
+    let grande = nube_cpu(local.scale(9.0),4,0.5)
+    let q = local.scale(34.0)
+    let giro = math.Vec3.new(perlin_cpu(q.add(math.Vec3.splat(13.5))), perlin_cpu(q.add(math.Vec3.splat(47.2))),
+        perlin_cpu(q.add(math.Vec3.splat(91.8))))
+    let med = nube_cpu(q.add(giro.scale(0.6)),5,0.6)
+    let nr = pasa_cpu(distancia,0.45,0.95,1.0,0.0)
+    let quita = if ojo { sm_cpu(uv.y,0.06,0.11) } else { 1.0-std.num.max(uv.y,0.65*col.z) }
+    let e = if huella >= 0.0 { relieve_escama(local,ojo,grande,quita,nr,huella) } else {
+        EscamaCPU { alto: math.Vec4.ZERO, surco: 0.0, boton: 0.0, celda: 0.0, dist: 0.0, fin: 0.0 }
+    }
+    let c = math.Vec3.ZERO
+    if ojo {
+        c = math.Vec3.new(0.27468,0.34670,0.05951).lerp(math.Vec3.new(0.04971,0.27468,0.16203),sm_cpu(uv.y,0.05,0.75))
+        c = c.lerp(math.Vec3.new(0.54572,0.48515,0.11193),0.8*sm_cpu(med,0.50,0.66))
+        c = c.lerp(math.Vec3.new(0.02315,0.14413,0.08022),0.65*sm_cpu(med,0.46,0.34))
+        if huella < 0.0 {
+            c = c.lerp(math.Vec3.new(0.00802,0.03955,0.02416),0.78*col.x)
+            m.base = c.lerp(math.Vec3.new(0.57112,0.32314,0.10462),sm_cpu(uv.y,0.135,0.07))
+            m.rugosidad = 0.5
+            return
+        }
+        let tono = 0.42*sm_cpu(e.celda,0.55,1.0)*sm_cpu(e.dist,0.62,0.10)*sm_cpu(e.fin,0.30,0.62)
+        c = c.lerp(math.Vec3.new(0.63076,0.62396,0.23840),tono)
+        if nr > 0.001 {
+            let bl = nube_cpu(local.scale(620.0),6,0.65)
+            c = c.lerp(math.Vec3.new(0.71569,0.67954,0.27889),0.34*nr*sm_cpu(bl,0.50,0.66))
+            c = c.lerp(math.Vec3.new(0.03560,0.14703,0.05951),0.36*nr*sm_cpu(bl,0.46,0.32))
+        }
+        c = c.lerp(math.Vec3.new(0.57112,0.32314,0.10462),sm_cpu(uv.y,0.135,0.07))
+        c = c.lerp(math.Vec3.new(0.10462,0.02624,0.01161),sm_cpu(uv.y,0.055,0.02))
+        c = c.lerp(math.Vec3.new(0.00802,0.03955,0.02416),0.78*col.x)
+        m.rugosidad = pasa_cpu(uv.y,0.10,0.055,pasa_cpu(col.x,0.0,1.0,0.47,0.68),0.24)
+    } else {
+        c = math.Vec3.new(0.02624,0.18447,0.09990).lerp(math.Vec3.new(0.10224,0.38133,0.21223),sm_cpu(grande,0.36,0.64))
+        c = c.lerp(math.Vec3.new(0.30054,0.43415,0.12214),0.72*sm_cpu(med,0.50,0.64))
+        c = c.lerp(math.Vec3.new(0.01096,0.08650,0.05781),0.70*sm_cpu(med,0.46,0.33))
+        if huella < 0.0 {
+            c = c.lerp(math.Vec3.new(0.34670,0.62396,0.32314),0.5*col.x)
+            c = c.lerp(math.Vec3.new(0.00700,0.04971,0.03560),0.12)
+            m.base = c.lerp(math.Vec3.new(0.39157,0.12214,0.10224),uv.y)
+            m.rugosidad = 0.62
+            return
+        }
+        let ck = 1.0+nr*(0.75*sm_cpu(e.dist,0.66,0.14)-1.0)
+        c = c.lerp(math.Vec3.new(0.37124,0.57758,0.22323),0.30*ck*sm_cpu(e.celda,0.6,1.0))
+        c = c.lerp(math.Vec3.new(0.01370,0.11444,0.08022),0.28*ck*sm_cpu(e.celda,0.35,0.0))
+        c = c.lerp(math.Vec3.new(0.50289,0.58408,0.19462),0.55*e.boton)
+        c = c.lerp(math.Vec3.new(0.34670,0.62396,0.32314),0.5*col.x)
+        c = c.lerp(math.Vec3.new(0.48515,0.50888,0.14413),col.y*pasa_cpu(e.fin,0.3,0.7,0.55,1.0))
+        c = c.lerp(math.Vec3.new(0.21223,0.32314,0.14413),0.5*col.z)
+        c = c.lerp(math.Vec3.new(0.00700,0.04971,0.03560),(1.0-e.surco)*(0.42-0.12*nr))
+        let boca = math.Vec3.new(0.15593,0.04231,0.03689).lerp(math.Vec3.new(0.39157,0.12214,0.10224),sm_cpu(med,0.35,0.65))
+        c = c.lerp(boca,uv.y)
+        let rug = pasa_cpu(e.fin,0.3,0.7,0.54,0.66)+0.25*(1.0-e.surco)
+        m.rugosidad = rug+(0.22-rug)*uv.y
+    }
+    m.base = c
+    n = inclina_cpu(n,t,r1,r2,e.alto.truncate())
+}

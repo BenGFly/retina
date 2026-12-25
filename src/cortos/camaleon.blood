@@ -216,7 +216,9 @@ priv fn coloca(mut g: motor.glb.Glb, mut e: motor.Escena, mo: Montaje, s: f32, u
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     // Con `abierta` delante se queda con la escena cargada y atiende órdenes (motor/abierto.blood) en vez de hacer la lista
     let a = std.os.args()
-    let abierta = a.len() > 0 && a[0] == "abierta"
+    let cpu = a.len() > 0 && a[0] == "--cpu"
+    if cpu { a = [a[i].clone() for i in 1..a.len()] }
+    let abierta = !cpu && a.len() > 0 && a[0] == "abierta"
     if abierta { a = [a[i].clone() for i in 1..a.len()] }
     let con_montaje = a.len() > 2 && a[2].ends_with(".txt")
     if a.len() < (if con_montaje { 9 } else { 12 }) {
@@ -299,6 +301,20 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         e.revelado.vineta = 0.0
     }
     provide { std.Unsafe, std.tasks.PoolTasks } {
+        if cpu {
+            if ancho < 4 || ancho > 8192 || aj.trozos == 0 || aj.muestras == 0 {
+                std.sys.Stdio.eprintln("El ancho debe estar entre 4 y 8192, con instantes y muestras positivos")
+                return 2
+            }
+            std.sys.Fs.make_dir_all(carpeta)?
+            for n in cuales {
+                let inicio = std.perf.now_ns()
+                let rgba = motor.cpu.animado(mut e, aj, motor.cpu.Opciones { ultimo: dos }, n, { s, mut x => coloca(mut g, mut x, mo, s, uno, dos) })
+                std.sys.Fs.write("$carpeta/${10000 + n}.png", motor.png.codifica_rgb(aj.ancho, aj.alto, rgba.view_of())?)?
+                std.sys.Stdio.write_out("CPU F$n todo ${(std.perf.now_ns() - inicio) / 1000000} ms\n")?
+            }
+            return 0
+        }
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?

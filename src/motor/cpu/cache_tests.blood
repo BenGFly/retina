@@ -1,0 +1,64 @@
+namespace motor.cpu
+
+test "CPU: la caché respeta exacto, archivo, un instante y el lado cero" {
+    let a = motor.Ajustes { ancho: 32, alto: 32, cache: 2, trozos: 2 }
+    assert nueva_cache(a).tabla.len() > 0
+    assert nueva_cache(motor.Ajustes { exacto: true, ..a }).tabla.len() == 0
+    assert nueva_cache(motor.Ajustes { archivar: true, ..a }).tabla.len() == 0
+    assert nueva_cache(motor.Ajustes { trozos: 1, ..a }).tabla.len() == 0
+    assert nueva_cache(motor.Ajustes { cache: 0, ..a }).tabla.len() == 0
+    assert nueva_cache(motor.Ajustes { rebotes: 0, ..a }).tabla.len() == 0
+}
+
+test "CPU: se lee la luz normalizada tras un rebote ancho, nunca desde la cámara ni al dorso" {
+    let a = motor.Ajustes { ancho: 64, alto: 64, cache: 1, trozos: 2 }
+    let c = nueva_cache(a)
+    let cam = motor.Camara { ojo: math.Vec3.Y, mira: math.Vec3.ZERO, fov: 60.0 }
+    let m = motor.Material {}
+    // El lado es 1/32. En el centro, el desplazamiento al azar no cambia la casilla.
+    let p = math.Vec3.new(0.015625, 0.0, 0.015625)
+    let peso = math.Vec3.new(0.25, 0.5, 1.0)
+    let s = 100u32
+    let apuntes: Vec<ApunteCPU> = []
+    for x in [2.0f32, 4.0f32] {
+        let r = inicia_cache(c, 1, 1, 0)
+        let luz = math.Vec3.X
+        assert !usa_cache(c, mut r, cam, p, math.Vec3.Y, m, peso, mut luz, mut s)
+        let _ = cierra_cache(r, luz.add(peso.scale(x)), mut apuntes)
+    }
+    assert apuntes.len() == 2
+    aprende_cache(mut c, apuntes)
+    let lector = inicia_cache(c, 1, 1, 0)
+    let luz = math.Vec3.ZERO
+    avanza_cache(mut lector, 8.0)
+    assert !usa_cache(c, mut lector, cam, p, math.Vec3.Y, m, peso, mut luz, mut s)
+    avanza_cache(mut lector, 0.01)
+    assert !usa_cache(c, mut lector, cam, p, math.Vec3.Y, m, peso, mut luz, mut s)
+    avanza_cache(mut lector, 1.0)
+    assert !usa_cache(c, mut lector, cam, p, math.Vec3.Y.neg(), m, peso, mut luz, mut s)
+    assert !usa_cache(c, mut lector, cam, p, math.Vec3.Y, motor.Material { metal: 1.0 }, peso, mut luz, mut s)
+    assert usa_cache(c, mut lector, cam, p, math.Vec3.Y, m, peso, mut luz, mut s)
+    assert luz.distance(peso.scale(3.0)) < 0.0001
+}
+
+test "CPU: la caché de un interior cambia los rebotes y no depende de los hilos" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = e.material(motor.Material {})
+        let base = e.malla(motor.formas.suelo(8.0, 8.0))
+        let _ = e.objeto(base, m, math.Transform.IDENTITY)
+        let _ = e.objeto(base, m, math.Transform.from_translation(math.Vec3.Y.scale(2.0)))
+        e.camara = motor.Camara { ojo: math.Vec3.Y, mira: math.Vec3.Z.neg(), fov: 50.0 }
+        e.lamparas.push(motor.Lampara { tipo: .Punto, luz: math.Vec3.splat(5.0), posicion: math.Vec3.Y })
+        let a = motor.Ajustes { ancho: 32, alto: 24, muestras: 1, trozos: 3, rebotes: 4, cache: 2, limpiar: false }
+        let uno = animado(mut e, a, Opciones { hilos: 1, vectorial: false }, 0, { _, mut _ => {} })
+        let varios = animado(mut e, a, Opciones { hilos: 4 }, 0, { _, mut _ => {} })
+        let sin = animado(mut e, motor.Ajustes { cache: 0, ..a }, Opciones {}, 0, { _, mut _ => {} })
+        let cambios = 0u64
+        for i in 0..uno.len() {
+            assert uno[i] == varios[i]
+            if uno[i] != sin[i] { cambios += 1 }
+        }
+        assert cambios > 0
+    }
+}

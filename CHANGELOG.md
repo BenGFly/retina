@@ -10,6 +10,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Added
 
+- Experimental [native Blood CPU path tracing](README.md#cpu-renderer) with `--cpu`, including animated frames, layered materials, swept strands, subsurface caustics, learned sampling, indirect light caching, motion reprojection, optional guided denoising and incremental live sessions for the Fair and Candle. The GPU remains the default.
 - You can now [recreate the three shots in Blender, run Cycles and check both seed tables](benchmark/SHOTS.md). The Retina run will be reproducible when the CLI ships with 0.1.
 - Fine fur: `detalle: 2` keeps strands thinner than a pixel. It more than doubles the memory. Off by default.
 - Tracing through the Vulkan ray tracing pipeline, with shader execution reordering, on cards that have it.

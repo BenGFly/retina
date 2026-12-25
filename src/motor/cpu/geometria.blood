@@ -1,0 +1,72 @@
+namespace motor.cpu
+
+@derive(Copy)
+struct Atributos { normal: math.Vec3, uv: math.Vec2, datos: math.Vec2, local: math.Vec3 }
+
+// Deforma cada vértice una sola vez por instancia, antes de calcular las cajas.
+// La traspuesta de la inversa se aplica sin normalizar hasta después de interpolar.
+fn agrega_malla(mut b: Arbol, m: motor.Malla, o: motor.Objeto, indice: u64) needs { std.tasks.Tasks } {
+    if m.curvas {
+        let i = 0u64
+        while i < m.n_vertices() {
+            let (tanda, fin) = m.tanda_cpu(i)
+            agrega_caras(mut b, tanda, o, indice, true)
+            i = fin
+        }
+    } else {
+        agrega_caras(mut b, m, o, indice, false)
+    }
+}
+
+fn agrega_caras(mut b: Arbol, m: motor.Malla, o: motor.Objeto, indice: u64, tubo: bool) {
+    if m.n_triangulos() == 0 { return }
+    let inicio = b.atributos.len()
+    let puntos: Vec<math.Vec3> = Vec.with_capacity(m.n_vertices())
+    let inversa = o.t.matrix3().try_inverse() ?? math.Mat3.IDENTITY
+    let nt = inversa.transpose()
+    for i in 0..m.n_vertices() {
+        let (p, n) = m.vertice_en_pose(o, i)
+        puntos.push(o.t.transform_point3(p))
+        b.atributos.push(Atributos { normal: nt.mul_vec3(n), uv: m.coordenadas(i),
+            datos: math.Vec2.new(m.vertices[i * 8 + 3], m.vertices[i * 8 + 7]), local: p })
+    }
+    for i in 0..m.n_triangulos() {
+        let ia = m.indices[i * 3].to_u64()
+        let ib = m.indices[i * 3 + 1].to_u64()
+        let ic = m.indices[i * 3 + 2].to_u64()
+        let a = puntos[ia]
+        let u = puntos[ib].sub(a)
+        let v = puntos[ic].sub(a)
+        let material = if m.mats.len() == 0 { o.material } else { m.mats[i] }
+        b.caras.push(Triangulo { a, u, v, normal: u.cross(v).normalize_or_zero(),
+            objeto: indice, cara_local: if tubo { TUBO } else { i },
+            ia: inicio + ia, ib: inicio + ib, ic: inicio + ic,
+            material: material.to_u64(), camara: o.en_camara, sombra: o.da_sombra })
+    }
+}
+
+// Las sombras no necesitan ni normales ni UV. Recuperamos las coordenadas
+// baricéntricas por áreas orientadas solo en la cara que se va a sombrear.
+fn superficie(b: Arbol, h: Choque, p: math.Vec3) -> (math.Vec3, math.Vec2) {
+    let t = b.caras[h.cara]
+    if t.barrida {
+        let (_, resto) = seccion(b, t, p)
+        let normal = b.instancias_pelo[t.objeto].inversa.transpose().mul_vec3(resto).normalize_or_zero()
+        return (normal, math.Vec2.ZERO)
+    }
+    let a = b.atributos[t.ia]
+    let y = b.atributos[t.ib]
+    let z = b.atributos[t.ic]
+    let area = t.u.cross(t.v).dot(t.normal)
+    if area <= 0.0 { return (t.normal, a.uv) }
+    let delta = p.sub(t.a)
+    let u = delta.cross(t.v).dot(t.normal) / area
+    let v = t.u.cross(delta).dot(t.normal) / area
+    let w = 1.0 - u - v
+    let uv = a.uv.scale(w).add(y.uv.scale(u)).add(z.uv.scale(v))
+    if a.normal.length_sq() == 0.0 { return (t.normal, uv) }
+    let n = a.normal.scale(w).add(y.normal.scale(u)).add(z.normal.scale(v)).normalize_or_zero()
+    if n.length_sq() == 0.0 { return (t.normal, uv) }
+    if n.dot(t.normal) < 0.0 { n = n.neg() }
+    (n, uv)
+}

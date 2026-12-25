@@ -1,0 +1,204 @@
+// Nivel de máxima resolución. Igual que en materiales/texturas.glsl,
+// v = 0 queda arriba y los centros de los texeles están a medio paso.
+namespace motor.cpu
+
+priv fn fraccion(x: f32) -> f32 { x - std.f32.floor(x) }
+priv fn unidad(x: f32) -> f32 { std.num.max(0.0, std.num.min(x, 1.0)) }
+
+fn vecinos(x: f32, n: u64, borde: motor.Borde) -> (u64, u64, f32) {
+    let t = match borde {
+        .Repite => fraccion(x)
+        .Sujeta => unidad(x)
+        .Espejo => 1.0 - (2.0 * fraccion(x * 0.5) - 1.0).abs()
+    }
+    let q = t * n.to_f32() - 0.5
+    let i = std.num.min(std.f32.floor(q).to_u32_sat().to_u64(), n - 1)
+    let a = if q < 0.0 && borde == .Repite { n - 1 } else { i }
+    let b = if q < 0.0 { 0u64 } else if borde == .Repite { (i + 1) % n } else { std.num.min(i + 1, n - 1) }
+    (a, b, fraccion(q))
+}
+
+priv fn desde_srgb(x: f32) -> f32 {
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+fn color_lineal(c: math.Vec3) -> math.Vec3 {
+    math.Vec3.new(desde_srgb(c.x), desde_srgb(c.y), desde_srgb(c.z))
+}
+
+priv fn texel(f: image.Image, i: u64, t: motor.Textura, color: bool) -> math.Vec4 {
+    let j = i * 4
+    let c = math.Vec3.new(f.pixels[j].to_f32(), f.pixels[j + 1].to_f32(), f.pixels[j + 2].to_f32()).scale(1.0 / 255.0)
+    let a = f.pixels[j + 3].to_f32() / 255.0
+    if color && t.texeles == .Piramide { c = color_lineal(c) }
+    if t.texeles == .Asociados { c = c.scale(a) }
+    c.extend(a)
+}
+
+fn mapa(e: motor.Escena, t: motor.Textura, uv: math.Vec2, color: bool) -> math.Vec4 {
+    if t.texeles == .AltaPrecision && t.imagen > 0 && t.imagen.to_u64() <= e.originales.len() {
+        return nivel_alta(e.originales[t.imagen.to_u64() - 1], t, uv)
+    }
+    if t.imagen == 0 || t.imagen.to_u64() > e.imagenes.len() { return math.Vec4.splat(1.0) }
+    let f = e.imagenes[t.imagen.to_u64() - 1]
+    let w = f.w.to_u64()
+    if w == 0 || f.h == 0 { return math.Vec4.splat(1.0) }
+    let (x, u, a) = vecinos(uv.x, w, t.u)
+    let (y, v, b) = vecinos(uv.y, f.h.to_u64(), t.v)
+    let fila0 = texel(f, y * w + x, t, color).lerp(texel(f, y * w + u, t, color), a)
+    let fila1 = texel(f, v * w + x, t, color).lerp(texel(f, v * w + u, t, color), a)
+    let q = fila0.lerp(fila1, b)
+    let c = q.truncate()
+    if t.separa_alfa && q.w > 0.0 { c = c.scale(1.0 / q.w) }
+    if t.srgb_despues && t.texeles != .Piramide { c = color_lineal(c) }
+    c.extend(if t.ignora_alfa { 1.0 } else { q.w })
+}
+
+fn evalua(e: motor.Escena, m: motor.Material, uv: math.Vec2, p: math.Vec3) -> motor.Material {
+    evalua_nivel(MapasCPU {}, e, m, uv, p, math.Vec2.ZERO)
+}
+
+fn evalua_nivel(tabla: MapasCPU, e: motor.Escena, m: motor.Material, uv: math.Vec2, p: math.Vec3, huella: math.Vec2) -> motor.Material {
+    let s = m
+    if m.pelo is .Some(pelo) { return motor.Material { pelo: m.pelo, ..motor.material_fibra(pelo) } }
+    let pos = p.scale(m.escala)
+    if m.patron == .Madera {
+        let tabla = std.f32.floor(pos.z * 0.8)
+        let v = vetas(pos.add(math.Vec3.splat(tabla * 7.3)))
+        let f = fbm(math.Vec3.new(pos.x * 2.0, pos.y * 60.0, pos.z * 60.0), 3)
+        let k = semilla_patron(tabla.to_i32_sat().to_u32().wrapping_add(91))
+        s.base = m.base.lerp(m.base2, unidad(0.75 * v + 0.5 * (f - 0.4))).scale(0.78 + 0.44 * k)
+        s.rugosidad = std.num.max(0.05, unidad(m.rugosidad + 0.25 * (f - 0.45)))
+    } else if m.patron == .Manchas {
+        s.base = m.base.lerp(m.base2, transicion_patron(0.35, 0.65, fbm(pos, 5)))
+    } else if m.patron == .Cera {
+        s.base = m.base.lerp(m.base2, transicion_patron(0.4, 0.75, fbm(pos.scale(1.5), 4)))
+    } else if m.patron == .MetalUsado {
+        let f = fbm(pos.scale(2.0), 5)
+        s.base = m.base.lerp(m.base2, transicion_patron(0.45, 0.7, f))
+        s.rugosidad = std.num.max(0.04, unidad(m.rugosidad + 0.35 * (f - 0.45)))
+    }
+    if m.patron == .Degradado { s.base = m.base.lerp(m.base2, uv.y) }
+    if m.patron == .Cuadros {
+        let q = p.scale(m.escala).add(math.Vec3.splat(0.0001)).floor()
+        if fraccion((q.x + q.y + q.z) * 0.5) != 0.0 { s.base = m.base2 }
+    }
+    if m.mapa_base.imagen != 0 {
+        let c = mapa_nivel(tabla, e, m.mapa_base, uv, true, huella)
+        s.base = s.base.mul(c.truncate())
+        if m.usa_alfa() { s.opacidad *= c.w }
+    }
+    if m.mapa_metal_rugosidad.imagen != 0 {
+        let datos = mapa_nivel(tabla, e, m.mapa_metal_rugosidad, uv, false, huella)
+        s.rugosidad *= datos.y
+        s.metal *= datos.z
+    }
+    if m.mapa_emision.imagen != 0 {
+        s.emision = m.emision.mul(mapa_nivel(tabla, e, m.mapa_emision, uv, true, huella).truncate())
+    }
+    s.opacidad = unidad(s.opacidad)
+    if m.alfa == .Recorte && m.patron != .Vertices { s.opacidad = if s.opacidad < m.corte { 0.0 } else { 1.0 } }
+    s
+}
+
+// Ruido de valor de comun.glsl, también para puntos en celdas negativas.
+priv fn semilla_patron(x: u32) -> f32 {
+    let a = (x ^ (x >> 16)).wrapping_mul(0x7feb352d)
+    let b = (a ^ (a >> 15)).wrapping_mul(0x846ca68b)
+    std.num.min((b ^ (b >> 16)).to_f32() * 2.3283064365386963e-10, 0.99999994)
+}
+
+priv fn curva_patron(x: f32) -> f32 { x * x * x * (x * (x * 6.0 - 15.0) + 10.0) }
+
+priv fn ruido_patron(p: math.Vec3) -> f32 {
+    let q = p.floor()
+    let d = p.sub(q)
+    let x = curva_patron(d.x)
+    let y = curva_patron(d.y)
+    let z = curva_patron(d.z)
+    let suma = 0.0f32
+    for k in 0..8u32 {
+        let i0 = q.x.to_i32_sat().to_u32().wrapping_add(k & 1).wrapping_mul(73856093)
+        let i1 = q.y.to_i32_sat().to_u32().wrapping_add((k >> 1) & 1).wrapping_mul(19349663)
+        let i2 = q.z.to_i32_sat().to_u32().wrapping_add(k >> 2).wrapping_mul(83492791)
+        let a = if (k & 1) == 0 { 1.0 - x } else { x }
+        let b = if (k & 2) == 0 { 1.0 - y } else { y }
+        let c = if (k & 4) == 0 { 1.0 - z } else { z }
+        suma += a * b * c * semilla_patron(i0 ^ i1 ^ i2)
+    }
+    suma
+}
+
+fn fbm(p: math.Vec3, n: u32) -> f32 {
+    let q = p
+    let s = 0.0f32
+    let a = 0.5f32
+    for _ in 0..n {
+        s += a * ruido_patron(q)
+        q = q.scale(2.03).add(math.Vec3.splat(17.1))
+        a *= 0.5
+    }
+    s
+}
+
+fn transicion_patron(a: f32, b: f32, x: f32) -> f32 {
+    let t = unidad((x - a) / (b - a))
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn vetas(p: math.Vec3) -> f32 {
+    let a = math.Vec3.new(p.x * 0.18, p.y, p.z)
+    let q = a.scale(1.3)
+    let d = math.Vec3.new(fbm(q, 3), fbm(q.add(math.Vec3.splat(9.0)), 3), fbm(q.add(math.Vec3.splat(21.0)), 3))
+    let b = a.add(d.scale(0.35))
+    let r = math.Vec2.new(b.y + 0.3, b.z + 1.7).length() * 9.0
+    let t = fraccion(r + 0.35 * fbm(b.scale(3.0), 3))
+    transicion_patron(0.0, 0.75, t) * (1.0 - transicion_patron(0.8, 1.0, t))
+}
+
+// El verde apunta hacia −V. El signo del determinante tiene en cuenta
+// tanto islas reflejadas como instancias con escala negativa.
+fn normal_mapa(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, uv: math.Vec2, n: math.Vec3) -> math.Vec3 {
+    normal_nivel(b, e, t, m, uv, n, math.Vec2.ZERO)
+}
+
+fn normal_nivel(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, uv: math.Vec2, n: math.Vec3, huella: math.Vec2) -> math.Vec3 {
+    if m.mapa_normal.imagen == 0 || m.escala_normal == 0.0 { return n }
+    let a = b.atributos[t.ia].uv
+    let x = b.atributos[t.ib].uv.sub(a)
+    let y = b.atributos[t.ic].uv.sub(a)
+    let det = x.x * y.y - x.y * y.x
+    if det.abs() <= 1.0e-8 * x.length() * y.length() { return n }
+    let signo = if det > 0.0 { 1.0f32 } else { -1.0f32 }
+    let du = t.u.scale(y.y).sub(t.v.scale(x.y)).scale(signo)
+    let dv = t.v.scale(x.x).sub(t.u.scale(y.x)).scale(signo)
+    let tangente = du.sub(n.scale(du.dot(n)))
+    if tangente.length_sq() < 1.0e-30 { return n }
+    tangente = tangente.normalize_or_zero()
+    let bitangente = n.cross(tangente)
+    if bitangente.dot(dv) > 0.0 { bitangente = bitangente.neg() }
+    let q = mapa_nivel(b.mapas, e, m.mapa_normal, uv, false, huella).truncate().scale(2.0).sub(math.Vec3.splat(1.0))
+    let r = tangente.scale(q.x).add(bitangente.scale(q.y)).scale(m.escala_normal).add(n.scale(q.z))
+    if r.length_sq() > 1.0e-20 { r.normalize_or_zero() } else { n }
+}
+
+// altura() de patrones.glsl en coordenadas de reposo.
+priv fn altura_cpu(patron: motor.Patron, p: math.Vec3) -> f32 {
+    if patron == .Madera {
+        let t = (fraccion(p.z*0.8)-0.5).abs()
+        return 0.35*vetas(p)+0.5*fbm(math.Vec3.new(p.x*3.0,p.y*70.0,p.z*70.0),3)-2.5*transicion_patron(0.485,0.5,t)
+    }
+    if patron == .Cera { return fbm(p.scale(2.0),4)+0.25*ruido_patron(p.scale(14.0)) }
+    if patron == .MetalUsado { return fbm(p.scale(3.0),3)+0.15*ruido_patron(p.scale(40.0)) }
+    fbm(p,4)
+}
+
+fn relieve_cpu(m: motor.Material, p: math.Vec3, o: motor.Objeto, n: math.Vec3) -> math.Vec3 {
+    let q = p.scale(m.escala)
+    let h = altura_cpu(m.patron, q)
+    let g = math.Vec3.new(altura_cpu(m.patron, q.add(math.Vec3.X.scale(0.004)))-h,
+        altura_cpu(m.patron, q.add(math.Vec3.Y.scale(0.004)))-h,
+        altura_cpu(m.patron, q.add(math.Vec3.Z.scale(0.004)))-h)
+    let v = o.t.x_axis.scale(g.x).add(o.t.y_axis.scale(g.y)).add(o.t.z_axis.scale(g.z)).scale(m.relieve/0.004)
+    n.sub(v.sub(n.scale(v.dot(n)))).normalize_or_zero()
+}

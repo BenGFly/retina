@@ -83,16 +83,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
             } else if cual == "mira" {
                 mira(e, orden)?
             } else if cual == "cambia" {
-                let nuevos = lee_cambios(mut e, orden) catch { err => {
-                    // lo leído hasta el fallo se ha probado sobre la escena: se quita
-                    restaura(antes, mut e)
-                    fail err
-                } }
-                restaura(antes, mut e)
-                for n in nuevos {
-                    cambios.retain({ c => !(c.donde == n.donde && c.que == n.que && c.campo == n.campo) })
-                    cambios.push(Retoque { donde: n.donde, que: n.que, campo: n.campo.clone(), v: n.v })
-                }
+                edita(mut e, orden, antes, mut cambios)?
                 r.firma = firma_de(cambios)
                 r.olvida()
                 "{\"ok\":true,\"cambios\":${cambios.len()}}"
@@ -173,4 +164,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         pose(s, mut x)
         for c in cambios { let _ = aplica(mut x, c) }
     } })?
+}
+
+/// Valida toda la orden antes de reemplazar los retoques anteriores.
+priv fn edita(mut e: Escena, orden: std.json.Cursor, antes: Original, mut cambios: Vec<Retoque>) fails { Queja, std.json.Bad } {
+    let nuevos = lee_cambios(mut e, orden) catch { err => {
+        // lo leído hasta el fallo se ha probado sobre la escena: se quita
+        restaura(antes, mut e)
+        fail err
+    } }
+    restaura(antes, mut e)
+    for n in nuevos {
+        cambios.retain({ c => !(c.donde == n.donde && c.que == n.que && c.campo == n.campo) })
+        cambios.push(Retoque { donde: n.donde, que: n.que, campo: n.campo.clone(), v: n.v })
+    }
 }

@@ -171,7 +171,9 @@ python benchmark/carga.py 5 ../before . scene.glb --imagen
 
 ## Run it
 
-You need Blood 0.0.19, Clang 16 or newer, the Vulkan SDK, [Open Image Denoise](https://www.openimagedenoise.org/) 2.5 and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
+The GPU remains the default. For the experimental [CPU renderer](#cpu-renderer), skip the GPU setup below.
+
+For the GPU you need Blood 0.0.19, Clang 16 or newer, the Vulkan SDK, [Open Image Denoise](https://www.openimagedenoise.org/) 2.5 and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
 
 On Windows, put the tools in `.tools/blood`, `.tools/llvm`, `.tools/vksdk` and `.tools/oidn` (see [`entorno.ps1`](entorno.ps1)), then:
 
@@ -183,6 +185,86 @@ On Windows, put the tools in `.tools/blood`, `.tools/llvm`, `.tools/vksdk` and `
 ```
 
 On Linux, [`herramientas/colab/prepara.sh`](herramientas/colab/prepara.sh) installs what is needed on a clean Ubuntu machine.
+
+### CPU renderer
+
+On x86-64 Linux, install Blood 0.0.19, Clang 16 or later, LLD and Git. From the repository root:
+
+```sh
+blood pkg fetch
+mkdir -p salida
+blood build cortos.prueba.main --release -o salida/prueba
+blood build cortos.carga.main --release -o salida/carga
+salida/prueba --cpu salida/prueba.png 320 8 4 simd
+salida/carga benchmark/datos/shots/spheres/scene.glb --cpu salida/spheres.png
+blood test
+python3 benchmark/cpu.py
+```
+
+The material demo and GLB loader accept `--cpu output.png [width] [samples] [workers] [simd|scalar] [oidn]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or external denoiser.
+
+From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. The still path uses `ancho`, `alto`, `muestras`, `rebotes`, `rebotes_humo`, `semilla`, `busca_cielo`, `filtro_pixel`, `ancho_filtro`, `detalle`, `tope` and `causticas`. Set `limpiar: false` or `exacto: true` to bypass the CPU bilateral filter. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each triangle-only leaf. Mixed leaves use scalar intersections. Packing adds memory and can cost more than it saves on small scenes.
+
+For animated shots, pass `--cpu frame output.png [width] [shutter steps] [samples per step] [neighbors] [adaptive limit] [oidn]` to the Fair or Candle. Defaults are 320, 1, 2, 0 and 1. These use four workers, SIMD and the film aspect ratio. Each step calls the original pose function and rebuilds the BVH. `motor.cpu.animado` uses `fps`, `obturador`, `trozos` and `semilla_fija`, accumulating linear light before grading.
+
+```sh
+blood build cortos.feria.main --release -o salida/feria
+blood build cortos.vela.main --release -o salida/vela
+salida/feria --cpu 95 salida/fur.png 120 1 2
+salida/vela --cpu 130 salida/candle.png 120 2 2
+```
+
+Append `oidn` after all numeric and mode arguments for guided CPU denoising. For example, `salida/prueba --cpu salida/clean.png 320 8 4 simd oidn`. Install Open Image Denoise and put its libraries on the loader path (`LD_LIBRARY_PATH` on Linux). The explicit option fails if the library is missing. The default bilateral filter needs no external library.
+
+With at least eight shutter steps, `reparto` (1–16) allocates additional samples to noisy 2×2 blocks using variance from previous steps. `cristal` can increase sampling behind glass. Set `estabiliza` (0–4) for neighboring frames and `Opciones.ultimo` to the last valid frame of the film. Neighbors are retraced for every output frame. `causticas` sets the number of photons per step for solid glass, disabled by default and in exact mode.
+
+For animated renders with at least four shutter steps, enable `guia` for learned diffuse and glossy directions and emissive triangle selection or `ruleta` for variance-based path termination. Both default off in `Ajustes`. With eight or fewer samples across the shutter, roulette preserves the first five bounces. At that budget the directional guide has to beat the material sampling estimate before it can steer paths. The indirect light cache learns between steps. Set `cache: 0` to disable reuse. Exact mode disables all three. These techniques can increase error. Compare the two configurations on the noise suite with `python3 benchmark/cpu_ruido.py` (NumPy and Pillow).
+
+With stabilization enabled, `previos` sets the radius before denoising (automatic uses one frame outside exact and archive modes). The combined radius is capped at four. Motion tracking uses a deterministic center ray, triangle coordinates across rigid transforms, morphs and skinning, and segment coordinates on swept strands. Transparent layers with less than half coverage are skipped. For moving hair, `entrelazar` can split pixels across shutter phases at detail 2 with 2–15 steps. It requires a nonzero shutter, fixed sampling, no guiding, adaptive roulette or caustics, and neither exact nor archive mode.
+
+For the Fair and Candle, use `abierta WIDTH --cpu` for a persistent JSON session. With the binaries above:
+
+```sh
+node herramientas/retina.mjs open vela width=96 exe=salida/vela --cpu
+node herramientas/retina.mjs render frame=130 out=salida/live.png
+node herramientas/retina.mjs close
+python3 benchmark/cpu_sesion.py
+```
+
+Live sessions retain filtered linear RGB before grading (up to twelve frames, with a soft 256 MiB budget). Grading edits reuse these pixels. A region update after a scene edit can leave the rest stale. Check `aproximada` and request `entera: true` to refresh. Only complete frames can be saved. Example JSON commands for an open Candle session:
+
+```json
+{"orden":"guarda","n":130,"sale":"salida/vela.rcpu"}
+{"orden":"recupera","n":130,"de":"salida/vela.rcpu"}
+```
+
+Use the same scene, edits and sampling settings for recovery. RCPU files use Zstandard by default and contain no GPU guides. They cannot be exchanged with GPU archives. Recreate them after changing film code, assets or animation because the key does not cover every change.
+
+Build other programs with the same `blood build cortos.NAME.main --release -o salida/NAME` command. Prepend `--cpu` to the usual batch arguments for Camaleon and the noise suite. The hair and texture demos write to their usual PNG paths.
+
+```sh
+salida/ruidos --cpu ventana 0-1 96 1 2 salida/ventana
+salida/pelo --cpu 0 64 1 1
+salida/texturas --cpu 0 2 64
+```
+
+| Area | CPU implementation | Differences from GPU |
+|---|---|---|
+| Geometry | Smooth normals, UVs, morphs, skinning, tapered swept spheres by default or explicit `GeometriaPelo.Tubos` | Dense fur and repeated instances can use substantial memory. |
+| Materials | Trilinear mipmaps, 16-bit and float originals, alpha, normal maps, rough reflections, refraction, thin sheets, coat, skin random walk, cloth sheen and fiber scattering | Layered GGX and four-lobe fiber scattering use different sample sequences. Texture footprints, bump mapping and fine-strand sunlight can differ. |
+| Lighting | Five lamp shapes, specular lamp hits, mesh emission, shadows, HDR panorama importance sampling, fog, smoke scattering and solid-glass photon mapping | CPU samples each lamp separately. Photon placement, offsets and subsurface gathering use CPU geometry and sampling. Cache updates use a deterministic pixel order. |
+| Sampling and output | Scrambled Sobol pixel and lens samples, adaptive sampling, shutter averaging, guided OIDN or bilateral filtering, bloom, AgX, vignette and grain | Different random streams after camera sampling. Reprojection follows the front glass surface. Explicit polygon tubes only track rigid motion. |
+| Live sessions | List, inspect, edit, undo, render, crop and measure strips in the Fair and Candle | CPU-only frame archives. Partial renders are approximate. History and object bounds span the strip. |
+
+CPU and Vulkan image quality and temporal stability have not been validated against each other. To check for regressions, build the eight programs on the base and candidate revisions using the same compiler. Put each set in its own directory under the short names above. Run from the project root with compiled shaders:
+
+```sh
+python3 benchmark/cpu_compat.py salida/base salida shaders
+```
+
+This compares exit status and output without `--cpu`, with and without shader files, using a Vulkan loader with drivers disabled. It verifies that GPU startup failures cannot silently select CPU. To additionally compare rendered frames, append `--gpu` on a Vulkan ray tracing machine with NumPy and Pillow. The test checks identical base and candidate GPU RGB pixels on three frames per noise scene and prints CPU vs GPU RGB and frame-difference RMSE. It uses fixed seeds, 32 samples per pixel and no denoising. Sampling noise contributes to both errors.
+
+`benchmark/cpu.py` checks identical PNG bytes across both kernels and worker counts for each scene. It reports the median of five runs after one warm-up per configuration. Timing includes BVH construction, tracing and conversion to RGBA8, excluding scene loading, PNG compression and disk I/O.
 
 ## State
 

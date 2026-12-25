@@ -1,0 +1,58 @@
+// Una cara se identifica antes de ordenar el BVH. Los índices son de la
+// malla original y conservan la correspondencia al cambiar la postura.
+namespace motor.cpu
+
+priv const TUBO: u64 = 0xffff_ffff_ffff_ffff
+
+@derive(Copy)
+struct Rastro {
+    objeto: u64 = 0 // índice + 1; cero para el fondo
+    cara: u64 = 0
+    tramo: f32 = -1.0
+    coordenadas: math.Vec3 = math.Vec3.ZERO
+}
+
+fn ancla(b: Arbol, t: Triangulo, p: math.Vec3) -> Rastro {
+    if t.barrida {
+        let (tramo, coordenadas) = seccion(b, t, p)
+        return Rastro { objeto: t.objeto + 1, cara: t.cara_local, tramo, coordenadas }
+    }
+    let area = t.u.cross(t.v).dot(t.normal)
+    if area <= 0.0 { return Rastro {} }
+    let delta = p.sub(t.a)
+    let u = delta.cross(t.v).dot(t.normal) / area
+    let v = t.u.cross(delta).dot(t.normal) / area
+    let w = 1.0 - u - v
+    // Los anillos se generan por tandas. Para esos vértices sintéticos
+    // seguimos el movimiento rígido, descartando hebras deformadas.
+    let coordenadas = if t.cara_local == TUBO {
+        b.atributos[t.ia].local.scale(w).add(b.atributos[t.ib].local.scale(u)).add(b.atributos[t.ic].local.scale(v))
+    } else { math.Vec3.new(w, u, v) }
+    Rastro { objeto: t.objeto + 1, cara: t.cara_local, coordenadas }
+}
+
+fn punto_vecino(e: motor.Escena, g: Guia) -> Option<math.Vec3> {
+    let r = g.rastro
+    if r.objeto == 0 { return .Some(g.p) }
+    if r.objeto > e.objetos.len() { return .None }
+    let o = e.objetos[r.objeto-1]
+    if !o.visible || !o.en_camara { return .None }
+    let m = e.mallas[o.malla]
+    if r.tramo >= 0.0 {
+        if !m.curvas || r.cara + 1 >= m.n_vertices() || m.vertices[8*r.cara+7] < 0.0 { return .None }
+        let (a, _) = m.vertice_en_pose(o, r.cara)
+        let (b, _) = m.vertice_en_pose(o, r.cara+1)
+        return .Some(o.t.transform_point3(a.lerp(b, r.tramo).add(r.coordenadas)))
+    }
+    if r.cara == TUBO {
+        if !m.curvas || m.con_huesos() || m.n_formas > 0 { return .None }
+        return .Some(o.t.transform_point3(r.coordenadas))
+    }
+    if m.curvas || r.cara >= m.n_triangulos() { return .None }
+    let i = 3 * r.cara
+    let (a, _) = m.vertice_en_pose(o, m.indices[i].to_u64())
+    let (b, _) = m.vertice_en_pose(o, m.indices[i+1].to_u64())
+    let (c, _) = m.vertice_en_pose(o, m.indices[i+2].to_u64())
+    let q = r.coordenadas
+    .Some(o.t.transform_point3(a.scale(q.x).add(b.scale(q.y)).add(c.scale(q.z))))
+}
