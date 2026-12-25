@@ -206,7 +206,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       vec3 c = T * s.emision * w * (reb == 0u && pdf < 0. ? s.vista : 1.); c = recorta(c, reb); L += c;
       if (CON_FINO_LLAMA && (s.marcas & M_LLAMA) != 0u && !hecho) talb = mix(talb, vec3(1.), .5);
     }
-    if (CON_FINO_LLAMA && (s.marcas & M_LLAMA) != 0u) { caustica = 0u; o = aparta(g.p, -ng); continue; }
+    if (CON_FINO_LLAMA && (s.marcas & M_LLAMA) != 0u) { caustica = 0u; o = salida_cara(g.p, -ng); continue; }
     if (CON_HUMO && fin) break;
     vec3 wo = -d;
     vec3 cruda = s.n;
@@ -227,8 +227,8 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       caustica = 0u;
       recto = false;
       float F = fresnel(co, s.ior); F = 2. * F / (1. + F);
-      if (azar1() < F) { d = reflect(d, s.n); if (dot(d, ng) <= 0.) d = reflect(d, ng); o = aparta(g.p, ng); ori = o; pdf = -1.; difuso = false; }
-      else { T *= s.base; o = aparta(g.p, -ng); }
+      if (azar1() < F) { d = reflect(d, s.n); if (dot(d, ng) <= 0.) d = reflect(d, ng); o = salida_cara(g.p, ng); ori = o; pdf = -1.; difuso = false; }
+      else { T *= s.base; o = salida_cara(g.p, -ng); }
       continue;
     }
     if (s.trans > 0. && (s.trans >= 1. || azar1() < s.trans)) {   // cristal macizo
@@ -251,12 +251,12 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       if (refleja) {
         d = reflect(d, h);
         if (dot(d, ng) <= 0.) break;
-        o = aparta(g.p, ng);
+        o = salida_cara(g.p, ng);
       } else {
         d = refract(d, h, 1. / e);
         if (dot(d, d) < .5 || dot(d, ng) >= 0.) break;
         d = normalize(d);
-        o = aparta(g.p, -ng);
+        o = salida_cara(g.p, -ng);
         if (EXACTO) {
           talb *= vidrio.pasa;
           if (!rugoso) T *= vidrio.pasa;
@@ -376,7 +376,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       if (!sorteada) d = B * il;
       if (CON_GUIA && con_tabla) { mira_guia(lum(L), d, pdf, 1. - c.pd * pt, 1.); pdf = con_guia(pdf, d, 1. - c.pd * pt); }
       if (pdf <= 0.) break;
-      T *= f / pdf; if (cruza ? dot(d, ng) >= 0. : dot(d, ng) <= 0.) break; o = aparta(g.p, cruza ? -ng : ng); ori = o;
+      T *= f / pdf; if (cruza ? dot(d, ng) >= 0. : dot(d, ng) <= 0.) break; o = salida_cara(g.p, cruza ? -ng : ng); ori = o;
       if (!EXACTO && e >= c.pd && c.a < .003 && s.metal > .5) pdf = max(pdf, 1e-3);
     }
     if (CON_GUIA) { primera = primera && !con_tabla; g_guia = 0.; }

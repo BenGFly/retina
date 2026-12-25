@@ -51,7 +51,9 @@ bool llega(int modo, vec3 ng, vec3 n, vec3 d, Capas c) {
 // El pelo y el humo no tienen una cara de salida. El vidrio y las láminas
 // sí, de modo que el origen de la sombra depende de hacia dónde sale el rayo.
 vec3 inicio_sombra(int modo, vec3 p, vec3 ng, vec3 d) {
-  return modo == 2 || modo == 3 ? p : aparta(p, dot(ng, d) > 0. ? ng : -ng);
+  if (modo == 2 || modo == 3) return p;
+  vec3 n = dot(ng, d) > 0. ? ng : -ng;
+  return modo == 1 ? aparta(p, n) : salida_cara(p, n);
 }
 
 // El origen de la sombra ya se apartó de la superficie. La dirección y
