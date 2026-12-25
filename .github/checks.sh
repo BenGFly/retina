@@ -84,6 +84,8 @@ shaders() {
 }
 
 tests() {
+  # Only a warning: a changelog line should be read at a glance.
+  awk '/^## /{on = /Unreleased/} on && length > 200 {print "::warning file=CHANGELOG.md,line=" NR "::" length($0) " characters: 160 at most, the detail goes in the pull request"}' CHANGELOG.md
   get_blood
   # Reads all of src in seconds, also what no test uses.
   blood --all-errors --color never check
