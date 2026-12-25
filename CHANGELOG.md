@@ -18,6 +18,8 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ### Added
 
+- A C library, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
+
 ### Changed
 
 ### Fixed
@@ -182,6 +184,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#35]: https://github.com/BenGFly/retina/pull/35
 [#34]: https://github.com/BenGFly/retina/pull/34
 [#33]: https://github.com/BenGFly/retina/pull/33
+[#32]: https://github.com/BenGFly/retina/pull/32
 [#31]: https://github.com/BenGFly/retina/pull/31
 [#30]: https://github.com/BenGFly/retina/pull/30
 [#29]: https://github.com/BenGFly/retina/pull/29
