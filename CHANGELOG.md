@@ -19,6 +19,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Added
 
 - A C library, still experimental, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
+- A generic GLB short renders and animates any glTF scene, with auto-framing and live session. Thanks to @jlmarting. ([#49])
 
 ### Changed
 
@@ -183,6 +184,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#48]: https://github.com/BenGFly/retina/pull/48
 [#46]: https://github.com/BenGFly/retina/pull/46
 [#44]: https://github.com/BenGFly/retina/pull/44
+[#49]: https://github.com/BenGFly/retina/pull/49
 [#41]: https://github.com/BenGFly/retina/pull/41
 [#40]: https://github.com/BenGFly/retina/pull/40
 [#39]: https://github.com/BenGFly/retina/pull/39
