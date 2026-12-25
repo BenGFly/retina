@@ -155,6 +155,8 @@ pub struct Render {
     piel: motor.gpu.Tuberia
     revelador: motor.gpu.Tuberia
     repartidor: Option<motor.gpu.Tuberia> = .None
+    /// Render.primero la crea cuando hace falta.
+    primero: Option<motor.gpu.Tuberia> = .None
     ruleta: Option<motor.gpu.Tuberia> = .None
     /// Por bloque de 8×8: cuatro sumas y el empeño con que se siguen los rebotes (ruleta.comp)
     empeno: motor.gpu.Bufer
