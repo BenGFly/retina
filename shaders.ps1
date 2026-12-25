@@ -3,7 +3,7 @@
 #   ./shaders.ps1              todos
 #   ./shaders.ps1 trazador     cálculo, rayos y rayos con reordenación
 #   ./shaders.ps1 estabiliza   movimiento y estabiliza, que comparten los datos de cada píxel
-param([Parameter(ValueFromRemainingArguments)][string[]]$solo = @('trazador', 'piel', 'revelado', 'movimiento', 'estabiliza', 'reparte', 'ruleta', 'guia', 'cache', 'fotones'))
+param([Parameter(ValueFromRemainingArguments)][string[]]$solo = @('trazador', 'piel', 'revelado', 'movimiento', 'estabiliza', 'reparte', 'ruleta', 'guia', 'cache', 'fotones', 'primero'))
 . "$PSScriptRoot\entorno.ps1"
 $mal = 0
 $pareja = 'movimiento', 'movimiento_luces', 'estabiliza'

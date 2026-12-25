@@ -19,6 +19,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Added
 
 - A C library, still experimental, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
+- `Render.primero` (`retina_read_first_hit` from C) says what each pixel sees first: how far, which object and which triangle. For depth and for picking in a viewer.
 
 ### Changed
 
