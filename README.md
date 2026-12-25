@@ -150,7 +150,7 @@ The previous table had Retina behind on Spheres. Tracking a surface across frame
 This comparison covers three short shots on one older card. **It does not make Retina a faster Cycles.** In Blender's Classroom, 70 of 78 materials lost features on export.
 
 - In a separate shot with moving clearcoat and metal reflections, **768 samples without neighbours still gave less error and flicker**. The static version stayed identical.
-- The new rule misses a reflection that changes only because the reflected object moves while the camera and reflecting surface stay still. It also skips ordinary glass with transmission above 0.5.
+- That rule misses a reflection that changes only because the reflected object moves while the camera and the reflecting surface stay still, and it skips ordinary glass with transmission above 0.5. Since [#48](https://github.com/BenGFly/retina/pull/48) Retina looks for those reflections with one more ray per pixel, also outside exact mode.
 - A separate [test without denoising](benchmark/datos/shots/unfiltered.json) gave Cycles lower error in all 19 scenes at the same 4,096 samples per pixel. The median Retina-to-Cycles error ratio was 1.97. It reached 6.5 on `piel`, 8.2 on `metal07` and a maximum of 20.2 on `textura`.
 - The timings include one GLB export spread over eight frames. Startup and loading are excluded. In an earlier Corridor run, loading and shutdown took about 30 seconds.
 

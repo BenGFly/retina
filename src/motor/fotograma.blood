@@ -99,7 +99,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             hueco = .Some(h)
             r.estable.fases[h] = fases
             r.estable.mapas_paso[h] = mapa
-            escribe_vecinas(r, mut e, n, t, pose)
+            r.estable.vivos[h] = escribe_vecinas(r, mut e, n, t, pose)
+            if r.estable.vivos[h] { prepara_vivos(mut r)? }
         }
         pose(t, mut e)
         if envio == 0 { situa_ritmo(mut r, n, e.camara.toma, firma) } else { sigue_toma(mut r, mut m, e.camara.toma)? }
@@ -130,29 +131,40 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     (m.trazado, luces)
 }
 
-/// Las posturas del fotograma anterior y del siguiente, vistas desde el segundo `t` del fotograma `n`.
-priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mut Escena) -> ()) needs { std.Unsafe } {
+/// Las posturas del fotograma anterior y del siguiente, vistas desde el segundo `t` del fotograma `n`. Dice si algo se mueve delante de una
+/// cámara quieta: solo entonces puede cambiar un reflejo sin que se mueva nada en la superficie donde se ve.
+priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mut Escena) -> ()) -> bool needs { std.Unsafe } {
     let paso = 1.0 / r.a.fps
     pose(t, mut e)
     let ahora = e.camara
+    let aqui = postura_inicial(e)
     // antes del primer fotograma no hay nada: `pose` no tiene por qué admitir tiempos negativos
     if n > 0 { pose(t - paso, mut e) }
     let antes = e.camara.toma == ahora.toma
     if antes { escribe_postura(r, e, 0) }
+    let quieta = !antes || camara_igual(ahora, e.camara)
+    let algo = antes && algo_se_mueve(e, aqui)
     pose(t + paso, mut e)
     let despues = e.camara.toma == ahora.toma
     if despues { escribe_postura(r, e, 1) }
-    if antes && despues { return }
+    quieta = quieta && (!despues || camara_igual(ahora, e.camara))
+    algo = algo || (despues && algo_se_mueve(e, aqui))
+    if antes && despues { return quieta && algo && hay_reflejos(e.materiales.view_of()) }
     // Al otro lado de un corte cada pieza está donde la pone el otro plano: ese salto no es de nada que se mueva. Se supone que todo
     // sigue al paso que lleva en este.
     pose(t, mut e)
     if (antes && n > 0) || despues {
-        let aqui = postura_inicial(e)
         pose(if despues { t + paso } else { t - paso }, mut e)
         refleja(mut e, aqui, ahora)
     }
     if !antes { escribe_postura(r, e, 0) }
     if !despues { escribe_postura(r, e, 1) }
+    quieta && algo && hay_reflejos(e.materiales.view_of())
+}
+
+priv fn algo_se_mueve(e: Escena, aqui: PosturaInicial) -> bool {
+    for p in aqui.piezas { if !misma_pose(aqui, p, e.objetos[p.indice]) { return true } }
+    false
 }
 
 /// El número del que salen los azares del fotograma `n`. En un mismo fotograma, dos semillas nunca dan el mismo.

@@ -522,24 +522,43 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     if bien { 0 } else { 1 }
 }
 
+// Una de las dieciséis. Las cuatro primeras llevan un número impar de píxeles en dos casos, que
+// deja al descubierto fallos de alineación entre planos.
+priv fn una(i: u64) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    if i == 0 { return prueba(128, 64, 0)? }
+    if i == 1 { return prueba(128, 64, 1)? }
+    if i == 2 { return prueba(259, 109, 0)? }
+    if i == 3 { return prueba(258, 109, 1)? }
+    let spv = motor.Shaders.lee("shaders")?
+    if i == 4 { return prueba_lente(spv)? }
+    if i == 5 { return prueba_paso(spv)? }
+    if i == 6 { return prueba_mechon(spv)? }
+    if i == 7 { return prueba_pulso(spv)? }
+    if i == 8 { return prueba_banda(spv)? }
+    if i == 9 { return prueba_rayas(spv, 8)? }
+    if i == 10 { return prueba_rayas(spv, 9)? }
+    if i == 11 { return prueba_detalle(spv)? }
+    if i == 12 { return prueba_borde(spv, false, 1)? }
+    if i == 13 { return prueba_borde(spv, true, 1)? }
+    if i == 14 { return prueba_borde(spv, false, 2)? }
+    prueba_borde(spv, true, 2)?
+}
+
+// Con dos números, `k n`, hace una de cada n empezando por la k, para repartirlas.
 priv fn pruebas() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
-    let mal = prueba(128, 64, 0)?
-    // Un número impar de píxeles deja al descubierto fallos de alineación entre planos.
-    mal += prueba(128, 64, 1)?
-    mal += prueba(259, 109, 0)?
-    mal += prueba(258, 109, 1)?
-    mal += prueba_lente(motor.Shaders.lee("shaders")?)?
-    mal += prueba_paso(motor.Shaders.lee("shaders")?)?
-    mal += prueba_mechon(motor.Shaders.lee("shaders")?)?
-    mal += prueba_pulso(motor.Shaders.lee("shaders")?)?
-    mal += prueba_banda(motor.Shaders.lee("shaders")?)?
-    mal += prueba_rayas(motor.Shaders.lee("shaders")?, 8)?
-    mal += prueba_rayas(motor.Shaders.lee("shaders")?, 9)?
-    mal += prueba_detalle(motor.Shaders.lee("shaders")?)?
-    for detalle in 1u32..3 {
-        mal += prueba_borde(motor.Shaders.lee("shaders")?, false, detalle)?
-        mal += prueba_borde(motor.Shaders.lee("shaders")?, true, detalle)?
+    let args = std.os.args()
+    let i = 0u64
+    let salto = 1u64
+    if args.len() > 1 {
+        i = std.num.parse_u64(args[0]) catch { _ => 0 }
+        salto = std.num.parse_u64(args[1]) catch { _ => 1 }
+    }
+    let mal = 0u8
+    while i < 16 {
+        mal += una(i)?
+        i += if salto == 0 { 1 } else { salto }
     }
     mal
 }

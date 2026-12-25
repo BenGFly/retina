@@ -27,6 +27,11 @@ priv struct Estable {
     limpio: Vec<bool>
     movimiento: motor.gpu.Tuberia
     junta: motor.gpu.Tuberia
+    /// Las mismas dos para cuando algo se mueve ante una cámara quieta: miran qué reflejos cambian (`crea_vivos`).
+    movimiento_vivo: motor.gpu.Tuberia = motor.gpu.Tuberia.vacia()
+    junta_viva: motor.gpu.Tuberia = motor.gpu.Tuberia.vacia()
+    /// Qué huecos se han visto con ellas.
+    vivos: Vec<bool>
     subida: motor.gpu.Bufer
     posturas: motor.gpu.Bufer
     /// Mallas dobladas en el fotograma anterior y en el siguiente: primero todos los objetos de uno y luego los del otro.
@@ -84,7 +89,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let movimiento = if radio > 0 { g.tuberia_con_curvas(spv.movimiento, opciones_1(opciones), g.barridas, 0, opciones_2(opciones))? } else { motor.gpu.Tuberia.vacia() }
     let junta = if radio > 0 { g.tuberia_especializada(spv.estabiliza, opciones_1(opciones), a.detalle)? } else { motor.gpu.Tuberia.vacia() }
     Estable {
-        radio, previos, limpio, fases: Vec.filled(huecos.len(), 1), mapas_paso: Vec.filled(huecos.len(), 0)
+        radio, previos, limpio, vivos: Vec.filled(huecos.len(), false), fases: Vec.filled(huecos.len(), 1), mapas_paso: Vec.filled(huecos.len(), 0)
         movimiento
         junta
         subida, posturas, dobladas, huesos, formas, n_huesos, n_pesos, huecos, tiene, camaras, revelados
@@ -161,12 +166,43 @@ priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64, fuera: bool) nee
     par(mut d, r.estable.mapas_paso[hueco])
     // Mira las fotos para saber dónde está recortada una hoja. Al recuperar un crudo no se ha trazado nada y nadie las ha puesto aún.
     r.g.vincula(r.banco)
-    r.g.despacha(r.estable.movimiento, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
+    r.g.despacha(if r.estable.vivos[hueco] { r.estable.movimiento_vivo } else { r.estable.movimiento }, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
+}
+
+/// Bit de la constante 2 de estabiliza.comp. En movimiento.comp es la 1.
+priv const REFLEJOS_VIVOS: u32 = 2
+
+/// Si en este material puede verse un reflejo, o algo a través de él. La misma regla que `refleja` en movimiento.comp, sin leer los mapas.
+priv fn puede_reflejar(m: Material) -> bool {
+    let f = (m.ior - 1.0) / (m.ior + 1.0)
+    let pule = m.rugosidad < 0.66 || m.mapa_metal_rugosidad.imagen != 0 || m.patron == .Vertices
+    m.cristal > 0.5 || (m.barniz > 0.1 && m.barniz_rugosidad < 0.55) || (pule && (m.metal > 0.1 || f * f > 0.015))
+}
+
+priv fn hay_reflejos(materiales: [Material]) -> bool {
+    for m in materiales { if puede_reflejar(m) { return true } }
+    false
+}
+
+/// Los programas que miran qué reflejos cambian. Se piden al abrir la escena, para que no se compilen a mitad de una animación. Si nada
+/// refleja, no llegan a crearse.
+priv fn crea_vivos(mut g: motor.gpu.Gpu, spv: Shaders, opciones: u64, detalle: u32, mut est: Estable)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if !est.movimiento_vivo.activa() {
+        est.movimiento_vivo = g.tuberia_con_curvas(spv.movimiento, opciones_1(opciones), g.barridas, 1, opciones_2(opciones))?
+    }
+    if !est.junta_viva.activa() {
+        est.junta_viva = g.tuberia_especializada(spv.estabiliza, opciones_1(opciones), detalle, REFLEJOS_VIVOS)?
+    }
+}
+
+priv fn prepara_vivos(mut r: Render) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    crea_vivos(mut r.g, r.spv, r.r.opciones, r.a.detalle, mut r.estable)?
 }
 
 /// Hace una pasada para el fotograma del hueco `h`. El desenfoque de su cámara dice lo anchos que son los contornos. El de los
 /// vecinos lo lleva guardado cada uno en su hueco.
-priv fn pasa_estable(mut r: Render, huecos: [u64], h: u64, modo: u32, radio: u64, piso: f32) -> f32
+priv fn pasa_estable(mut r: Render, huecos: [u64], h: u64, modo: u32, radio: u64, piso: f32, vivos: bool) -> f32
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let c = r.estable.camaras[h]
     let d: Vec<u32> = []
@@ -186,7 +222,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     d.push(fases)
     par(mut d, r.estable.mapas_paso[h])
     r.g.empieza()?
-    r.g.despacha(r.estable.junta, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
+    r.g.despacha(if vivos { r.estable.junta_viva } else { r.estable.junta }, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
     r.g.barrera()
     r.g.lanza()?
     r.g.espera()?
@@ -227,15 +263,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let dir: [u64; 1] = [r.estable.huecos[h].dir]
     r.estable.camaras[h] = c
     if r.estable.previos > 0 {
-        let _ = pasa_estable(mut r, dir, h, 2, 0, 0.0)?
+        let _ = pasa_estable(mut r, dir, h, 2, 0, 0.0, false)?
         if r.limpiador is .Some(l) { l.pasa_auxiliares()? }
-        let _ = pasa_estable(mut r, dir, h, 5, 0, 0.0)?
+        let _ = pasa_estable(mut r, dir, h, 5, 0, 0.0, r.estable.vivos[h])?
         // Los que se hubieran juntado con lo que había aquí ya no valen
         for i in 0..r.estable.tiene.len() { if r.estable.tiene[i] == NADIE || (r.estable.tiene[i] <= n + r.estable.previos && n <= r.estable.tiene[i] + r.estable.previos) { r.estable.limpio[i] = false } }
         r.estable.limpio[h] = false
     } else {
         if r.limpiador is .Some(l) { l.pasa()? }
-        let _ = pasa_estable(mut r, dir, h, 0, 0, 0.0)?
+        let _ = pasa_estable(mut r, dir, h, 0, 0, 0.0, r.estable.vivos[h])?
     }
     r.estable.tiene[h] = n
     r.estable.revelados[h] = v
@@ -251,16 +287,23 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             let h = k % cuantos
             if r.estable.limpio[h] || r.estable.camaras[h].toma != r.estable.camaras[yo % cuantos].toma { continue }
             let juntos = ventana(r, k, r.estable.previos)
-            let _ = pasa_estable(mut r, juntos, h, 3, r.estable.previos, 0.05 / std.f32.pow(2.0, r.estable.revelados[h].exposicion))?
+            let _ = pasa_estable(mut r, juntos, h, 3, r.estable.previos, 0.05 / std.f32.pow(2.0, r.estable.revelados[h].exposicion), hay_vivos(r, k, r.estable.previos))?
             if r.limpiador is .Some(l) { l.pasa_luz()? }
             let dir: [u64; 1] = [r.estable.huecos[h].dir]
-            let _ = pasa_estable(mut r, dir, h, 4, 0, 0.0)?
+            let _ = pasa_estable(mut r, dir, h, 4, 0, 0.0, false)?
             r.estable.limpio[h] = true
         }
     }
     let dirs = ventana(r, yo, tras)
     let centro = yo % (2 * r.estable.radio + 1)
-    let _ = pasa_estable(mut r, dirs, centro, if r.estable.previos > 0 { 6 } else { 1 }, tras, 0.05 / std.f32.pow(2.0, v.exposicion))?
+    let _ = pasa_estable(mut r, dirs, centro, if r.estable.previos > 0 { 6 } else { 1 }, tras, 0.05 / std.f32.pow(2.0, v.exposicion), hay_vivos(r, yo, tras))?
+}
+
+/// Si alguno de los huecos que se juntan con `yo` se ha visto con los programas de los reflejos vivos.
+priv fn hay_vivos(r: Render, yo: u64, radio: u64) -> bool {
+    let cuantos = 2 * r.estable.radio + 1
+    for k in (yo - std.num.min(yo, radio))..yo + radio + 1 { if r.estable.tiene[k % cuantos] == k && r.estable.vivos[k % cuantos] { return true } }
+    false
 }
 
 /// Los huecos de `yo` y de sus vecinos hasta `radio`, en orden. 0 donde no hay o es otra toma.
@@ -300,4 +343,19 @@ test "al otro lado de un corte lo quieto no se mueve y lo demás sigue a su paso
     assert mismo_eje(e.objetos[anda].t.translation, math.Vec3.new(1.25, 2.0, 2.5)) && mismo_eje(e.objetos[anda].huesos[0].translation, math.Vec3.new(0.0, 0.5, 0.0))
     assert e.objetos[anda].pesos_formas[0] == 0.375 && mismo_sitio(e.objetos[quieta].t, aqui.piezas[0].t)
     assert std.f32.abs(e.camara.ojo.z - 4.8) < 1.0e-5 && std.f32.abs(e.camara.lente - 0.025) < 1.0e-6 && e.camara.toma == 4
+}
+
+test "los reflejos vivos solo se preparan si algo refleja" {
+    let mate = Material { base: math.Vec3.ONE, rugosidad: 0.9 }
+    assert !puede_reflejar(mate)
+    assert puede_reflejar(Material { rugosidad: 0.3, ..mate })
+    assert !puede_reflejar(Material { rugosidad: 0.3, ior: 1.0, ..mate })
+    assert puede_reflejar(Material { rugosidad: 0.3, ior: 1.0, metal: 1.0, ..mate })
+    assert puede_reflejar(Material { barniz: 1.0, ..mate })
+    assert puede_reflejar(Material { cristal: 1.0, ..mate })
+    let e = Escena.nueva()
+    let _ = e.material(mate)
+    assert !hay_reflejos(e.materiales.view_of())
+    let _ = e.material(Material { rugosidad: 0.1, ..mate })
+    assert hay_reflejos(e.materiales.view_of())
 }

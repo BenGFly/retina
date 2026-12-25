@@ -154,14 +154,16 @@ fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     }
     assert prohibido
     let alterado = false
+    let rugosidad = e.materiales[0].rugosidad
     r.abre_crudo_vivo(mut e, 5, "$ruta-5.crudo", { s, mut x => {
         postura(s, mut x)
-        x.materiales[0].metal = 0.6
+        // Sin tocar nada que pida otro programa: eso lo rechaza antes el trazador
+        x.materiales[0].rugosidad = 0.3
     } }) catch {
         motor.ErrorCrudo { que } => { alterado = que.contains("clave de escena") }
         _ => ?
     }
-    e.materiales[0].metal = 0.0
+    e.materiales[0].rugosidad = rugosidad
     assert alterado
     if radio > 0 {
         let distinto = false
@@ -275,6 +277,43 @@ fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
     }
 }
 
+priv fn cruza(s: f32, mut x: motor.Escena) {
+    postura(0.0, mut x)
+    x.camara.lente = 0.0
+    x.camara.toma = 1
+    x.objetos[1].t = math.Transform.from_translation(v3(2.4 * s, 0.4, 0.9)).mul(math.Transform.from_scale(math.Vec3.splat(0.35)))
+}
+
+// Una bola que cruza ante un metal y una cámara quietos: los pasos guardados son los de la imagen reflejada (QUIETO, en estable.glsl), y al
+// abrirlos hay que volver a leerlos así.
+priv fn reflejos_vivos(modo: str, carpeta: str)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks }
+fails { motor.gpu.Error, motor.ErrorCrudo, std.sys.IoError, image.Error } {
+    let e = escena()
+    e.materiales[0].metal = 1.0
+    e.materiales[0].rugosidad = 0.12
+    cruza(0.0, mut e)
+    let a = motor.Ajustes { ancho: 192, alto: 80, trozos: 4, muestras: 2, rebotes: 1, archivar: true, cache: 0, previos: 0, estabiliza: 2, validar: true }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    if modo == "escribe" {
+        let _ = r.fotograma(mut e, 5, cruza)?
+        for n in 3u32..8 { let _ = r.guarda_crudo(n, "$carpeta/vivo-$n.crudo", .Zstd)? }
+        std.sys.Fs.write("$carpeta/vivo.png", r.png()?)?
+        let quietos = 0u64
+        let pasos = r.vuelca_pasos(5)?
+        for i in 0..pasos.len() / 20 { if pasos[20 * i + 16] == 255 { quietos += 1 } }
+        assert quietos > 1000
+        std.sys.Stdio.write_out("bien reflejos vivos, $quietos píxeles guardados\n")?
+    } else {
+        for n in 3u32..8 { r.abre_crudo(n, "$carpeta/vivo-$n.crudo")? }
+        let t = r.revela_crudo(5, .None)?
+        assert t.trazado == 0.0
+        comprueba(r, "$carpeta/vivo.png")?
+        std.sys.Stdio.write_out("bien reflejos vivos, PNG idéntico al abrir\n")?
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, image.Error } {
     let args = std.os.args()
     if args.len() < 1 || (args[0] != "escribe" && args[0] != "lee") {
@@ -288,6 +327,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } fails { std
             try {
                 for radio in [0u32, 3] { ejecuta(args[0], radio, carpeta)? }
                 cruza_limpieza(args[0], carpeta)?
+                reflejos_vivos(args[0], carpeta)?
                 separa_limpieza(args[0], carpeta)?
                 0
             } catch {

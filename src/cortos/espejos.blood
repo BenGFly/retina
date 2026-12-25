@@ -1,0 +1,201 @@
+// La cámara y los espejos están quietos. Solo se mueve lo que se refleja en ellos.
+// Tres suelos (espejo, semipulido y metal cepillado), una bola cromada al fondo y tres bolas de rayas que cruzan por delante.
+// Con ESPEJOS_CURVOS=1, cuatro piezas en pie: bola cromada, bola de vidrio macizo, lámina de vidrio fino y bola con barniz.
+// Por detrás del vidrio cruza una bola de rayas. La que se refleja en las otras dos pasa por encima, fuera de la imagen.
+// Con ESPEJOS_SOMBRA los tres suelos son mates y lo que cruza es la sombra de las bolas: 1, ancha y suave; 2, nítida, con una lámpara pequeña.
+// Con ESPEJOS_CAMARA=1 (paneo) o 2 (travelling) las bolas se paran en el centro y es la cámara la que se mueve.
+// ./c.ps1 cortos.espejos.main
+// ./gpu.ps1 './salida/cortos.espejos.exe 8 4-8 960 8 2 3 salida/espejos'
+namespace cortos.espejos
+
+priv const VUELTA: f32 = 6.283185307
+/// Fotograma en que cada bola pasa por el centro de su suelo.
+priv const CENTRO: f32 = 6.0
+/// Metros que mide un píxel a la distancia de las bolas, con la imagen a 960 de ancho.
+priv const PASO: f32 = 0.00446
+
+priv fn v(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn tinte(c: math.Vec3) -> f32 {
+    let r = (255.0 * std.f32.sqrt(c.x) + 0.5).to_u32()
+    let g = (255.0 * std.f32.sqrt(c.y) + 0.5).to_u32()
+    let b = (255.0 * std.f32.sqrt(c.z) + 0.5).to_u32()
+    (r | (g << 8) | (b << 16)).to_f32()
+}
+
+/// Esfera de gajos de dos colores.
+priv fn rayada(uno: math.Vec3, otro: math.Vec3) -> motor.Malla {
+    let m = motor.Malla.vacia()
+    for g in 0u32..8 {
+        let gajo = motor.formas.esfera(48, 32)
+        let ini = m.n_vertices().to_u32()
+        for i in 0..gajo.n_vertices() {
+            gajo.vertices[i * 8 + 3] = tinte(if g % 2 == 0 { uno } else { otro })
+            gajo.vertices[i * 8 + 7] = 0.45
+        }
+        for x in gajo.vertices { m.vertices.push(x) }
+        for k in 0..gajo.n_triangulos() {
+            // Cada casilla son dos triángulos seguidos y cada fila tiene 48 casillas
+            if (k / 2) % 48 / 6 == g.to_u64() { for l in 0u64..3 { m.indices.push(ini + gajo.indices[k * 3 + l]) } }
+        }
+    }
+    m
+}
+
+priv fn escena(curvos: bool, sombra: u32) -> (motor.Escena, u64) {
+    let e = motor.Escena.nueva()
+    e.revelado = motor.Revelado { grano: 0.0 }
+    e.cielo = motor.Cielo { cenit: v(0.16, 0.19, 0.25), horizonte: v(0.30, 0.31, 0.33), suelo: v(0.05, 0.05, 0.05) }
+    e.camara = motor.Camara { ojo: OJO, mira: MIRA, fov: 30.0 }
+    let espejo = e.material(motor.Material { base: v(0.90, 0.91, 0.92), metal: 1.0, rugosidad: 0.02 })
+    let pulido = e.material(motor.Material { base: v(0.085, 0.045, 0.026), rugosidad: 0.14 })
+    let cepillado = e.material(motor.Material { base: v(0.74, 0.75, 0.77), metal: 1.0, rugosidad: 0.32 })
+    let bola = e.malla(motor.formas.esfera(96, 64))
+    if curvos {
+        let macizo = e.material(motor.Material { base: v(0.96, 0.98, 0.97), rugosidad: 0.0, cristal: 1.0 })
+        let fino = e.material(motor.Material { base: v(0.94, 0.97, 0.96), rugosidad: 0.0, cristal: 1.0, fino: true })
+        let barniz = e.material(motor.Material { base: v(0.32, 0.03, 0.03), rugosidad: 0.7, barniz: 1.0, barniz_rugosidad: 0.04 })
+        for (x, m) in [(-1.35f32, espejo), (-0.45f32, macizo)] {
+            let _ = e.objeto(bola, m, math.Transform.from_translation(v(x, 0.38, 0.0)).mul(math.Transform.from_scale(math.Vec3.splat(0.38))))
+        }
+        let lamina = e.malla(motor.formas.suelo(0.74, 0.74))
+        let _ = e.objeto(lamina, fino, math.Transform.from_translation(v(0.45, 0.38, 0.0)).mul(math.Transform.from_rotation_x(0.25 * VUELTA)))
+        let _ = e.objeto(bola, barniz, math.Transform.from_translation(v(1.35, 0.38, 0.0)).mul(math.Transform.from_scale(math.Vec3.splat(0.38))))
+        let mate = e.material(motor.Material { base: v(0.30, 0.27, 0.24), rugosidad: 0.8 })
+        let _ = e.objeto(e.malla(motor.formas.suelo(5.2, 3.4)), mate, math.Transform.from_translation(v(0.0, 0.0, 0.2)))
+    } else {
+        let suelo = e.malla(motor.formas.suelo(1.30, 3.4))
+        let suyos = if sombra == 0 { [m for m in [espejo, pulido, cepillado]] } else { [e.material(motor.Material { base: math.Vec3.splat(b), rugosidad: 0.8 }) for b in [0.60f32, 0.20, 0.05]] }
+        for (x, m) in [(-1.32f32, suyos[0]), (0.0f32, suyos[1]), (1.32f32, suyos[2])] {
+            let _ = e.objeto(suelo, m, math.Transform.from_translation(v(x, 0.0, 0.2)))
+        }
+        let _ = e.objeto(bola, espejo, math.Transform.from_translation(v(0.66, 0.30, -0.95)).mul(math.Transform.from_scale(math.Vec3.splat(0.30))))
+    }
+    let gris = e.material(motor.Material { base: v(0.23, 0.29, 0.33), rugosidad: 0.8 })
+    let claro = e.material(motor.Material { base: v(0.62, 0.56, 0.45), rugosidad: 0.8 })
+    let muro = e.malla(motor.formas.caja(v(5.2, 2.0, 0.04), 0.0, 1))
+    let _ = e.objeto(muro, gris, math.Transform.from_translation(v(0.0, 1.0, -1.42)))
+    let lama = e.malla(motor.formas.caja(v(0.10, 2.0, 0.05), 0.0, 1))
+    for i in 0..17 { let _ = e.objeto(lama, claro, math.Transform.from_translation(v((i.to_f32() - 8.0) * 0.30, 1.0, -1.38))) }
+    // La pequeña tiene la décima parte de lado y da la misma luz
+    let lado = if sombra == 2 { 0.1f32 } else { 1.0 }
+    let luz = e.material(motor.Material { base: math.Vec3.ZERO, emision: v(10.0, 9.4, 8.6).scale(1.0 / (lado * lado)) })
+    let lampara = e.malla(motor.formas.suelo(2.4 * lado, 0.9 * lado))
+    let _ = e.objeto(lampara, luz, math.Transform.from_translation(v(0.0, 2.5, 0.9)).mul(math.Transform.from_rotation_x(0.5 * VUELTA)))
+    let pintura = e.material(motor.Material { base: math.Vec3.ONE, patron: .Vertices })
+    let movil = e.objetos.len()
+    let colores = [(v(0.80, 0.16, 0.03), v(0.86, 0.82, 0.72)), (v(0.03, 0.30, 0.62), v(0.86, 0.82, 0.72)), (v(0.70, 0.04, 0.06), v(0.88, 0.70, 0.16)), (v(0.05, 0.42, 0.16), v(0.86, 0.82, 0.72))]
+    for i in 0..if curvos { 4u64 } else { 3 } {
+        let (a, b) = colores[i]
+        let _ = e.objeto(e.malla(rayada(a, b)), pintura, math.Transform.IDENTITY)
+    }
+    (e, movil)
+}
+
+priv const OJO: math.Vec3 = math.Vec3 { x: 0.0, y: 1.15, z: 2.9 }
+priv const MIRA: math.Vec3 = math.Vec3 { x: 0.0, y: 0.1, z: 0.0 }
+
+/// La cámara avanza `velocidad` píxeles por fotograma: gira sin moverse del sitio, o se desplaza sin girar.
+priv fn mueve_camara(movil: u64, velocidad: f32, gira: bool, t: f32, mut e: motor.Escena) {
+    pose(movil, 0.0, t, mut e)
+    let x = velocidad * (24.0 * t - 0.25 - CENTRO)
+    if gira {
+        // Lo que mide un píxel en ángulo, con 30 grados repartidos en 400 filas
+        let a = x * 2.0 * 0.26794919 / 400.0
+        let d = MIRA.sub(OJO)
+        e.camara.mira = OJO.add(v(d.x * std.f32.cos(a) - d.z * std.f32.sin(a), d.y, d.x * std.f32.sin(a) + d.z * std.f32.cos(a)))
+    } else {
+        e.camara.ojo = OJO.add(v(x * PASO, 0.0, 0.0))
+        e.camara.mira = MIRA.add(v(x * PASO, 0.0, 0.0))
+    }
+}
+
+/// `velocidad` en píxeles por fotograma, con la imagen a 960 de ancho.
+priv fn pose(movil: u64, velocidad: f32, t: f32, mut e: motor.Escena) {
+    let x = velocidad * PASO * (24.0 * t - 0.25 - CENTRO)
+    if e.objetos.len() == movil + 4 {
+        // Lo que se refleja en una bola cromada se ve cinco veces más pequeño: ahí se mueve el triple
+        for (j, p) in [(0u64, v(-1.35 + 3.0 * x, 1.25, 0.6)), (1, v(-0.45 - x, 0.42, -0.8)), (2, v(0.45 + x, 0.42, -0.8)), (3, v(1.35 - 3.0 * x, 1.25, 0.6))] {
+            e.objetos[movil + j].t = math.Transform.from_translation(p).mul(math.Transform.from_scale(math.Vec3.splat(0.17)))
+        }
+        return
+    }
+    for j in 0u64..3 {
+        let signo = if j == 1 { -1.0f32 } else { 1.0 }
+        let p = v((j.to_f32() - 1.0) * 1.32 + signo * x, 0.42, -0.35)
+        e.objetos[movil + j].t = math.Transform.from_translation(p).mul(math.Transform.from_scale(math.Vec3.splat(0.17)))
+    }
+}
+
+priv fn entero(texto: Option<str>, defecto: u64) -> u32 { (std.num.parse_u64(texto ?? "") ?? defecto).to_u32() }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
+    let args = std.os.args()
+    if args.len() < 7 {
+        std.sys.Stdio.eprintln("Uso: cortos.espejos <px por fotograma> <a-b> <ancho> <instantes> <muestras> <vecinos> <carpeta>\nESPEJOS_EXACTO, ESPEJOS_CRUDO, ESPEJOS_PREVIOS, ESPEJOS_DETALLE, ESPEJOS_SEMILLA, ESPEJOS_PASOS, ESPEJOS_CURVOS, ESPEJOS_SOMBRA, ESPEJOS_CAMARA, ESPEJOS_VALIDAR")
+        return 2
+    }
+    let velocidad = std.num.parse_f32(args[0]) ?? 8.0
+    let tramo: Vec<str> = [x.clone() for x in args[1].split("-")]
+    let ini = entero(.Some(tramo[0].clone()), 4)
+    let fin = entero(.Some(tramo[tramo.len() - 1].clone()), 4)
+    let ancho = entero(.Some(args[2].clone()), 960)
+    let carpeta = args[6].clone()
+    let crudo = entero(std.sys.Env.var("ESPEJOS_CRUDO"), 0) != 0
+    let serie = motor.Ajustes {}
+    let a = motor.Ajustes {
+        ancho, alto: ancho * 5 / 24 * 2, trozos: entero(.Some(args[3].clone()), 8), muestras: entero(.Some(args[4].clone()), 2)
+        exacto: entero(std.sys.Env.var("ESPEJOS_EXACTO"), 0) != 0, limpiar: !crudo
+        estabiliza: if crudo { 0u32 } else { entero(.Some(args[5].clone()), 0) }
+        previos: entero(std.sys.Env.var("ESPEJOS_PREVIOS"), serie.previos.to_u64())
+        detalle: entero(std.sys.Env.var("ESPEJOS_DETALLE"), 1)
+        cache: if crudo { 0u32 } else { serie.cache }
+        tope: if crudo { 1.0e30f32 } else { serie.tope }
+        semilla: entero(std.sys.Env.var("ESPEJOS_SEMILLA"), 0)
+        validar: entero(std.sys.Env.var("ESPEJOS_VALIDAR"), 0) != 0
+    }
+    let camara = entero(std.sys.Env.var("ESPEJOS_CAMARA"), 0)
+    let pasos = entero(std.sys.Env.var("ESPEJOS_PASOS"), 0) != 0
+    let (e, movil) = escena(entero(std.sys.Env.var("ESPEJOS_CURVOS"), 0) != 0, entero(std.sys.Env.var("ESPEJOS_SOMBRA"), 0))
+    pose(movil, velocidad, 0.0, mut e)
+    std.sys.Fs.make_dir_all(carpeta)?
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+                defer r.cierra()
+                for n in ini..=fin {
+                    let t = r.fotograma(mut e, n, { s, mut x =>
+                        if camara == 0 { pose(movil, velocidad, s, mut x) } else { mueve_camara(movil, velocidad, camara == 1, s, mut x) }
+                    })?
+                    std.sys.Fs.write("$carpeta/${10000 + n}.png", r.png()?)?
+                    if pasos { std.sys.Fs.write("$carpeta/${10000 + n}.pasos", r.vuelca_pasos(n)?)? }
+                    std.sys.Stdio.write_out("{\"n\":$n,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"todo\":${t.total}}\n")?
+                    for aviso in r.avisos_nuevos() { std.sys.Stdio.eprintln("Aviso: $aviso") }
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}
+
+test "solo se mueven las bolas" {
+    for curvos in [false, true] {
+        let (e, movil) = escena(curvos, 0)
+        pose(movil, 8.0, 4.25 / 24.0, mut e)
+        let antes = [o.t.translation for o in e.objetos]
+        let ojo = e.camara.ojo
+        pose(movil, 8.0, 5.25 / 24.0, mut e)
+        for i in 0..e.objetos.len() {
+            let d = e.objetos[i].t.translation.distance(antes[i]) / (8.0 * PASO)
+            assert if i < movil { d == 0.0 } else { std.f32.abs(d - 1.0) < 1.0e-3 || std.f32.abs(d - 3.0) < 1.0e-3 }
+        }
+        assert e.camara.ojo.distance(ojo) == 0.0 && e.objetos.len() == movil + (if curvos { 4u64 } else { 3 })
+    }
+}

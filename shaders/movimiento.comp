@@ -9,9 +9,106 @@ layout(local_size_x = 8, local_size_y = 8) in;
 Toma T_;
 #include "geometria.glsl"
 #include "materiales/base.glsl"
+// Solo si algo de la escena se mueve. Sin esto el programa es el de siempre.
+layout(constant_id = 1) const uint VIVOS = 0u;
+const bool CON_VIVOS = VIVOS != 0u;
 layout(push_constant, scalar) uniform P { uint64_t toma, posturas, sale; uint n, fases; uint64_t mapa; } pc;
 
 vec3 coloca(Postura m, vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(m.a, q), dot(m.b, q), dot(m.c, q)); }
+
+// --- los reflejos vivos -----------------------------------------------------------------------------------------------------
+// En una superficie quieta el punto que se ve no se mueve, pero lo que se refleja en él sí puede. Un rayo por píxel, a suertes dentro
+// de lo que abre el reflejo, mira si da en algo que se mueve. Con los de alrededor (`guarda_desliza`, en estabiliza.comp) sale qué parte
+// del reflejo está viva. También dice hacia dónde va la imagen reflejada: en un espejo se puede seguir como se sigue un objeto.
+struct Toque { int i; uint mat; uvec3 v; vec3 w, resto, p, n; float t; };
+bool choca(vec3 o, vec3 d, out Toque g) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), (CON_ALFA ? 0u : gl_RayFlagsOpaqueEXT) | CARAS, TODO, o, 0., d, 1e6);
+  while (rayQueryProceedEXT(q)) {
+    if (CON_ALFA) {
+      Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)]; uint c = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false));
+      uint mat = I.mats != 0ul ? Uints(I.mats).d[c] : I.material; Mat m = Mats(T_.mats).d[mat];
+      if ((m.marcas & M_ALFA) != 0u && opacidad(q, I, c, mat, m) < .5) continue;
+      rayQueryConfirmIntersectionEXT(q);
+    }
+  }
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  g.i = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true); g.t = rayQueryGetIntersectionTEXT(q, true); g.resto = vec3(0.);
+  uint k = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+  Inst I = Insts(T_.insts).d[g.i]; g.mat = I.mats != 0ul ? Uints(I.mats).d[k] : I.material; Uints ix = Uints(I.indices); Verts y = Verts(I.verts); mat4x3 M = rayQueryGetIntersectionObjectToWorldEXT(q, true);
+  if (CON_PELO && !CON_TUBOS && I.luz == -2) {
+    g.v = uvec3(ix.d[k], ix.d[k] + 1u, ix.d[k]); vec3 a = y.d[g.v.x].p, l = y.d[g.v.y].p - a;
+    vec3 x = rayQueryGetIntersectionObjectRayOriginEXT(q, true) + g.t * rayQueryGetIntersectionObjectRayDirectionEXT(q, true);
+    float f = clamp(dot(x - a, l) / max(dot(l, l), 1e-20), 0., 1.); g.w = vec3(1. - f, f, 0.); g.resto = x - (a + f * l); g.n = -d;
+  } else {
+    g.v = uvec3(ix.d[3u * k], ix.d[3u * k + 1u], ix.d[3u * k + 2u]); vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, true); g.w = vec3(1. - b.x - b.y, b);
+    vec3 a = y.d[g.v.x].p; g.n = normalize(cross(y.d[g.v.y].p - a, y.d[g.v.z].p - a) * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)));
+  }
+  g.p = M * vec4(g.w.x * y.d[g.v.x].p + g.w.y * y.d[g.v.y].p + g.w.z * y.d[g.v.z].p + g.resto, 1.);
+  return true;
+}
+// Lo que avanza ese punto hasta el fotograma anterior (0) o el siguiente (1). Lo quieto da cero: son las mismas cuentas en los dos.
+vec3 avanza(Toque g, int lado) {
+  Postura m = Posturas(pc.posturas + 128ul).d[uint(lado) * pc.n + uint(g.i)]; Verts y = Verts(m.verts);
+  return coloca(m, g.w.x * y.d[g.v.x].p + g.w.y * y.d[g.v.y].p + g.w.z * y.d[g.v.z].p + g.resto) - g.p;
+}
+// La superficie que ve la cámara: el triángulo, las normales de sus esquinas, la del reflejo (con su relieve) y lo que hace falta de su material
+struct Cara { vec3 w, a, b, na, nb, nc, n; float abre, ior; bool vidrio, fino; };
+
+bool pule(Mat m) { float f = (m.ior - 1.) / (m.ior + 1.); return m.rugosidad < .66 && (m.metal > .1 || f * f > .015); }
+bool lleva_capa(Mat m) { return m.barniz > .1 && m.barniz_rug < .55; }
+bool refleja(Mat m) { return pule(m) || lleva_capa(m) || m.transmision > .5; }
+
+// ¿Se mueve algo de lo que se ve en el reflejo, o a través del vidrio? `m`: adónde va su imagen, en píxeles, hacia cada fotograma.
+bool vivo(Cara c, vec3 p, vec3 rayo, vec2 porpx, uvec2 px, out vec2 m[2]) {
+  m[0] = m[1] = vec2(0.);
+  uint s = mezcla(px.x, px.y); vec3 u = vec3(a01(mezcla(s, 1u)), a01(mezcla(s, 2u)), a01(mezcla(s, 3u)));
+  float largo = length(rayo); vec3 d = rayo / largo, N = cross(c.a, c.b), bruta = c.w.x * c.na + c.w.y * c.nb + c.w.z * c.nc, n = c.n, ng = normalize(N);
+  if (dot(ng, d) > 0.) ng = -ng; if (dot(n, ng) < 0.) n = -n; float lado = dot(bruta, ng) < 0. ? -1. : 1.; bruta *= lado;
+  bool pasa = c.vidrio && u.z > .25; vec3 o = p, r = d, eje = d; float recorrido = length(p - T_.cam); Toque g;
+  if (pasa) {
+    if (!c.fino) { r = refract(d, n, 1. / max(c.ior, 1.)); if (dot(r, r) < .5) return false; }
+    o = aparta(p, -ng);
+  } else {
+    float al = c.abre * c.abre, q = al * sqrt(u.x / (1. - u.x)), f = 2. * PI * u.y; eje = reflect(d, n);
+    r = reflect(d, base(n) * normalize(vec3(q * cos(f), q * sin(f), 1.))); if (dot(r, ng) <= 1e-3) r = eje;
+    if (dot(r, ng) <= 1e-3) return false;
+    o = aparta(p, ng);
+  }
+  // Un espejo que se ve en otro, o la segunda cara de un vaso: se sigue un par de choques más, ya sin saber adónde va la imagen
+  for (int k = 0; k < 4; k++) {
+    if (!choca(o, r, g)) return false;
+    recorrido += g.t; vec3 v[2] = { avanza(g, 0), avanza(g, 1) };
+    if (max(dot(v[0], v[0]), dot(v[1], v[1])) > pow(.02 * recorrido * porpx.y, 2.)) {
+      if (k > 0 || (pasa && !c.fino)) return true;
+      // Cómo cambia el punto que se ve allí al pasar al píxel de al lado: depende de la distancia y de lo curva que sea la superficie
+      vec3 J[2];
+      for (int e = 0; e < 2; e++) {
+        vec3 dx = e == 0 ? T_.cam_x * porpx.x : -T_.cam_y * porpx.y, dp = length(p - T_.cam) / largo * (dx - rayo * (dot(N, dx) / dot(N, rayo)));
+        vec3 dd = (dx - d * dot(d, dx)) / largo;
+        if (!pasa) {
+          float inv = 1. / dot(N, N), b = dot(cross(dp, c.b), N) * inv, l = dot(cross(c.a, dp), N) * inv;
+          vec3 dn = lado * (b * (c.nb - c.na) + l * (c.nc - c.na)); dn = (dn - n * dot(n, dn)) / length(bruta);
+          dd -= 2. * ((dot(dd, n) + dot(d, dn)) * n + dot(d, n) * dn);
+        }
+        J[e] = dp + g.t * dd; J[e] -= eje * dot(eje, J[e]);
+      }
+      float a = dot(J[0], J[0]), b = dot(J[0], J[1]), l = dot(J[1], J[1]), det = a * l - b * b;
+      if (det > 1e-6 * a * l) for (int i = 0; i < 2; i++) {
+        float e = dot(J[0], v[i]), f = dot(J[1], v[i]); m[i] = clamp(vec2(l * e - b * f, a * f - b * e) / det, -2e3, 2e3);
+      }
+      return true;
+    }
+    Inst I = Insts(T_.insts).d[g.i]; if (I.luz == -2) return false;
+    Mat t = Mats(T_.mats).d[g.mat]; vec3 cara = dot(g.n, r) > 0. ? -g.n : g.n;
+    if (t.transmision > .5) {
+      if ((t.marcas & M_FINO) == 0u) { vec3 x = refract(r, cara, dot(g.n, r) > 0. ? t.ior : 1. / t.ior); if (dot(x, x) < .5) { r = reflect(r, cara); o = aparta(g.p, cara); continue; } r = x; }
+      o = aparta(g.p, -cara);
+    } else if (t.metal > .5 && t.rugosidad < .25) { r = reflect(r, cara); o = aparta(g.p, cara); }
+    else return false;
+  }
+  return false;
+}
 
 void main() {
   T_ = Toma(pc.toma); uvec2 px = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(px, T_.res))) return;
@@ -33,6 +130,7 @@ void main() {
       rayQueryConfirmIntersectionEXT(q);
     }
   }
+  bool mira = false; Cara cristalina;
   uint emisor = 0u;
   uint reflejo = 0u;
   bool hay = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
@@ -68,21 +166,24 @@ void main() {
       // Con pocas muestras pesa más el ruido y conviene juntar aunque se mueva
       // el reflejo. Con 512 domina el emborronado. De momento limitamos la
       // corrección a exacto. Queda comparar desplazamiento y ruido por píxel.
-      if (EXACTO && mat.patron == 10u && (!CON_ALFA || (mat.marcas & M_ALFA) == 0u)) {
+      if ((EXACTO || CON_VIVOS) && mat.patron == 10u && (!CON_ALFA || (mat.marcas & M_ALFA) == 0u)) {
         float rug = dot(w, vec3(A.v, B.v, C.v)); if (rug >= 0.) mat.rugosidad = rug;
       }
-      if (EXACTO && CON_TEXTURAS && (mat.marcas & M_MAPAS) != 0u) {
+      Golpe g;
+      if ((EXACTO || CON_VIVOS) && CON_TEXTURAS && (mat.marcas & M_MAPAS) != 0u) {
         Mapas mapas = mapas_de(indice);
-        if (mapas.metal_rugosidad != 0ul) {
+        if (mapas.metal_rugosidad != 0ul || CON_VIVOS) {
           vec2 ua = vec2(A.u, A.v), ub = vec2(B.u, B.v), uc = vec2(C.u, C.v);
           if (I.uv != 0ul) {
             Coordenadas uv = Coordenadas(I.uv);
             ua = uv.d[v.x]; ub = uv.d[v.y]; uc = uv.d[v.z];
           }
-          Golpe g; g.p = T_.cam + t * d; g.e1 = e1; g.e2 = e2; g.dt1 = ub - ua; g.dt2 = uc - ua;
-          vec3 datos = muestra_mapa(mapas.metal_rugosidad, mapas.bordes >> 4, w.x * ua + w.y * ub + w.z * uc,
-                                    huella_uv(g, d), false, mapas.bordes >> 20);
-          mat.rugosidad *= datos.g; mat.metal *= datos.b;
+          g.p = T_.cam + t * d; g.e1 = e1; g.e2 = e2; g.dt1 = ub - ua; g.dt2 = uc - ua;
+          g.tex = w.x * ua + w.y * ub + w.z * uc;
+          if (mapas.metal_rugosidad != 0ul) {
+            vec3 datos = muestra_mapa(mapas.metal_rugosidad, mapas.bordes >> 4, g.tex, huella_uv(g, d), false, mapas.bordes >> 20);
+            mat.rugosidad *= datos.g; mat.metal *= datos.b;
+          }
         }
       }
       // El reflejo de una superficie lisa cambia con el punto de vista. También lo hace el de un dieléctrico sin barniz.
@@ -90,6 +191,19 @@ void main() {
       if (EXACTO && quien != PELO && (quien & BRILLA) == 0u &&
           ((mat.rugosidad < .66 && (mat.metal > .1 || f * f > .015)) ||
            (mat.barniz > .1 && mat.barniz_rug < .55))) reflejo = REFLEJO;
+      if (CON_VIVOS && quien != PELO && lum(mat.emision) <= 0.) {
+        mira = refleja(mat); bool capa = lleva_capa(mat) && (!pule(mat) || ((px.x ^ px.y) & 1u) == 0u);   // con un barniz encima de algo pulido, la mitad de los píxeles mira cada uno
+        cristalina.vidrio = mat.transmision > .5; cristalina.fino = (mat.marcas & (M_FINO | M_SIN_SOMBRA)) != 0u; cristalina.ior = mat.ior;
+        cristalina.abre = capa ? mat.barniz_rug : mat.rugosidad;
+        cristalina.w = w; cristalina.a = e1; cristalina.b = e2;
+        mat3 W = mat3(rayQueryGetIntersectionWorldToObjectEXT(q, true)); bool planas = CON_NORMALES_PLANAS && all(equal(A.n, vec3(0.)));
+        cristalina.na = planas ? normalize(cara) : normalize(A.n * W); cristalina.nb = planas ? cristalina.na : normalize(B.n * W); cristalina.nc = planas ? cristalina.na : normalize(C.n * W);
+        cristalina.n = normalize(w.x * cristalina.na + w.y * cristalina.nb + w.z * cristalina.nc);
+        if (mira && CON_TEXTURAS && (mat.marcas & M_MAPAS) != 0u) {
+          vec3 lisa = cristalina.n; g.mat = indice; g.ns = lisa; g.lisa = g.barniz = vec3(0.); prepara_textura(g, d);
+          cristalina.n = !capa || !CON_RELIEVE_BLENDER ? g.ns : any(notEqual(g.barniz, vec3(0.))) ? g.barniz : lisa;
+        }
+      }
     }
     for (int l = 0; l < 2; l++) {
       Postura m = Posturas(pc.posturas + 128ul).d[uint(l) * pc.n + uint(i)]; Verts vs = Verts(m.verts);
@@ -118,6 +232,11 @@ void main() {
     if (length(objeto) > .5 * length(paso[1] - paso[0])) propio = SE_MUEVE;
   }
   if ((g0 | g1) == 0u && max(length(paso[0]), length(paso[1])) <= .015) reflejo = 0u;
+  g0 = min(g0, QUIETO - 1u);   // girar más tampoco cambia nada, y así esa marca queda libre también en los fotogramas sin reflejos vivos
+  if (CON_VIVOS && mira && (g0 | g1) == 0u && max(length(paso[0]), length(paso[1])) <= .015) {
+    vec3 rayo = T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z;
+    g1 = vivo(cristalina, T_.cam + rayQueryGetIntersectionTEXT(q, true) * d, rayo, 2. * vec2(forma.x, 1.) * T_.tan_fov / r, px, paso) ? 1u : 0u; g0 = QUIETO;
+  }
   Pasos(en_pasos(pc.sale, T_.res)).d[px.y * T_.res.x + px.x] = Paso(packHalf2x16(paso[0]), packHalf2x16(paso[1]),
     (packHalf2x16(lejos) & ~(EMISOR | CUBIERTO)) | emisor,
     (packHalf2x16(vec2(z, 0.)) & DISTANCIA) | reflejo | (quien << 16), g0 | (g1 << 8u) | propio);

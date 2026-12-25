@@ -82,7 +82,7 @@ priv fn programas_para(spv: Shaders, camino: motor.gpu.Camino, archivar: bool) -
         fail motor.gpu.Error { donde: "$archivo no corresponde al camino ${camino.nombre()}. Recompila con ./shaders.ps1", codigo: 0 }
     }
     Shaders { luces_blender: spv.luces_blender, trazador: move codigo, movimiento: spv.movimiento.clone()
-        piel: if archivar { spv.piel.clone() } else { [] }, revelado: [], estabiliza: [] }
+        piel: if archivar { spv.piel.clone() } else { [] }, revelado: [], estabiliza: spv.estabiliza.clone() }
 }
 
 // En CPU se reúnen los 64 bits. Al crear cada tubería pasan a las dos
@@ -254,9 +254,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     r.g.suelta_tuberia(r.trazador)
     r.g.suelta_tuberia(r.estable.movimiento)
+    let vivos = r.estable.movimiento_vivo.activa()
+    r.g.suelta_tuberia(r.estable.movimiento_vivo)
+    r.estable.movimiento_vivo = motor.gpu.Tuberia.vacia()
     r.trazador = nuevo
     r.estable.movimiento = movimiento
     r.r.opciones = todas
+    if vivos { prepara_vivos(mut r)? }
 }
 
 /// El trazador que mejor le va a esta gráfica.

@@ -7,7 +7,7 @@ priv fn base_prueba_crudo() -> Claves {
 priv fn ejemplo_crudo(a: Ajustes, n: u32, pasos: bool, formato: FormatoCrudo) -> Vec<u8> {
     let c = Camara { ojo: math.Vec3.Y, mira: math.Vec3.X, toma: 9, fov: 34.0, lente: 0.1, foco: 2.0 }
     let v = Revelado { exposicion: -0.5, fundido: 0.9, tinte: math.Vec3.new(0.7, 0.8, 0.9) }
-    let f = FichaCrudo { fija: clave_para(base_prueba_crudo(), a, n, pasos).valor, dinamica: 23, pasos, vecinas: 46, camara: c, revelado: v }
+    let f = FichaCrudo { fija: clave_para(base_prueba_crudo(), a, n, pasos).valor, dinamica: 23, pasos, vivos: pasos, vecinas: 46, camara: c, revelado: v }
     let d: Vec<u8> = Vec.filled(CAB_CRUDO + bytes_crudo(a, pasos), 0)
     d[CAB_CRUDO] = 77
     let final = d.len() - 1

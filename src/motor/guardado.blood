@@ -12,6 +12,8 @@ priv struct FichaCrudo {
     fija: u64
     dinamica: u64
     pasos: bool
+    /// Los pasos llevan los de las imágenes reflejadas (QUIETO, en estable.glsl).
+    vivos: bool
     vecinas: u64
     camara: Camara
     revelado: Revelado
@@ -26,6 +28,7 @@ priv const VERSION_CRUDO: u32 = 1
 priv const CAB_CRUDO: u64 = 144
 priv const CON_PASOS: u32 = 1
 priv const COMPRIMIDO: u32 = 2
+priv const CON_VIVOS: u32 = 4
 
 priv fn bytes_crudo(a: Ajustes, pasos: bool) -> u64 {
     a.ancho.to_u64() * a.alto.to_u64() * (if pasos { 56u64 } else { 36u64 })
@@ -36,7 +39,7 @@ priv fn suma_crudo(d: [u8]) -> u64 {
 }
 
 priv fn cabecera_crudo(mut d: [u8], a: Ajustes, n: u32, f: FichaCrudo, comprimido: bool) {
-    let marcas = (if f.pasos { CON_PASOS } else { 0u32 }) | (if comprimido { COMPRIMIDO } else { 0u32 })
+    let marcas = (if f.pasos { CON_PASOS } else { 0u32 }) | (if comprimido { COMPRIMIDO } else { 0u32 }) | (if f.vivos { CON_VIVOS } else { 0u32 })
     let enteros = [INICIO_CRUDO, VERSION_CRUDO, a.ancho, a.alto, n, marcas]
     for i in 0..6 { std.bytes.store_u32_le_slice(mut d, 4 * i, enteros[i]) }
     std.bytes.store_u64_le_slice(mut d, 24, f.fija)
@@ -82,11 +85,12 @@ priv fn lee_ficha(d: [u8], a: Ajustes, n: u32, claves: Claves, necesita_pasos: b
     let fotograma = std.bytes.load_u32_le(d, 16)
     if fotograma != n { fail ErrorCrudo { que: "el crudo es del fotograma $fotograma. Se pidió el $n" } }
     let marcas = std.bytes.load_u32_le(d, 20)
-    if marcas > (CON_PASOS | COMPRIMIDO) || std.bytes.load_u32_le(d, 132) != 0 {
+    if marcas > (CON_PASOS | COMPRIMIDO | CON_VIVOS) || std.bytes.load_u32_le(d, 132) != 0 {
         fail ErrorCrudo { que: "marcas desconocidas en la cabecera del crudo" }
     }
     let pasos = (marcas & CON_PASOS) != 0
     let comprimido = (marcas & COMPRIMIDO) != 0
+    let vivos = (marcas & CON_VIVOS) != 0
     let tam = bytes_crudo(a, pasos)
     if (!comprimido && d.len() != CAB_CRUDO + tam) || (comprimido && d.len() <= CAB_CRUDO) {
         fail ErrorCrudo { que: "datos del crudo cortados o de tamaño incorrecto. Se esperaban $tam bytes de planos y pasos" }
@@ -110,7 +114,7 @@ priv fn lee_ficha(d: [u8], a: Ajustes, n: u32, claves: Claves, necesita_pasos: b
         exposicion: x[10], contraste: x[11], saturacion: x[12], resplandor: x[13], vineta: x[14], grano: x[15]
         tinte: math.Vec3.new(x[16], x[17], x[18]), fundido: x[19]
     }
-    (FichaCrudo { fija, dinamica: std.bytes.load_u64_le(d, 32), pasos, vecinas: std.bytes.load_u64_le(d, 40), camara: c, revelado: v }, comprimido)
+    (FichaCrudo { fija, dinamica: std.bytes.load_u64_le(d, 32), pasos, vivos, vecinas: std.bytes.load_u64_le(d, 40), camara: c, revelado: v }, comprimido)
 }
 
 priv struct Leido { ficha: FichaCrudo, datos: Vec<u8>, desde: u64 }
@@ -142,7 +146,8 @@ priv fn anota_crudo(mut r: Render, e: Escena, n: u32, c: u64, dinamica: u64) nee
             return
         }
     }
-    r.crudos[c].ficha = .Some(FichaCrudo { fija, dinamica, pasos, vecinas, camara: e.camara, revelado: e.revelado })
+    let vivos = pasos && r.estable.vivos[n.to_u64() % r.estable.vivos.len()]
+    r.crudos[c].ficha = .Some(FichaCrudo { fija, dinamica, pasos, vivos, vecinas, camara: e.camara, revelado: e.revelado })
 }
 
 priv fn exige_archivo(r: Render) -> Claves fails { ErrorCrudo } {
@@ -245,7 +250,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.g.barrera()
     r.g.lanza()?
     let _ = r.g.espera()?
-    if pasos { limpia_hueco(mut r, h, j, ficha.camara, ficha.revelado)? }
+    if pasos {
+        r.estable.vivos[h] = ficha.vivos
+        if ficha.vivos { prepara_vivos(mut r)? }
+        limpia_hueco(mut r, h, j, ficha.camara, ficha.revelado)?
+    }
     r.crudos[c] = Crudo { planos: r.crudos[c].planos, n: j, firma, ficha: .Some(ficha) }
     r.al_dia = .None
 }
@@ -271,7 +280,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { E
         let (cam_mov, sig_cam) = camara_tramo(r.a, mut e, n, k, cam_prev, pose)
         cam_prev = sig_cam
         if r.estable.radio > 0 && k == r.a.trozos / 2 {
-            escribe_vecinas(r, mut e, n, t, pose)
+            let _ = escribe_vecinas(r, mut e, n, t, pose)
             if f.vecinas != clave_movimiento(r) { fail ErrorCrudo { que: "en $ruta no coincide la clave de movimiento de los vecinos de $n" } }
         }
         pose(t, mut e)

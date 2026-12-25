@@ -1,4 +1,5 @@
-// Dos mechones pasan por delante del borde de una lámina de latón.
+// Dos mechones pasan por delante del borde de una lámina de latón. Después, una bola cruza ante la misma lámina quieta: ahí se comprueba qué
+// reflejos se dan por vivos (QUIETO, en estable.glsl).
 // ./c.ps1 motor.comprueba_reflejos.main
 // ./gpu.ps1 './salida/motor.comprueba_reflejos.exe'
 namespace motor.comprueba_reflejos
@@ -80,11 +81,74 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     if bien { 0 } else { 1 }
 }
 
+// De qué es la lámina: latón, un mate que no refleja o el latón con relieve.
+@derive(Copy, Eq)
+priv enum Lamina { Laton, Mate, Relieve }
+
+// La lámina, quieta, y una bola que cruza por delante `paso` metros por fotograma. Con `gira`, la cámara también se mueve.
+priv fn vivos(paso: f32, gira: f32, lamina: Lamina, exacto: bool) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena()
+    e.camara.lente = 0.0
+    e.objetos[0].visible = false
+    e.objetos[1].t = math.Transform.from_translation(v(6.0, 0.0, 0.0))
+    let mate = e.material(motor.Material { base: v(0.8, 0.1, 0.1), rugosidad: 0.9 })
+    if lamina == .Mate { e.objetos[1].material = mate }
+    if lamina == .Relieve {
+        let foto = e.imagen(image.Image { w: 2, h: 2, pixels: [128, 128, 255, 255, 140, 128, 254, 255, 128, 140, 254, 255, 128, 128, 255, 255] })
+        e.materiales[e.objetos[1].material.to_u64()].mapa_normal = foto
+    }
+    let _ = e.objeto(e.malla(motor.formas.esfera(32, 24)), mate, math.Transform.IDENTITY)
+    let a = motor.Ajustes { ancho: 192, alto: 96, trozos: 8, muestras: 2, rebotes: 2, obturador: 0.5, estabiliza: 2, limpiar: true, exacto, validar: true }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 5, { s, mut x =>
+        let t = 24.0 * s - 5.25
+        x.objetos[2].t = math.Transform.from_translation(v(1.2 + paso * t, 0.0, 1.0)).mul(math.Transform.from_scale(math.Vec3.splat(0.5)))
+        x.camara.ojo = v(gira * t, 0.0, 4.0)
+    })?
+    let pasos = r.vuelca_pasos(5)?
+    let d = pasos.view_of()
+    let quietos = 0u64
+    let dados = 0u64
+    let partes = 0u64
+    let errores = 0u64
+    for i in 0..d.len() / 20 {
+        let espera = std.bytes.load_u32_le(d, 20 * i + 8)
+        let quien = std.bytes.load_u32_le(d, 20 * i + 12) >> 16
+        let giro = std.bytes.load_u32_le(d, 20 * i + 16)
+        if (giro & 255) != 255 { continue }
+        quietos += 1
+        // Solo la lámina refleja y está quieta
+        if quien != 2 { errores += 1 }
+        if (giro & 0xFF00) != 0 { dados += 1 }
+        if (espera & 0x7FFF) != 0 { partes += 1 }
+        // Un rayo que da en lo que se mueve cuenta en su propio píxel
+        if (giro & 0xFF00) != 0 && (espera & 0x7FFF) == 0 { errores += 1 }
+    }
+    let toca = paso != 0.0 && gira == 0.0 && lamina != .Mate
+    let bien = errores == 0 && (if toca { quietos > 4000 && dados > 20 && partes > dados && partes < quietos } else { quietos == 0 })
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} ${match lamina { .Laton => "latón", .Mate => "mate", .Relieve => "latón con relieve" }}, exacto=$exacto, bola $paso, cámara $gira: quietos $quietos, rayos que dan en la bola $dados, con parte viva $partes, errores $errores\n")?
+    if bien { 0 } else { 1 }
+}
+
+// Con un número solo se hace esa parte: 0 los mechones, 1 el latón quieto, 2 el mate y el relieve, y 3 los dos en exacto.
 priv fn pruebas() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
-    let exacto = prueba(true)?
-    let normal = prueba(false)?
-    if exacto == 0 && normal == 0 { 0 } else { 1 }
+    let args = std.os.args()
+    let sola: Option<u64> = .None
+    if args.len() > 0 { sola = try { .Some(std.num.parse_u64(args[0])?) } catch { _ => .None } }
+    let mal = 0u8
+    for parte in 0u64..4 {
+        if sola is .Some(p) { if p != parte { continue } }
+        if parte == 0 { mal += prueba(true)?; mal += prueba(false)?; continue }
+        if parte == 1 {
+            for (paso, gira) in [(0.1f32, 0.0f32), (0.0, 0.0), (0.1, 0.05)] { mal += vivos(paso, gira, .Laton, false)? }
+            continue
+        }
+        for l in [Lamina.Mate, Lamina.Relieve] { mal += vivos(0.1, 0.0, l, parte == 3)? }
+    }
+    if mal == 0 { 0 } else { 1 }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {

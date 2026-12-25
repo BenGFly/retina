@@ -29,6 +29,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 - Partly metal materials (`metal` between 0 and 1) came out up to 29 % too dark. Thanks to @alex-hughes-miris. ([#34])
 - With exposure at 0, the default, the light cache added noise to bounced light. Pictures are a little cleaner now, in the same time. ([#44])
+- With `estabiliza`, something that moves leaves far less of a trail in the reflections of still mirrors, polished floors and glass. ([#48])
 
 ## [0.0.4] - 2026-12-25
 
@@ -179,6 +180,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#48]: https://github.com/BenGFly/retina/pull/48
 [#46]: https://github.com/BenGFly/retina/pull/46
 [#44]: https://github.com/BenGFly/retina/pull/44
 [#41]: https://github.com/BenGFly/retina/pull/41

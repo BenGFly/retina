@@ -472,6 +472,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     if a.limpiar { limpiador = .Some(motor.limpia.Limpiador.abre(mut g, planos, a.ancho, a.alto)?) }
     let imagen: Vec<u8> = Vec.filled(sale * 4, 0)
     let estable = prepara_estable(mut g, mut almacen, a, spv, opciones, mallas, objetos, e, n_huesos.to_u64(), n_pesos.to_u64())?
+    if estable.radio > 0 && hay_reflejos(e.materiales.view_of()) { crea_vivos(mut g, programas, opciones, a.detalle, mut estable)? }
     guarda_cache_disco(mut g, mut cache_tub)
     Render { g, a, filtro, trazador, piel, revelador, repartidor, ruleta, empeno, guia, zonas, cache, sitios, casillas, causticas, cola_reparto, cola_paso, almacen, mallas, por_caras: materiales_por_caras(e), imagenes, banco, objetos, escena_acel, r, subida, subida2, escena, panorama, taller, planos, brillo, salida, limpiador, estable, cache_tub, spv: move programas, crudos: [], imagen, avisados: avisos.len(), avisos }
 }

@@ -13,6 +13,10 @@ const uint BRILLA = 0x8000u;
 const uint PELO = 0x7FFFu;   // una misma hebra rara vez recibe el rayo de dos fotogramas seguidos
 const uint SE_MUEVE = 0x80000000u;
 const uint DISTANCIA = 0x7FFFu;
+// Con reflejos vivos (movimiento.comp), el giro anterior vale esto en lo que brilla y está quieto. Ahí los pasos no son los de la superficie,
+// que son cero, sino los de la imagen reflejada; el giro siguiente dice si el rayo dio en algo que se mueve; y en `espera`, los 15 bits
+// de la profundidad anterior, que es la misma de ahora, llevan qué parte del reflejo está viva (guarda_desliza).
+const uint QUIETO = 255u;
 float profundidad_de(uint sitio) { return unpackHalf2x16(sitio & DISTANCIA).x; }
 vec2 profundidades_de(uint espera) { return unpackHalf2x16(espera & ~(EMISOR | CUBIERTO)); }
 layout(buffer_reference, scalar) buffer Pasos { Paso d[]; };
