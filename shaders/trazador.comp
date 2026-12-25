@@ -364,11 +364,12 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       else if (CON_TELA && e >= 1. - c.pt) il = toma_pelusa(c.pelo, wl, u);
       else if (inclinado && del_espejo) {
         mat3 R = base(c.espejo);
-        il = reflect(-wl, R * microcara(wl * R, c.a, u));
+        il = sortea_llano(c, u) ? R * coseno(u) : reflect(-wl, R * microcara(wl * R, c.a, u));
       } else if (CON_BARNIZ && con_relieve_blender && e >= c.pd + c.ph + c.ps) {
         mat3 R = base(c.barniz);
         il = reflect(-wl, R * microcara(wl * R, c.ac, u));
-      } else il = reflect(-wl, microcara(wl, e < c.pd + c.ph + c.ps ? c.a : c.ac, u));
+      } else if (del_espejo && sortea_llano(c, u)) il = coseno(u);
+      else il = reflect(-wl, microcara(wl, e < c.pd + c.ph + c.ps ? c.a : c.ac, u));
       vec3 f = evalua_capas(c, wl, il, ps, del_espejo, pdf);
       // la parte que entra en el material se cuenta en su propia rama
       if (ps > 0.) pdf = max(pdf - c.pd * pt * max(il.z, 0.) / PI, 0.);

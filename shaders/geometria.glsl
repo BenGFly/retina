@@ -12,8 +12,11 @@ vec3 aparta(vec3 p, vec3 n) {
 }
 vec3 coseno(vec2 u) { float r = sqrt(u.x), f = 2. * PI * u.y; return vec3(r * cos(f), r * sin(f), sqrt(max(0., 1. - u.x))); }
 
-// Los bits de funciones() en render.blood permiten eliminar lo que la escena no utiliza.
+// Las dos palabras de funciones() en shaders.blood permiten eliminar lo que la escena no utiliza.
+// La constante 1 es propia de cada programa (por ejemplo, las lámparas de Blender).
 layout(constant_id = 0) const uint OPCIONES = 0u;
+layout(constant_id = 2) const uint OPCIONES_2 = 0u;
+const bool CON_METAL_RUGOSO = (OPCIONES_2 & 4u) != 0u;   // metal con más de 0,55 de rugosidad (`llano`, en reflejo.glsl). Los bits 1 y 2 están reservados
 const bool CON_NORMALES_PLANAS = (OPCIONES & 536870912u) != 0u;
 const bool CON_TEXTURAS = (OPCIONES & 1u) != 0u;
 const bool CON_ALFA = (OPCIONES & 2u) != 0u;

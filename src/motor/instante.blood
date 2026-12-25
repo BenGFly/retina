@@ -340,9 +340,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             fail motor.gpu.Error { donde: "asigna los patrones Suelo, Iris y Mosca antes de Render.nuevo", codigo: 0 }
         }
         // El trazador se compila solo con lo que la escena usa: lo que falte no fallaría, se vería mal.
-        if (r.r.opciones | funciones_de(m)) != r.r.opciones {
+        if funciones_de(m, r.r.opciones) != r.r.opciones {
             fail motor.gpu.Error { donde: "asigna patrón, relieve, llama, material fino, tela, barniz, translucido, farol y mapa de emisión antes de Render.nuevo, o llama a Render.adapta", codigo: 0 }
         }
+        if metal_rugoso(m) { amplia_metal(mut r)? }
         escribe_material(mut zm, m, r.spv.luces_blender)?
     }
     if r.imagenes.len() > 0 {

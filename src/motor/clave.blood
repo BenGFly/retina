@@ -38,12 +38,12 @@ priv fn Clave.bytes(mut h: Clave, v: [u8]) {
 @derive(Copy)
 priv struct Claves { escena: Clave, movimiento: u64 }
 
-priv fn claves_de(e: Escena, spv: Shaders, opciones: u32) -> Claves {
+priv fn claves_de(e: Escena, spv: Shaders, opciones: u64) -> Claves {
     let h = Clave {}
     // Los bits resueltos ya incluyen si la máquina usa tubos o barridas y si el filtrado es directo o de Vulkan.
     // Las funciones que añade adapta dependen del historial de edición. Sus valores efectivos
     // se leen con cada material y cada instante, también al abrir en un proceso nuevo.
-    h.dato((opciones & (0xFFFF_FFFF ^ ADAPTABLES)).to_u64())
+    h.dato(opciones & (0xFFFF_FFFF_FFFF_FFFF ^ ADAPTABLES))
     h.bytes(spv.trazador.view_of())
     h.bytes(spv.piel.view_of())
     if (opciones & FOTONES) != 0 { h.bytes(spv.fotones.view_of()) }
