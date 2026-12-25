@@ -53,6 +53,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Fixed
 
+- Smoke behind a lamp no longer dims the lamp in mirrors, metal and glass. Only the smoke and mist between the lamp and the surface count now. In our test scene the reflected lamp lost up to 73 % of its light.
 - Rough gold, copper and other colored metals were too bright and too pale, up to 20 % seen from the side. The light that bounces several times inside the surface now takes on the color of the metal each time, as in Cycles.
 - Neighbouring frames could leave a faint trace of fur on the background after the fur moved away.
 - When fur passes in front of the background and the light changes at the same moment, a flash from a neighbouring frame no longer stays on that background.
