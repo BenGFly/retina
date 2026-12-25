@@ -16,10 +16,11 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 CASOS = ("esfera disco foco lineal constante suavizado panel sin_sombra rebotes0 rebotes1 sin_mis visible frente dorso "
-         "reflejo incidente plastico tulipa pulido dibujo").split()
+         "reflejo incidente plastico tulipa pulido dibujo cristal_pegado cristal_medio").split()
 ANCHO, ALTO = 160, 100
 LAMPARA = -.4, -.2, 1.6
 BOMBILLA = Vector((.5, 1., 1.4))
+CRISTAL = {"cristal_pegado": .1, "cristal_medio": .6}   # a qué distancia del panel
 
 
 def cuadro(p, u, v, material):
@@ -44,6 +45,14 @@ def material(nombre):
 def mate(color):
     m, arbol, salida = material("mate")
     n = arbol.nodes.new("ShaderNodeBsdfDiffuse")
+    n.inputs["Color"].default_value = *color, 1.
+    arbol.links.new(n.outputs[0], salida)
+    return m
+
+
+def transparente(color):
+    m, arbol, salida = material("transparente")
+    n = arbol.nodes.new("ShaderNodeBsdfTransparent")
     n.inputs["Color"].default_value = *color, 1.
     arbol.links.new(n.outputs[0], salida)
     return m
@@ -149,6 +158,11 @@ def pon(caso):
             lampara(**punto)
     elif caso in ("plastico", "tulipa", "pulido"):
         bombilla(caso)
+    elif caso in CRISTAL:
+        # Un cristal de color que ni refleja ni desvía, paralelo al panel
+        cuadro(Vector(LAMPARA) + CRISTAL[caso] * Vector((0, .3, -1)).normalized(), (1, 0, 0), Vector((0, 1, .3)).normalized(),
+               transparente((.9, .6, .3)))
+        lampara(**panel | dict(caida="Linear", suave=.5))
     else:
         lampara(**{
             "esfera": punto | dict(shadow_soft_size=.3, use_soft_falloff=False),

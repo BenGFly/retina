@@ -306,6 +306,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     if con_guia { opciones = opciones | GUIA }
     let con_cache = a.cache > 0 && !a.exacto && !a.archivar && a.trozos >= 2 && spv.cache.len() > 0
     if con_cache { opciones = opciones | CACHE }
+    if limpia_puntos(a) { opciones = opciones | PUNTOS }
     let mide_ruleta = a.ruleta && a.trozos >= 4 && spv.ruleta.len() > 0
     if mide_ruleta { opciones = opciones | RULETA }
     let con_fotones = usa_fotones(e, a)

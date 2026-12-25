@@ -1,7 +1,8 @@
 // Compara las opciones de las luces de Blender con Cycles, una por imagen, sobre un suelo, una pared, una chapa y una tapa que da sombra.
 // Los valores de la tabla son de Cycles 5.2 en la misma escena con 8192 muestras por píxel. Los hace pruebas/luces_cycles.py.
 //   motor.comprueba_luces [carpeta|-] [casos]   con carpeta, guarda además cada imagen en luz lineal; los casos van con comas
-// Hay cuatro casos más, sin Cycles: `cache` (el límite de rebotes, con la caché de luz), `bruma`, `humo` y `ventana`, que se saben de antemano.
+// Hay cinco casos más. Retina se compara consigo mismo en `cache` (el límite de rebotes, con la caché de luz), `bruma` y `humo`, con las fórmulas de
+// Fresnel en `ventana` y, en `cristal` (una lámpara detrás de un cristal fino), también con Cycles.
 namespace motor.comprueba_luces
 
 const CASOS: [str; 20] = ["esfera", "disco", "foco", "lineal", "constante", "suavizado", "panel", "sin_sombra", "rebotes0", "rebotes1", "sin_mis", "visible", "frente", "dorso", "reflejo", "incidente", "plastico", "tulipa", "pulido", "dibujo"]
@@ -29,6 +30,9 @@ const CYCLES: [f32; 160] = [
     0.02030, 0.22697, 0.90124, 0.06160, 0.04951, 0.16627, 0.35280, 0.09596, // pulido
     0.05452, 0.34407, 0.11084, 0.03296, 0.13629, 0.19539, 0.11089, 0.04922 // dibujo
 ]
+// El panel con un cristal de color delante: `cristal_pegado`, a 10 cm, y `cristal_medio`, a 60 cm
+const CYCLES_PEGADO: [f32; 8] = [0.15243, 0.48832, 0.37633, 0.10132, 0.47028, 0.68248, 0.45476, 0.17343]
+const CYCLES_MEDIO: [f32; 8] = [0.18990, 0.55340, 0.43548, 0.12645, 0.45913, 0.61176, 0.43249, 0.21880]
 
 // Lo que más se puede apartar la peor zona, en partes de la media de la imagen
 const MARGEN: f32 = 0.005
@@ -344,6 +348,43 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     ]
 }
 
+/// Un cristal fino que ni refleja ni tiñe (índice 1), a la altura `z`, no cambia la luz que una lámpara a dos metros da al suelo.
+/// `blender`: con los programas de sus luces o con los de siempre.
+priv fn con_cristal(l: motor.Lampara, z: f32, blender: bool) -> f32
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let _ = cuadro(mut e, math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y, mate(math.Vec3.splat(0.5)))
+    let _ = cuadro(mut e, math.Vec3.new(0.0, 0.0, z), math.Vec3.X.scale(8.0), math.Vec3.Y.scale(8.0), motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0 })
+    e.cielo = motor.Cielo { cenit: math.Vec3.ZERO, horizonte: math.Vec3.ZERO, suelo: math.Vec3.ZERO, luz_sol: math.Vec3.ZERO }
+    e.lamparas = [motor.Lampara { posicion: math.Vec3.new(0.0, 0.0, 2.0), ..l }]
+    e.camara = motor.Camara { ojo: math.Vec3.new(0.0, 0.0, 0.5), mira: math.Vec3.new(0.0, 0.0001, 0.0), fov: 3.0 }
+    let a = motor.Ajustes { ancho: 160, alto: 100, trozos: 32, muestras: 8, rebotes: 4, cache: 0, tope: 1.0e9, limpiar: false, estabiliza: 0, filtro_pixel: .Harris, validar: true }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee_para("shaders", blender)?)?
+    defer r.cierra()
+    let luz: Vec<f32> = []
+    for k in 0..2 {
+        e.objetos[1].visible = k == 0
+        let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+        luz.push(r.luz_en(40, 10, 80)?.x)
+    }
+    aparta([luz[0] / luz[1]], [1.0])
+}
+
+/// El panel de la tabla con un cristal de color delante, paralelo a él y a la distancia `lejos`. Se compara con Cycles.
+priv fn con_cristal_de_color(lejos: f32, cycles: [f32; 8]) -> f32
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena()
+    coloca(mut e, "panel")
+    let sitio = b(-0.4, -0.2, 1.6).add(b(0.0, 0.3, -1.0).normalize_or_zero().scale(lejos))
+    let _ = cuadro(mut e, sitio, b(1.0, 0.0, 0.0), b(0.0, 1.0, 0.3).normalize_or_zero(), motor.Material { base: math.Vec3.new(0.9, 0.6, 0.3), fino: true, ior: 1.0 })
+    let r = abre(e, true, 0)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    let esperado: Vec<f32> = []
+    for v in cycles { esperado.push(v) }
+    aparta(zonas(mut r)?, esperado)
+}
+
 priv fn di(caso: str, peor: f32, contra: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let bien = peor < MARGEN
     std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $caso: a ${peor * 100.0} % $contra\n")?
@@ -358,6 +399,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     hay.push("bruma")
     hay.push("humo")
     hay.push("ventana")
+    hay.push("cristal")
     let pedidos = if args.len() > 1 { args[1].split(",") } else { hay.clone() }
     for c in pedidos {
         if !hay.contains(c) {
@@ -396,6 +438,21 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 if pedidos.contains("ventana") {
                     mal += di("ventana", con_ventana(true)?, "de las fórmulas de Fresnel, con `exacto`")?
                     mal += di("ventana", con_ventana(false)?, "de las fórmulas de Fresnel, en modo normal")?
+                }
+                if pedidos.contains("cristal") {
+                    let luz = math.Vec3.splat(40.0)
+                    let panel = motor.Lampara { tipo: .Rectangulo, luz, u: math.Vec3.X, v: math.Vec3.Y }
+                    let bola = motor.Lampara { tipo: .Punto, luz, radio: 0.3 }
+                    let casos: Vec<(str, motor.Lampara, f32, bool)> = [
+                        ("panel pegado, programas de siempre", panel, 1.9, false), ("panel pegado", panel, 1.9, true), ("panel a media altura", panel, 1.0, true)
+                        ("bola pegada", bola, 1.6, true), ("bola pegada, caída constante", motor.Lampara { caida: .Constante, ..bola }, 1.6, true)
+                        ("disco pegado", motor.Lampara { disco: true, ..bola }, 1.6, true)
+                    ]
+                    for (nombre, l, z, blender) in casos {
+                        mal += di("cristal, $nombre", con_cristal(l, z, blender)?, "de la luz sin el cristal")?
+                    }
+                    mal += di("cristal de color pegado al panel", con_cristal_de_color(0.1, CYCLES_PEGADO)?, "de Cycles en la peor zona")?
+                    mal += di("cristal de color a medio camino", con_cristal_de_color(0.6, CYCLES_MEDIO)?, "de Cycles en la peor zona")?
                 }
                 mal
             } catch {
