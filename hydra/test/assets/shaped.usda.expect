@@ -1,0 +1,7 @@
+# u v r g b tolerance (sRGB, 480x360, 64 passes, camera /World/cam)
+0.70 0.600 0.87 0.91 0.98 0.08   floor inside the cone of the sphere light
+0.56 0.660 0.73 0.73 0.77 0.08   floor where the cone fades out
+0.85 0.880 0.49 0.41 0.40 0.08   floor outside the cone, in both distant lights
+0.39 0.660 0.22 0.24 0.30 0.08   shadow of the box in the warm light: only the cold one reaches it
+0.80 0.565 0.47 0.38 0.32 0.08   shadow of the blue ball in the cold light: only the warm one reaches it
+0.30 0.300 0.44 0.38 0.37 0.08   wall

@@ -38,6 +38,7 @@ We cut a version about once a week while there is something to tell, and right a
 | `src/cortos` | Films and test scenes |
 | `shaders` | GPU programs |
 | `c_api` | The C library: how to build it, an example, and `check`, which tries it on a real card. The functions are in `src/motor/c_api.blood` |
+| `hydra` | The Hydra render delegate for USD, on top of the C library, and its test stages |
 | `benchmark` | Measurements |
 | `herramientas` | Tools: live session for agents, Blender export, Colab |
 
