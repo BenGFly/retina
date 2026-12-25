@@ -5,6 +5,10 @@ namespace motor.cpu
 pub struct Opciones {
     pub hilos: u64 = 4
     pub vectorial: bool = true
+    pub x0: u32 = 0
+    pub y0: u32 = 0
+    pub x1: u32 = 0xFFFF_FFFF
+    pub y1: u32 = 0xFFFF_FFFF
     pub ultimo: u32 = 0xFFFF_FFFF
 }
 
@@ -102,6 +106,7 @@ fn microfaceta(n: math.Vec3, rugosidad: f32, mut s: u32) -> math.Vec3 {
 
 @derive(Copy)
 struct Guia {
+    rastro: Rastro = Rastro {}
     p: math.Vec3 = math.Vec3.ZERO
     normal: math.Vec3 = math.Vec3.ZERO
     albedo: math.Vec3 = math.Vec3.ZERO
@@ -113,7 +118,7 @@ fn recorta(c: math.Vec3, a: motor.Ajustes, paso: u64) -> math.Vec3 {
     c.scale(std.num.min(1.0, a.tope / std.num.max(motor.luminancia(c), 0.000001)))
 }
 
-fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: Guia, mut s: u32) -> math.Vec3 {
+fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: Guia, escuela: Escuela, mut nota: Nota, cache: CacheCPU, mut cadena: CadenaCPU, mut s: u32) -> math.Vec3 {
     let rebotes = a.rebotes
     let caustica = false
     let motas = 0u32
@@ -125,7 +130,10 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
     let paso = 0u64
     let capas = 0u64
     while paso <= rebotes.to_u64() && capas < 64 {
+        if paso > 0 && nota.paso != paso && escuela.ruleta && !continua(mut peso, luz, paso, mut nota, mut s) { break }
+        let limites = motor.Ajustes { tope: a.tope * nota.alza, ..a }
         let h = busca(b, r, LEJOS)
+        avanza_cache(mut cadena, h.t)
         let (distancia, albedo, direccion, fase) = humo_fase(e, r, h.t, mut s)
         if paso == 0 && distancia < LEJOS && e.bruma.densidad > 0.0 {
             let f = std.f32.exp(-e.bruma.densidad * distancia)
@@ -133,15 +141,16 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
             peso = peso.scale(f)
         }
         if paso > 0 && !desde_difusa && !caustica {
-            luz = luz.add(recorta(peso.mul(reflejo_lamparas(e, r, distancia)), a, paso))
+            luz = luz.add(recorta(peso.mul(reflejo_lamparas(e, r, distancia)), limites, paso))
         }
         if distancia < h.t {
             if motas > a.rebotes_humo { break }
             caustica = false
+            cadena.huella = -1.0e9
             motas += 1
             peso = peso.mul(albedo)
             r.o = r.o.add(r.d.scale(distancia))
-            luz = luz.add(recorta(peso.mul(luz_humo(b, e, r.o, r.d, fase, mut s)), a, paso))
+            luz = luz.add(recorta(peso.mul(luz_humo(b, e, r.o, r.d, fase, mut s)), limites, paso))
             r = Rayo { o: r.o, d: direccion, uso: .Rebote }
             desde_difusa = true
             pdf_difusa = 0.0
@@ -152,7 +161,8 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
             let cielo = ambiente(e, r.d)
             if !desde_difusa && !caustica { cielo = cielo.add(disco_sol(e.cielo, r.d, paso > 0)) }
             if desde_difusa && a.busca_cielo { cielo = cielo.scale(peso_ambiente(b, e, r.d, pdf_difusa)) }
-            return luz.add(recorta(peso.mul(cielo), a, paso))
+            luz = luz.add(recorta(peso.mul(cielo), limites, paso))
+            break
         }
         let t = b.caras[h.cara]
         let p = r.o.add(r.d.scale(h.t))
@@ -169,10 +179,10 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
         suave = normal_nivel(b, e, t, m, uv, suave, huella)
         let n = if entra { suave } else { suave.neg() }
         if n.dot(r.d) >= 0.0 { n = g }
-        if paso == 0 { guia = Guia { p, normal: n, albedo: m.base, vidrio: m.cristal > 0.0 && !m.fino } }
+        if paso == 0 { guia = Guia { p, rastro: if a.estabiliza > 0 { ancla(b, t, p) } else { Rastro {} }, normal: n, albedo: m.base, vidrio: m.cristal > 0.0 && !m.fino } }
         let o = p.add(g.scale(EPS))
         if (!desde_difusa && !caustica) || m.adorno || m.farol {
-            luz = luz.add(recorta(peso.mul(m.emision).scale(if paso == 0 { m.a_la_vista } else { 1.0 }), a, paso))
+            luz = luz.add(recorta(peso.mul(m.emision).scale(if paso == 0 { m.a_la_vista } else { 1.0 }), limites, paso))
         }
         if m.llama {
             caustica = false
@@ -186,7 +196,7 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
         let (especial, origen, dir, factor, luz_local, mate) = dispersion(b, e, t, m, p, g, n, r.d, peso, mut s)
         if especial {
             caustica = false
-            luz = luz.add(recorta(peso.mul(luz_local), a, paso))
+            luz = luz.add(recorta(peso.mul(luz_local), limites, paso))
             peso = peso.mul(factor)
             if motor.luminancia(peso) <= 0.0 { break }
             r = Rayo { o: origen, d: dir, uso: .Rebote }
@@ -227,14 +237,16 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
                 o = p.sub(g.scale(EPS))
                 peso = peso.mul(if m.hoja_independiente { m.hoja_color } else { m.base.mul(m.hoja_color) })
             } else { peso = peso.mul(m.base) }
-            let local = ilumina(b, e, o, n, mut s)
+            if usa_cache(cache, mut cadena, e.camara, p, g, m, peso, mut luz, mut s) { break }
+            let local = ilumina_guiada(b, e, o, n, escuela, mut nota, mut s)
             caustica = b.fotones.sol && m.hoja == 0.0 && paso < a.rebotes.to_u64()
             if caustica { local = local.add(recoge_fotones(b, h, p, g, n, a.rebotes.to_u64() - paso)) }
-            if a.busca_cielo { local = local.add(muestra_ambiente(b, e, o, n, mut s)) }
-            luz = luz.add(recorta(peso.mul(local), a, paso))
+            if a.busca_cielo { local = local.add(muestra_guiada(b, e, o, n, escuela, nota, mut s)) }
+            luz = luz.add(recorta(peso.mul(local), limites, paso))
             desde_difusa = true
-            d = difusa(n, mut s)
-            pdf_difusa = std.num.max(0.0, d.dot(n)) / 3.14159265
+            let (dir_guia, pdf) = rebote_guiado(escuela, mut nota, n, luz, mut peso, mut s)
+            d = dir_guia
+            pdf_difusa = pdf
             if d.dot(g) * n.dot(g) <= 0.0 { break }
         }
         paso += 1
@@ -245,6 +257,11 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
 }
 
 struct Plano {
+    numero: u32 = 0
+    camara: motor.Camara = motor.Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.Z }
+    notas: Vec<Nota> = []
+    apuntes: Vec<ApunteCPU> = []
+    fines: Vec<u64> = []
     color: Vec<math.Vec3> = []
     guias: Vec<Guia> = []
     primera: Vec<math.Vec3> = []
@@ -257,7 +274,7 @@ fn en_pixel(tabla: Vec<f32>, u: f32) -> f32 {
     0.5 + tabla[i] + (tabla[i+1] - tabla[i]) * (x - i.to_f32())
 }
 
-fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64, tabla: Vec<f32>, veces: Vec<u32>, guardar: bool) -> Plano {
+fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64, tabla: Vec<f32>, veces: Vec<u32>, guardar: bool, escuela: Escuela, cache: CacheCPU, opciones: Opciones, fases: u32, turno: u32, mapa: Vec<u32>) -> Plano {
     let c = e.camara
     let frente = c.mira.sub(c.ojo).normalize_or_zero()
     let lado = motor.lado_camara(frente)
@@ -272,6 +289,13 @@ fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64, tabla:
     let j = k
     while j < a.alto.to_u64() {
         for i in 0..a.ancho {
+            if turno_pixel(i, j.to_u32(), a.ancho, fases, mapa) != turno || i < opciones.x0 || i >= opciones.x1 || j < opciones.y0.to_u64() || j >= opciones.y1.to_u64() {
+                rgb.color.push(math.Vec3.ZERO)
+                if guardar { rgb.guias.push(Guia {}) }
+                if veces.len() > 0 { rgb.primera.push(math.Vec3.ZERO) }
+                if escuela.activa { rgb.notas.push(Nota {}) }
+                continue
+            }
             // La secuencia pertenece al píxel y nunca al hilo.
             let suma = math.Vec3.ZERO
             let datos = Guia {}
@@ -300,31 +324,39 @@ fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64, tabla:
                     d = d.scale(foco).sub(delta)
                 }
                 let r = Rayo { o, d: d.normalize_or_zero(), uso: .Camara }
-                suma = suma.add(camino(b, e, r, a, mut guia, mut s))
+                let nota = inicia_nota(escuela, i.to_u64(), j, mut s)
+                let cadena = inicia_cache(cache, i, j.to_u32(), muestra)
+                let col = camino(b, e, r, a, mut guia, escuela, mut nota, cache, mut cadena, mut s)
+                suma = suma.add(cierra_cache(cadena, col, mut rgb.apuntes))
+                if escuela.activa && muestra == 0 {
+                    nota.color = motor.luminancia(col)
+                    rgb.notas.push(nota)
+                }
                 if veces.len() > 0 && muestra + 1 == a.muestras.to_u64() {
                     rgb.primera.push(suma.scale(1.0 / a.muestras.to_f32()))
                 }
                 if guardar {
                     datos.albedo = datos.albedo.add(guia.albedo.scale(q))
                     datos.normal = datos.normal.add(guia.normal.scale(q))
-                    if muestra == 0 { datos.p = guia.p }
+                    if muestra == 0 { datos.p = guia.p; datos.rastro = guia.rastro }
                     datos.vidrio = datos.vidrio || guia.vidrio
                 }
             }
             if guardar { rgb.guias.push(datos) }
             rgb.color.push(suma.scale(q))
         }
+        rgb.fines.push(rgb.apuntes.len())
         j += hilos
     }
     rgb
 }
 
-fn lineal(e: motor.Escena, a: motor.Ajustes, opciones: Opciones, veces: Vec<u32>, guardar: bool) -> Plano needs { std.tasks.Tasks } {
+fn lineal(e: motor.Escena, a: motor.Ajustes, opciones: Opciones, veces: Vec<u32>, guardar: bool, escuela: Escuela, cache: CacheCPU, fases: u32, turno: u32, mapa: Vec<u32>) -> Plano needs { std.tasks.Tasks } {
     let b = prepara(e, opciones.vectorial)
     if a.causticas > 0 && !a.exacto { b.fotones = lanza_fotones(b, e, a) }
     let hilos = std.num.max(1u64, std.num.min(opciones.hilos, a.alto.to_u64()))
     let tabla = motor.filtro_de_pixel(a.filtro_pixel, a.ancho_filtro)
-    let partes = std.tasks.run_workers(hilos, |k: u64| -> Plano { filas(b, e, a, k, hilos, tabla, veces, guardar) })
+    let partes = std.tasks.run_workers(hilos, |k: u64| -> Plano { filas(b, e, a, k, hilos, tabla, veces, guardar, escuela, cache, opciones, fases, turno, mapa) })
     let w = a.ancho.to_u64()
     let rgb = Plano { color: Vec.with_capacity(w * a.alto.to_u64()) }
     for y in 0..a.alto.to_u64() {
@@ -333,7 +365,9 @@ fn lineal(e: motor.Escena, a: motor.Ajustes, opciones: Opciones, veces: Vec<u32>
             rgb.color.push(partes[y % hilos].color[i+x])
             if veces.len() > 0 { rgb.primera.push(partes[y % hilos].primera[i+x]) }
             if guardar { rgb.guias.push(partes[y % hilos].guias[i+x]) }
+            if escuela.activa { rgb.notas.push(partes[y % hilos].notas[i+x]) }
         }
+        junta_cache(partes[y%hilos], y/hilos, mut rgb.apuntes)
     }
     rgb
 }

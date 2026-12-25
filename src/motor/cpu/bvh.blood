@@ -4,6 +4,8 @@ namespace motor.cpu
 
 @derive(Copy)
 struct Triangulo {
+    objeto: u64 = 0
+    cara_local: u64 = 0
     a: math.Vec3
     u: math.Vec3
     v: math.Vec3
@@ -45,9 +47,10 @@ fn prepara(e: motor.Escena, vectorial: bool) -> Arbol needs { std.tasks.Tasks } 
     let b = Arbol {}
     b.mapas = piramides_cpu(e)
     if e.panorama.pixeles.len() == e.panorama.ancho.to_u64() * e.panorama.alto.to_u64() { b.tabla = motor.tabla_del_cielo(e.panorama) }
-    for o in e.objetos {
+    for indice in 0..e.objetos.len() {
+        let o = e.objetos[indice]
         if !o.visible { continue }
-        agrega_malla(mut b, e.mallas[o.malla], o)
+        agrega_malla(mut b, e.mallas[o.malla], o, indice)
     }
     let n = b.caras.len()
     if n > 0 { divide(mut b, 0, n, vectorial) }

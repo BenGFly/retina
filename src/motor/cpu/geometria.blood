@@ -5,20 +5,20 @@ struct Atributos { normal: math.Vec3, uv: math.Vec2, datos: math.Vec2, local: ma
 
 // Deforma cada vértice una sola vez por instancia, antes de calcular las cajas.
 // La traspuesta de la inversa se aplica sin normalizar hasta después de interpolar.
-fn agrega_malla(mut b: Arbol, m: motor.Malla, o: motor.Objeto) needs { std.tasks.Tasks } {
+fn agrega_malla(mut b: Arbol, m: motor.Malla, o: motor.Objeto, indice: u64) needs { std.tasks.Tasks } {
     if m.curvas {
         let i = 0u64
         while i < m.n_vertices() {
             let (tanda, fin) = m.tanda_cpu(i)
-            agrega_caras(mut b, tanda, o)
+            agrega_caras(mut b, tanda, o, indice, true)
             i = fin
         }
     } else {
-        agrega_caras(mut b, m, o)
+        agrega_caras(mut b, m, o, indice, false)
     }
 }
 
-fn agrega_caras(mut b: Arbol, m: motor.Malla, o: motor.Objeto) {
+fn agrega_caras(mut b: Arbol, m: motor.Malla, o: motor.Objeto, indice: u64, tubo: bool) {
     if m.n_triangulos() == 0 { return }
     let inicio = b.atributos.len()
     let puntos: Vec<math.Vec3> = Vec.with_capacity(m.n_vertices())
@@ -39,6 +39,7 @@ fn agrega_caras(mut b: Arbol, m: motor.Malla, o: motor.Objeto) {
         let v = puntos[ic].sub(a)
         let material = if m.mats.len() == 0 { o.material } else { m.mats[i] }
         b.caras.push(Triangulo { a, u, v, normal: u.cross(v).normalize_or_zero(),
+            objeto: indice, cara_local: if tubo { TUBO } else { i },
             ia: inicio + ia, ib: inicio + ib, ic: inicio + ic,
             material: material.to_u64(), camara: o.en_camara, sombra: o.da_sombra })
     }

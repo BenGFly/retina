@@ -15,7 +15,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks, std.s
     let a = motor.Ajustes { ancho: w, alto: w * 9 / 16, muestras: m, rebotes: 5 }
     let hilos = std.num.min(h, a.alto.to_u64())
     let inicio = std.perf.now_ns()
-    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn)
+    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn, Escuela {}, CacheCPU {}, 1, 0, [])
     if oidn && !limpia_plano(mut plano, a) { return 1 }
     let rgb = termina(plano.color, e.revelado, a, oidn)
     let us = (std.perf.now_ns() - inicio) / 1000
@@ -40,9 +40,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks, std.s
     }
     let a = motor.Ajustes { ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos, muestras, estabiliza: vecinos, reparto }
     let inicio = std.perf.now_ns()
-    let plano = secuencia(mut e, a, Opciones { ultimo: ultimo.to_u32() }, f.to_u32(), oidn, pose)
-    if oidn && !limpia_plano(mut plano, a) { return 1 }
-    let rgba = termina(plano.color, e.revelado, motor.Ajustes { semilla: f.to_u32(), ..a }, oidn)
+    let opciones = Opciones { ultimo: ultimo.to_u32() }
+    let color = if oidn {
+        let planos = ventana(mut e, a, opciones, f.to_u32(), true, pose)
+        for i in 0..planos.len() { if !limpia_plano(mut planos[i], a) { return 1 } }
+        segundo_pase(mut e, a, planos, pose)
+    } else { serie_lineal(mut e, a, opciones, f.to_u32(), pose) }
+    let rgba = reduce_cpu(color, e.revelado, motor.Ajustes { semilla: f.to_u32(), ..a })
     let ms = (std.perf.now_ns() - inicio) / 1000000
     std.sys.Fs.write(args[2], motor.png.codifica_rgb(a.ancho, a.alto, rgba.view_of())?)?
     std.sys.Stdio.write_out("CPU $f ${ancho}x${a.alto}, $ms ms\n")?

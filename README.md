@@ -218,6 +218,10 @@ Append `oidn` after all numeric and mode arguments for guided CPU denoising. For
 
 With at least eight shutter steps, `reparto` (1–16) allocates additional samples to noisy 2×2 blocks using variance from previous steps. `cristal` can increase sampling behind glass. Set `estabiliza` (0–4) for neighboring frames and `Opciones.ultimo` to the last valid frame of the film. Neighbors are retraced for every output frame. `causticas` sets the number of photons per step for solid glass, disabled by default and in exact mode.
 
+For animated renders with at least four shutter steps, enable `guia` for learned diffuse directions and emissive triangle selection or `ruleta` for variance-based path termination. Both default off. The indirect light cache learns between steps. Set `cache: 0` to disable reuse. Exact mode disables all three. These techniques can increase error. Compare the two configurations on the noise suite with `python3 benchmark/cpu_ruido.py` (NumPy and Pillow).
+
+With stabilization enabled, `previos` sets the radius before denoising (automatic uses one frame outside exact and archive modes). The combined radius is capped at four. Motion tracking uses triangle coordinates across rigid transforms, morphs and skinning. For moving hair, `entrelazar` can split pixels across shutter phases at detail 2 with 2–15 steps. It requires a nonzero shutter, fixed sampling, no guiding, adaptive roulette or caustics, and neither exact nor archive mode.
+
 For the Fair and Candle, use `abierta WIDTH --cpu` for a persistent JSON session. With the binaries above:
 
 ```sh
@@ -226,6 +230,15 @@ node herramientas/retina.mjs render frame=130 out=salida/live.png
 node herramientas/retina.mjs close
 python3 benchmark/cpu_sesion.py
 ```
+
+Live sessions retain filtered linear RGB before grading (up to twelve frames, with a soft 256 MiB budget). Grading edits reuse these pixels. A region update after a scene edit can leave the rest stale. Check `aproximada` and request `entera: true` to refresh. Only complete frames can be saved. Example JSON commands for an open Candle session:
+
+```json
+{"orden":"guarda","n":130,"sale":"salida/vela.rcpu"}
+{"orden":"recupera","n":130,"de":"salida/vela.rcpu"}
+```
+
+Use the same scene, edits and sampling settings for recovery. RCPU files use Zstandard by default and contain no GPU guides. They cannot be exchanged with GPU archives. Recreate them after changing film code, assets or animation because the key does not cover every change.
 
 Build other programs with the same `blood build cortos.NAME.main --release -o salida/NAME` command. Prepend `--cpu` to the usual batch arguments for Camaleon and the noise suite. The hair and texture demos write to their usual PNG paths.
 
@@ -239,11 +252,11 @@ salida/texturas --cpu 0 2 64
 |---|---|---|
 | Geometry | Smooth normals, UVs, morphs, skinning, tapered six-sided strand tubes | No swept spheres. Dense fur and repeated instances can use substantial memory. |
 | Materials | Trilinear mipmaps, 16-bit and float originals, alpha, normal maps, rough reflections, refraction, thin sheets, coat, skin random walk, cloth sheen and fiber scattering | Approximate texture footprints, lobes and procedural patterns. Direct cloth and fiber lighting uses a cosine approximation. |
-| Lighting | Five lamp shapes, specular lamp hits, mesh emission, shadows, HDR panorama importance sampling, fog, smoke scattering and solid-glass photon mapping | Different photon placement and gathering. No subsurface photon gathering, learned path guiding or shared indirect radiance cache. |
-| Sampling and output | Scrambled Sobol pixel and lens samples, adaptive sampling, shutter averaging, guided OIDN or bilateral filtering, bloom, AgX, vignette and grain | Different random streams after camera sampling. Camera reprojection uses surface guides before filtering, without per-object motion vectors or a second temporal pass. |
-| Live sessions | List, inspect, edit, undo, render, crop and measure strips in the Fair and Candle | Full-frame retracing. No raw archive, incremental patches or history comparisons. Object crops use the last pose. |
+| Lighting | Five lamp shapes, specular lamp hits, mesh emission, shadows, HDR panorama importance sampling, fog, smoke scattering and solid-glass photon mapping | Different photon placement and gathering. No subsurface photon gathering. Guiding covers diffuse paths and emissive meshes. Cache updates use a deterministic pixel order. |
+| Sampling and output | Scrambled Sobol pixel and lens samples, adaptive sampling, shutter averaging, guided OIDN or bilateral filtering, bloom, AgX, vignette and grain | Different random streams after camera sampling. Reprojection before and after filtering does not track deforming strands or motion through glass. |
+| Live sessions | List, inspect, edit, undo, render, crop and measure strips in the Fair and Candle | CPU-only frame archives. Partial renders are approximate. History and object bounds span the strip. |
 
-CPU and Vulkan image quality and temporal stability have not been validated against each other. Unsupported settings, including `cache`, `guia`, `ruleta`, `previos` and `entrelazar`, have no effect on CPU.
+CPU and Vulkan image quality and temporal stability have not been validated against each other.
 
 `benchmark/cpu.py` checks identical PNG bytes across both kernels and worker counts for each scene. It reports the median of five runs after one warm-up per configuration. Timing includes BVH construction, tracing and conversion to RGBA8, excluding scene loading, PNG compression and disk I/O.
 

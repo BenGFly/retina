@@ -11,19 +11,113 @@ test "CPU: reproyección de cámara, cortes, oclusión y cambios bruscos de luz"
     let otra: Vec<Guia> = [punto, Guia {}, Guia {}]
     let actual: Vec<math.Vec3> = Vec.filled(3, math.Vec3.X)
     let vecino: Vec<math.Vec3> = [math.Vec3.X.scale(1.1), math.Vec3.ZERO, math.Vec3.ZERO]
-    let uno = estabilizado(actual, guia, c, vecino, otra, cam, a, 1)
-    let dos = estabilizado(actual, guia, c, vecino, otra, cam, a, 2)
+    let uno = par_estable(actual, guia, c, vecino, otra, cam, a, 1)
+    let dos = par_estable(actual, guia, c, vecino, otra, cam, a, 2)
     assert uno[1].x > dos[1].x && dos[1].x > 1.0 && uno[1].x <= 1.05
     assert uno[0].x == 1.0 && uno[2].x == 1.0
     cam.toma = 1
-    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    assert par_estable(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
     cam.toma = 0
     otra[0].p = math.Vec3.Z.neg().scale(0.5)
-    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    assert par_estable(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
     otra[0] = punto
     otra[0].vidrio = true
-    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    assert par_estable(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
     otra[0] = punto
     vecino[0] = math.Vec3.X.scale(12.0)
-    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    assert par_estable(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+}
+
+priv fn par_estable(actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
+    vecino: Vec<math.Vec3>, otra: Vec<Guia>, cam: motor.Camara,
+    a: motor.Ajustes, distancia: u32) -> Vec<math.Vec3> {
+    let suma = actual.clone()
+    let pesos: Vec<f32> = Vec.filled(actual.len(), 1.0)
+    estabilizado(motor.Escena.nueva(), actual, guia, c, vecino, otra, cam, a, distancia, false, mut suma, mut pesos)
+    for i in 0..suma.len() { suma[i] = suma[i].scale(1.0 / pesos[i]) }
+    suma
+}
+
+test "CPU: sigue la misma cara al trasladar la malla y al doblarla" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = motor.formas.suelo(2.0, 2.0)
+        m.n_formas = 1
+        for _ in 0..m.n_vertices() {
+            m.formas.push(0x7fff0000)
+            m.formas.push(0)
+            m.formas.push(0)
+            m.huesos.push(0)
+            m.pesos.push(255)
+        }
+        let k = e.malla(m)
+        let gris = e.material(motor.Material {})
+        let j = e.objeto(k, gris, math.Transform.IDENTITY)
+        e.objetos[j].pesos_formas.push(0.0)
+        e.objetos[j].huesos.push(math.Transform.IDENTITY)
+        let r = Rayo { o: math.Vec3.new(0.25, 4.0, 0.1), d: math.Vec3.Y.neg(), uso: .Camara }
+        let b = prepara(e, true)
+        let h = busca(b, r, LEJOS)
+        assert h.t == 4.0
+        let p = r.o.add(r.d.scale(h.t))
+        let guia = Guia { p, normal: math.Vec3.Y, rastro: ancla(b, b.caras[h.cara], p) }
+        e.objetos[j].pesos_formas[0] = 0.5
+        e.objetos[j].huesos[0] = math.Transform.from_scale(math.Vec3.new(1.0, 2.0, 1.0))
+        e.objetos[j].t = math.Transform.from_translation(math.Vec3.X)
+        let q = punto_vecino(e, guia) ?? math.Vec3.ZERO
+        assert q.distance(p.add(math.Vec3.new(1.0, 1.0, 0.0))) < 0.00001
+        e.objetos[j].visible = false
+        assert punto_vecino(e, guia) is .None
+    }
+}
+
+test "CPU: la reproyección acepta la misma instancia y descarta otra en su lugar" {
+    let e = motor.Escena.nueva()
+    let k = e.malla(motor.formas.suelo(2.0, 2.0))
+    let gris = e.material(motor.Material {})
+    let j = e.objeto(k, gris, math.Transform.from_translation(math.Vec3.new(-2.0, 0.0, -1.0)))
+    let c = motor.Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.Z.neg(), fov: 90.0 }
+    let a = motor.Ajustes { ancho: 3, alto: 1 }
+    let g = Guia { normal: math.Vec3.Z, p: math.Vec3.Z.neg(),
+        rastro: Rastro { objeto: j+1, coordenadas: math.Vec3.new(0.0, 0.5, 0.5) } }
+    let centro = Plano { camara: c, guias: [Guia {}, g, Guia {}], color: Vec.filled(3, math.Vec3.X) }
+    let otro = Plano { numero: 1, camara: c,
+        guias: [Guia { p: math.Vec3.new(-2.0, 0.0, -1.0), ..g }, Guia {}, Guia {}],
+        color: [math.Vec3.X.scale(1.1), math.Vec3.ZERO, math.Vec3.ZERO] }
+    let planos: Vec<Plano> = [otro]
+    let x = combina(mut e, a, planos, centro, 1, false, { t, mut escena => { escena.camara = c } })
+    assert x[1].x > 1.0 && x[1].x <= 1.05
+    planos[0].guias[0].rastro.objeto = j+2
+    let y = combina(mut e, a, planos, centro, 1, false, { t, mut escena => { escena.camara = c } })
+    assert y[1].x == 1.0
+}
+
+test "CPU: los dos pases comparten el límite de cuatro vecinos" {
+    let a = motor.Ajustes { estabiliza: 1 }
+    assert radios(a) == (1u32, 1u32)
+    assert radios(motor.Ajustes { exacto: true, ..a }) == (0u32, 1u32)
+    assert radios(motor.Ajustes { previos: 4, ..a }) == (3u32, 1u32)
+    assert radios(motor.Ajustes { estabiliza: 4, ..a }) == (0u32, 4u32)
+    assert radios(motor.Ajustes { archivar: true, ..a }) == (0u32, 1u32)
+    assert radios(motor.Ajustes { limpiar: false, ..a }) == (0u32, 0u32)
+}
+
+test "CPU: la ventana reúne las posturas crudas antes de limpiar y vuelve al centro" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let k = e.malla(motor.formas.suelo(100.0, 100.0))
+        let gris = e.material(motor.Material { emision: math.Vec3.splat(0.5), base: math.Vec3.ZERO })
+        let _ = e.objeto(k, gris, math.Transform.IDENTITY)
+        e.camara = motor.Camara { ojo: math.Vec3.Y, mira: math.Vec3.ZERO }
+        let a = motor.Ajustes { ancho: 3, alto: 3, trozos: 1, muestras: 1, fps: 1.0, rebotes: 0,
+            estabiliza: 1, previos: 1 }
+        let planos = ventana(mut e, a, Opciones { ultimo: 4 }, 2, false, { t, mut x => {
+            x.materiales[0].emision = math.Vec3.splat(if t < 1.0 { 0.7 } else { 0.5 })
+        } })
+        assert planos.len() == 3 && planos[0].numero == 2 && planos[1].numero == 1
+        assert planos[0].color[4].x == 0.5 && planos[1].color[4].x > 0.5
+        let color = segundo_pase(mut e, a, planos, { t, mut x => { x.revelado.exposicion = t } })
+        assert color[4].x > 0.5 && color[4].x < planos[1].color[4].x
+        assert e.revelado.exposicion == 2.25
+    }
 }

@@ -1,0 +1,75 @@
+// Como en luz_directa.glsl, seis candidatas y un solo rayo de sombra.
+// La CPU reparte la lista acumulada en 128 tramos de igual área emisora.
+// La mitad de las muestras sigue explorando aunque cambie la pose.
+namespace motor.cpu
+
+priv fn tramo_emisor(e: Escuela, base: u64, u: f32) -> f32 {
+    let i = 0u64
+    let fin = 128u64
+    while i+1 < fin {
+        let medio = (i+fin)/2
+        if e.luces[base+medio] <= u { i = medio } else { fin = medio }
+    }
+    let a = e.luces[base+i]
+    let b = e.luces[base+i+1]
+    std.num.min(0.99999994, (i.to_f32()+(u-a)/(b-a))/128.0)
+}
+
+fn ilumina_guiada(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3,
+    escuela: Escuela, mut nota: Nota, mut s: u32) -> math.Vec3 {
+    if escuela.luces.len() == 0 || b.area <= 0.0 || nota.antes >= 0.0 {
+        return ilumina(b, e, o, n, mut s)
+    }
+    let l = lamparas(b, e, o, n, mut s)
+    let base = nota.zona*129
+    let tabla = escuela.luces[base+128] > 0.0
+    let suma = 0.0f32
+    let suya = 0.0f32
+    let mejor = math.Vec3.ZERO
+    let direccion = math.Vec3.ZERO
+    let lejos = 0.0f32
+    for j in 0..6u64 {
+        let r = azar(mut s)
+        let q = if !tabla { (j.to_f32()+r)/6.0 }
+            else if j < 3 { tramo_emisor(escuela, base, std.num.min((j.to_f32()+r)/3.0, 0.99999994)) }
+            else { ((j-3).to_f32()+r)/3.0 }
+        let tramo = std.num.min(127u64, (q*128.0).to_u64())
+        let masa = escuela.luces[base+tramo+1]-escuela.luces[base+tramo]
+        let mezcla = if tabla { 0.5+64.0*masa } else { 1.0f32 }
+        let objetivo = q*b.area
+        let i = 0u64
+        let fin = b.emisores.len()-1
+        while i < fin {
+            let medio = (i+fin)/2
+            if objetivo < b.emisores[medio].acumulada { fin = medio } else { i = medio+1 }
+        }
+        let cara = b.emisores[i].cara
+        let t = b.caras[cara]
+        let u = std.f32.sqrt(azar(mut s))
+        let v = azar(mut s)
+        let p = t.a.add(t.u.scale(u*(1.0-v))).add(t.v.scale(u*v))
+        let delta = p.sub(o)
+        let distancia = delta.length()
+        if distancia <= EPS { continue }
+        let d = delta.scale(1.0/distancia)
+        if n.dot(d) <= 0.0 { continue }
+        let (_, uv) = superficie(b, Choque { cara, t: distancia }, p)
+        let m = patrones(b, t, p, evalua(e, e.materiales[t.material], uv, p))
+        let factor = b.area*t.normal.dot(d).abs()/(mezcla*distancia*distancia)
+        let luz = m.emision.scale(factor*cobertura(m))
+        let peso = motor.luminancia(luz)*n.dot(d)
+        if peso <= 0.0 { continue }
+        suma += peso
+        if azar(mut s)*suma < peso {
+            suya = peso
+            mejor = luz
+            direccion = d
+            lejos = distancia
+            nota.tramo = tramo
+        }
+    }
+    if suya <= 0.0 { return l }
+    let c = ilumina_muestra(b, e, o, n, 2.0, direccion, mejor.scale(suma/(suya*6.0)), lejos-EPS, mut s)
+    nota.emision = motor.luminancia(c)
+    l.add(c)
+}

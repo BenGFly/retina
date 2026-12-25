@@ -1,0 +1,17 @@
+// Reutiliza la detección de movimiento de la gráfica, incluidas las baldosas de pelo.
+namespace motor
+
+pub fn fases_cpu(mut e: Escena, a: Ajustes, n: u32, pose: (f32, mut Escena) -> ()) -> (u32, Vec<u32>) {
+    if !a.entrelazar || a.detalle != 2 || a.obturador <= 0.0 || a.trozos < 2 || a.trozos >= 16
+        || a.exacto || a.guia || a.ruleta || a.causticas > 0 || a.reparto > 1 || a.cristal > 1 || a.archivar {
+        return (1, [])
+    }
+    pose(borde_de(a, n, 0), mut e)
+    let c = e.camara
+    let inicio = postura_inicial(e)
+    pose(borde_de(a, n, 1), mut e)
+    if c.toma != e.camara.toma { return (1, []) }
+    let plan = PlanPaso {}
+    let fases = fases_en_zona(inicio, e, c, a, mut plan)
+    (fases, plan.baldosas)
+}

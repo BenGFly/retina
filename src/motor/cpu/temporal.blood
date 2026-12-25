@@ -1,16 +1,13 @@
-// Reproyección del punto del mundo en la cámara vecina. A diferencia de
-// movimiento.comp no conocemos la pose anterior de cada objeto: se rechaza
-// la muestra si la otra guía no confirma la posición y la orientación.
+// Reproyección de las guías de superficie y rechazo de desoclusiones.
 namespace motor.cpu
 
-fn estabilizado(actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
+fn estabilizado(e: motor.Escena, actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
     vecino: Vec<math.Vec3>, otra: Vec<Guia>, cam: motor.Camara,
-    a: motor.Ajustes, distancia: u32) -> Vec<math.Vec3> {
+    a: motor.Ajustes, distancia: u32, crudo: bool, mut sal: Vec<math.Vec3>, mut pesos: Vec<f32>) {
     let w = a.ancho.to_u64()
     let h = a.alto.to_u64()
-    let sal = actual.clone()
     if c.toma != cam.toma || w == 0 || h == 0 || guia.len() != w * h || otra.len() != w * h
-        || vecino.len() != w * h || actual.len() != w * h || cam.fov <= 0.0 || cam.fov >= 180.0 { return sal }
+        || vecino.len() != w * h || actual.len() != w * h || cam.fov <= 0.0 || cam.fov >= 180.0 { return }
     let frente = cam.mira.sub(cam.ojo).normalize_or_zero()
     let lado = motor.lado_camara(frente)
     let alto = lado.cross(frente)
@@ -23,7 +20,8 @@ fn estabilizado(actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
     for i in 0..guia.len() {
         let g = guia[i]
         if g.vidrio || g.normal.length_sq() < 0.5 { continue }
-        let r = g.p.sub(cam.ojo)
+        let punto = match punto_vecino(e, g) { .Some(q) => q, .None => continue }
+        let r = punto.sub(cam.ojo)
         let z = frente.dot(r)
         if z <= EPS { continue }
         let u = 0.5 * w.to_f32() + x.dot(r) * foco / z
@@ -41,12 +39,13 @@ fn estabilizado(actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
             let k = yy.to_u64() * w + xx.to_u64()
             let b = otra[k]
             if b.vidrio || b.normal.dot(g.normal) < 0.92 || b.albedo.distance_sq(g.albedo) > 0.02 { continue }
-            let delta = b.p.sub(g.p)
+            if b.rastro.objeto != g.rastro.objeto { continue }
+            let delta = b.p.sub(punto)
             if delta.dot(frente).abs() > 0.05 * z || delta.length_sq() > 4.0 * tam * tam { continue }
             if delta.dot(g.normal).abs() > 0.25 * tam + EPS { continue }
             // Un cambio grande de luz (por ejemplo el paso de una sombra)
             // tampoco se arrastra sobre una superficie que sigue en su sitio.
-            let radio = 0.02 + 0.5 * std.num.max(actual[i].length(), vecino[k].length())
+            let radio = 0.02 + (if crudo { 1.2f32 } else { 0.5f32 }) * std.num.max(actual[i].length(), vecino[k].length())
             let diferencia = actual[i].distance_sq(vecino[k]) / (radio * radio)
             if diferencia >= 1.0 { continue }
             let bilineal = (1.0 - (u - xx - 0.5).abs()) * (1.0 - (v - yy - 0.5).abs())
@@ -54,7 +53,6 @@ fn estabilizado(actual: Vec<math.Vec3>, guia: Vec<Guia>, c: motor.Camara,
             suma = suma.add(vecino[k].scale(aporte))
             peso += aporte
         }
-        if peso > 0.0 { sal[i] = actual[i].add(suma).scale(1.0 / (1.0 + peso)) }
+        if peso > 0.0 { sal[i] = sal[i].add(suma); pesos[i] += peso }
     }
-    sal
 }
