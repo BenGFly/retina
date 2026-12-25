@@ -101,12 +101,14 @@ float peso_luz(float p, float q) {
 #include "lamparas_blender.glsl"
 #endif
 
-vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf) {
+// `ya`: lo que el rayo lleva andado en línea recta desde donde salió, si por el camino ha cruzado un cristal fino. La luz directa mide
+// la distancia desde allí, así que la densidad y la caída también. Sin eso, una lámpara pegada a un cristal cuenta casi dos veces.
+vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf, float ya) {
   vec3 q = l.p - p;
 #ifdef LUCES_BLENDER
   uint marcas = l.tipo;
   if (L_FUNCIONES != 1u) l.tipo &= L_TIPO;
-  if (es_disco(marcas, l.radio)) return golpe_disco(l, marcas, q, d, limite, pdf);
+  if (es_disco(marcas, l.radio)) return golpe_disco(l, marcas, q + ya * d, d, limite, pdf, ya);
 #endif
   if (l.tipo >= 3u) {
     float c = -dot(l.eje, d), area = area_lampara(l);
@@ -118,9 +120,9 @@ vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf) {
     vec2 a = vec2(dot(cross(x, l.v), n), dot(cross(l.u, x), n)) / dot(n, n);
     if (l.tipo == 4u ? dot(a, a) > .25 : max(abs(a.x), abs(a.y)) > .5) return vec3(0.);
 #ifdef LUCES_BLENDER
-    if (L_CAIDA) l.luz *= caida_lampara(l, marcas, t);
+    if (L_CAIDA) l.luz *= caida_lampara(l, marcas, t + ya);
 #endif
-    return l.luz * (peso_luz(pdf, t * t / (c * area)) / (PI * area));
+    t += ya; return l.luz * (peso_luz(pdf, t * t / (c * area)) / (PI * area));
   }
   if (l.radio <= 0.) return vec3(0.);
   if (l.tipo == 2u) {
@@ -131,9 +133,9 @@ vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf) {
   float t = distancia_bola(q, d, l.radio);
   if (t <= 0. || t >= limite) return vec3(0.);
 #ifdef LUCES_BLENDER
-  if (L_CAIDA) l.luz *= caida_lampara(l, marcas, t);
+  if (L_CAIDA) l.luz *= caida_lampara(l, marcas, t + ya);
 #endif
-  float d2 = dot(q,q), r2 = l.radio * l.radio;
+  q += ya * d; float d2 = dot(q,q), r2 = l.radio * l.radio;
   float ancho = d2 <= r2 ? 2. : ancho_cono(r2 / d2);
   return l.luz * (apertura(l, d, d2) * peso_luz(pdf, 1. / (2. * PI * ancho)) / (PI * r2));
 }
@@ -152,22 +154,22 @@ float aire(LamparaG l, vec3 p, vec3 d, bool bruma) {
 }
 
 #ifdef LUCES_BLENDER
-vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, bool camara, bool bruma) {
+vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, float ya, bool camara, bool bruma) {
   vec3 suma = vec3(0.);
   for (uint i = 0u; i < T_.n_lamparas; ++i) {
     LamparaG l = lampara(i);
     if (L_VISIBLES && camara ? (l.tipo & L_CAMARA) == 0u : L_DIRECTAS && (l.tipo & L_SIN_MIS) != 0u) continue;
-    vec3 luz = golpe_lampara(l, p, d, limite, pdf);
+    vec3 luz = golpe_lampara(l, p, d, limite, pdf, ya);
     suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma) : luz;
   }
   return suma;
 }
 #else
-vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, bool bruma) {
+vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, float ya, bool bruma) {
   vec3 suma = vec3(0.);
   for (uint i = 0u; i < T_.n_lamparas; ++i) {
     LamparaG l = lampara(i);
-    vec3 luz = golpe_lampara(l, p, d, limite, pdf);
+    vec3 luz = golpe_lampara(l, p, d, limite, pdf, ya);
     suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma) : luz;
   }
   return suma;

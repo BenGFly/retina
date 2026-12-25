@@ -74,11 +74,11 @@ vec3 toma_lampara_blender(LamparaG l, vec3 p, out vec3 d, out float t, out float
   return L_CAIDA ? luz * caida_lampara(l, marcas, t) : luz;
 }
 
-vec3 golpe_disco(LamparaG l, uint marcas, vec3 q, vec3 d, float limite, float pdf) {
+vec3 golpe_disco(LamparaG l, uint marcas, vec3 q, vec3 d, float limite, float pdf, float ya) {
   float d2 = dot(q, q), a = dot(q, d);
   if (a <= 0.) return vec3(0.);
   float t = d2 / a;
-  if (t <= 0. || t >= limite) return vec3(0.);
+  if (t <= ya || t >= limite + ya) return vec3(0.);
   vec3 x = t * d - q;
   float r2 = l.radio * l.radio;
   if (dot(x, x) > r2) return vec3(0.);

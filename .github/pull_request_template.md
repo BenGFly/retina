@@ -18,7 +18,7 @@ Card:
 
 - [ ] `./t.ps1` or `blood test`
 - [ ] `./pruebas.ps1` on a graphics card, if it touches the engine or `shaders`. GitHub cannot run these
-- [ ] A line under `Unreleased` in [CHANGELOG.md](https://github.com/BenGFly/retina/blob/main/CHANGELOG.md), if someone will notice the change
+- [ ] A short line under `Unreleased` in [CHANGELOG.md](https://github.com/BenGFly/retina/blob/main/CHANGELOG.md), if someone will notice the change
 
 ## What gets worse
 

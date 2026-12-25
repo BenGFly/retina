@@ -47,7 +47,8 @@ const bool CON_FILTRO_PIXEL = (OPCIONES & 16777216u) != 0u;
 const bool CON_GRANOS = (OPCIONES & 131072u) != 0u;    // piel de granitos mojados (granos.glsl)
 const bool CON_HOJA = (OPCIONES & 8388608u) != 0u;   // láminas que dejan pasar luz difusa: hojas, pétalos, papel
 const bool CON_GUIA = (OPCIONES & 33554432u) != 0u;   // el primer rebote aprende de dónde viene la luz (guia.glsl)
-const bool CON_CACHE = (OPCIONES & 67108864u) != 0u;   // los rebotes leen la luz ya encontrada por otros en el mismo sitio (cache.glsl)
+const bool CON_CACHE = !EXACTO && (OPCIONES & 67108864u) != 0u;   // los rebotes leen la luz ya encontrada por otros en el mismo sitio (cache.glsl)
+const bool CON_PUNTOS = EXACTO && (OPCIONES & 67108864u) != 0u; // en exacto no hay caché, y ese bit dice que antes de limpiar se rebajan los puntos sueltos (puntos.glsl)
 const bool CON_BUSCA_CIELO =(OPCIONES & 4194304u) != 0u;   // foto del cielo con partes que destacan: se buscan aparte (cielo.glsl)
 const bool CON_FAROLES = (OPCIONES & 65536u) != 0u;   // luces lejanas que se buscan a través de la lente (lente.glsl)
 const bool CON_MOV_CAM = (OPCIONES & 2097152u) != 0u; // interpolación continua de cámara dentro del obturador

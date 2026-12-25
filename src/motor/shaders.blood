@@ -124,6 +124,9 @@ priv const GUIA: u64 = 33554432
 /// Los rebotes leen la luz que ya han encontrado otros en el mismo sitio (cache.glsl). Lo decide la carga.
 priv const CACHE: u64 = 67108864
 
+/// En modo exacto no hay caché, y el mismo bit pide apuntar la muestra más fuerte de cada píxel (puntos.glsl). Lo decide la carga.
+priv const PUNTOS: u64 = CACHE
+
 /// La ruleta solo necesita recoger medidas si se ha pedido y puede aprender.
 priv const RULETA: u64 = 134217728
 

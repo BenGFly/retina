@@ -26,7 +26,9 @@ Quality and compatibility come first. An improvement is less error **at the same
 
 The checks compile the GPU programs and the engine and run `blood test`, on Linux. You can run the same thing with `bash .github/checks.sh`. GitHub's machines have no graphics card, so nothing there looks at the picture: `./pruebas.ps1` and the measurements are still up to you. Say which card you used.
 
-Versions follow [Semantic Versioning](https://semver.org/). While they start with 0, a minor version (0.1 to 0.2) can break scenes, settings or files. If your change does, write it in the [changelog](CHANGELOG.md).
+If someone will notice your change, add one line at the end of its list under `Unreleased` in the [changelog](CHANGELOG.md): one idea, 160 characters at most, ending in the pull request number and, if you are not a maintainer, "Thanks to @you". If it breaks scenes, films or files, say how to fix them in a `> [!WARNING]` block above the lists.
+
+We cut a version about once a week while there is something to tell, and right after a change that breaks things. Versions follow [Semantic Versioning](https://semver.org/). Until 0.1.0 any of them can break yours. After that, and while they start with 0, only a minor one can (0.1 to 0.2).
 
 ## Where things are
 
