@@ -90,7 +90,7 @@ priv fn ancho_cono(s2: f32) -> f32 {
     s2 / (1.0 + std.f32.sqrt(std.num.max(0.0, 1.0 - s2)))
 }
 
-priv fn cono_luz(eje: math.Vec3, ancho: f32, mut s: u32) -> math.Vec3 {
+fn cono_luz(eje: math.Vec3, ancho: f32, mut s: u32) -> math.Vec3 {
     if ancho <= 0.0 { return eje }
     let t = azar(mut s) * ancho
     let r = std.f32.sqrt(std.num.max(0.0, t * (2.0 - t)))
@@ -100,51 +100,127 @@ priv fn cono_luz(eje: math.Vec3, ancho: f32, mut s: u32) -> math.Vec3 {
 }
 
 fn lamparas(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s: u32) -> math.Vec3 {
+    toma_lamparas(b, e, o, n, 2.0, mut s)
+}
+
+fn luz_humo(b: Arbol, e: motor.Escena, o: math.Vec3, d: math.Vec3, g: f32, mut s: u32) -> math.Vec3 {
+    let l = toma_lamparas(b, e, o, d, g, mut s)
+    if b.area > 0.0 { l = l.add(emision_directa(b, e, o, d, g, mut s)) }
+    l
+}
+
+// g en (-1,1) identifica una mota con dirección incidente n. El valor 2
+// conserva el coseno de Lambert de una superficie con normal n.
+fn ilumina_muestra(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, g: f32,
+    d: math.Vec3, luz: math.Vec3, fin: f32, mut s: u32) -> math.Vec3 {
+    let c = if g > 1.0 {
+        directa(b, e, o, n, d, luz, fin)
+    } else {
+        // directa incluye 1/PI. La fase de Henyey-Greenstein sustituye
+        // coseno/PI por (1-g²)/(4 PI (1+g²-2g coseno)^(3/2)).
+        let coseno = std.num.clamp(n.dot(d), -1.0, 1.0)
+        let k = std.num.max(1.0e-10, (1.0 - g) * (1.0 - g) + 2.0 * g * (1.0 - coseno))
+        let peso = (1.0 - g * g) / (4.0 * k * std.f32.sqrt(k))
+        directa(b, e, o, d, d, luz.scale(peso), fin)
+    }
+    if e.humos.len() == 0 || motor.luminancia(c) <= 0.0 { return c }
+    c.scale(cruza_humo(e, Rayo { o, d, uso: .Sombra }, fin, mut s))
+}
+
+priv fn distancia_bola(q: math.Vec3, d: math.Vec3, r2: f32) -> f32 {
+    let proy = q.dot(d)
+    let det = r2 - q.sub(d.scale(proy)).length_sq()
+    if det < 0.0 { return -1.0 }
+    let raiz = std.f32.sqrt(det)
+    if proy > raiz { proy - raiz } else { proy + raiz }
+}
+
+priv fn toma_lamparas(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, g: f32, mut s: u32) -> math.Vec3 {
     let l = math.Vec3.ZERO
     if motor.luminancia(e.cielo.luz_sol) > 0.0 {
         let ancho = 1.0 - std.f32.cos(e.cielo.radio_sol * 0.017453292)
         let d = cono_luz(e.cielo.sol.normalize_or_zero(), ancho, mut s)
-        l = directa(b, e, o, n, d, e.cielo.luz_sol, LEJOS)
+        l = ilumina_muestra(b, e, o, n, g, d, e.cielo.luz_sol, LEJOS, mut s)
     }
     for f in e.lamparas {
-        let eje = f.direccion.normalize_or_zero()
-        if f.tipo == .Sol {
-            let seno = std.f32.sin(f.radio)
-            let ancho = ancho_cono(seno * seno)
-            let d = cono_luz(eje.neg(), ancho, mut s)
-            l = l.add(directa(b, e, o, n, d, f.luz.scale(2.0 / (2.0 - ancho)), LEJOS))
-            continue
-        }
-        let q = f.posicion.sub(o)
-        if f.tipo == .Rectangulo || f.tipo == .Elipse {
-            if f.u.cross(f.v).length_sq() == 0.0 { continue }
-            let a = if f.tipo == .Elipse { disco(mut s).scale(0.5) } else { math.Vec2.new(azar(mut s) - 0.5, azar(mut s) - 0.5) }
-            q = q.add(f.u.scale(a.x)).add(f.v.scale(a.y))
-            let t = q.length()
-            if t <= EPS { continue }
-            let d = q.scale(1.0 / t)
-            let c = -eje.dot(d)
-            if c > 0.0 { l = l.add(directa(b, e, o, n, d, f.luz.scale(c / (PI_LUZ * t * t)), t - EPS)) }
-            continue
-        }
-        let d2 = q.length_sq()
-        let r2 = f.radio * f.radio
-        let t = std.f32.sqrt(d2)
-        let d = q.normalize_or_zero()
-        let factor = 1.0 / std.num.max(1.0e-20, d2)
-        if r2 > 0.0 {
-            let ancho = if d2 <= r2 { 2.0 } else { ancho_cono(r2 / d2) }
-            d = cono_luz(if d2 <= r2 { math.Vec3.Z } else { d }, ancho, mut s)
-            let proy = q.dot(d)
-            let det = r2 - q.sub(d.scale(proy)).length_sq()
-            if det < 0.0 { continue }
-            let raiz = std.f32.sqrt(det)
-            t = if proy > raiz { proy - raiz } else { proy + raiz }
-            factor = 2.0 * ancho / r2
-        }
-        if t > EPS {
-            l = l.add(directa(b, e, o, n, d, f.luz.scale(factor * apertura(f, d, d2)), t - EPS))
+        let (d, t, luz) = muestra_lampara(f, o, mut s)
+        if t > EPS && motor.luminancia(luz) > 0.0 {
+            l = l.add(ilumina_muestra(b, e, o, n, g, d, luz, t - EPS, mut s))
         }
     }
     l
+}
+
+// Dirección, distancia y radiancia dividida por su densidad angular.
+fn muestra_lampara(f: motor.Lampara, o: math.Vec3, mut s: u32) -> (math.Vec3, f32, math.Vec3) {
+    let eje = f.direccion.normalize_or_zero()
+    if f.tipo == .Sol {
+        let seno = std.f32.sin(f.radio)
+        let ancho = ancho_cono(seno * seno)
+        let d = cono_luz(eje.neg(), ancho, mut s)
+        return (d, LEJOS, f.luz.scale(2.0 / (2.0 - ancho)))
+    }
+    let q = f.posicion.sub(o)
+    if f.tipo == .Rectangulo || f.tipo == .Elipse {
+        if f.u.cross(f.v).length_sq() == 0.0 { return (math.Vec3.ZERO, 0.0, math.Vec3.ZERO) }
+        let a = if f.tipo == .Elipse { disco(mut s).scale(0.5) } else { math.Vec2.new(azar(mut s) - 0.5, azar(mut s) - 0.5) }
+        q = q.add(f.u.scale(a.x)).add(f.v.scale(a.y))
+        let t = q.length()
+        if t <= EPS { return (math.Vec3.ZERO, 0.0, math.Vec3.ZERO) }
+        let d = q.scale(1.0 / t)
+        let c = -eje.dot(d)
+        return (d, t, f.luz.scale(std.num.max(c, 0.0) / (PI_LUZ * t * t)))
+    }
+    let d2 = q.length_sq()
+    let r2 = f.radio * f.radio
+    let t = std.f32.sqrt(d2)
+    let d = q.normalize_or_zero()
+    let factor = 1.0 / std.num.max(1.0e-20, d2)
+    if r2 > 0.0 {
+        let ancho = if d2 <= r2 { 2.0 } else { ancho_cono(r2 / d2) }
+        d = cono_luz(if d2 <= r2 { math.Vec3.Z } else { d }, ancho, mut s)
+        t = distancia_bola(q, d, r2)
+        factor = 2.0 * ancho / r2
+    }
+    (d, t, f.luz.scale(factor * apertura(f, d, d2)))
+}
+
+// Para el camino especular la lámpara no se muestreó en el vértice
+// anterior: corresponde todo su brillo, sin ponderación entre técnicas.
+fn reflejo_lamparas(e: motor.Escena, r: Rayo, limite: f32) -> math.Vec3 {
+    let suma = math.Vec3.ZERO
+    for f in e.lamparas {
+        let q = f.posicion.sub(r.o)
+        let eje = f.direccion.normalize_or_zero()
+        let coseno = -eje.dot(r.d)
+        if f.tipo == .Rectangulo || f.tipo == .Elipse {
+            if coseno <= 0.0 { continue }
+            let t = -eje.dot(q) / coseno
+            if t <= 0.0 || t >= limite { continue }
+            let n = f.u.cross(f.v)
+            let area2 = n.length_sq()
+            if area2 <= 0.0 { continue }
+            let x = r.d.scale(t).sub(q)
+            let u = x.cross(f.v).dot(n) / area2
+            let v = f.u.cross(x).dot(n) / area2
+            let area = std.f32.sqrt(area2)
+            if f.tipo == .Elipse {
+                if u * u + v * v > 0.25 { continue }
+                area = area * PI_LUZ * 0.25
+            } else if u.abs() > 0.5 || v.abs() > 0.5 { continue }
+            suma = suma.add(f.luz.scale(1.0 / (PI_LUZ * area)))
+        } else if f.radio > 0.0 {
+            if f.tipo == .Sol {
+                if limite < 1.0e6 || coseno <= std.f32.cos(f.radio) { continue }
+                let seno = std.f32.sin(f.radio)
+                suma = suma.add(f.luz.scale(1.0 / (PI_LUZ * seno * seno)))
+            } else {
+                let r2 = f.radio * f.radio
+                let t = distancia_bola(q, r.d, r2)
+                if t <= 0.0 || t >= limite { continue }
+                suma = suma.add(f.luz.scale(apertura(f, r.d, q.length_sq()) / (PI_LUZ * r2)))
+            }
+        }
+    }
+    suma
 }

@@ -35,3 +35,29 @@ test "CPU: caída de foco y orientación de las lámparas de área" {
         }
     }
 }
+
+test "CPU: intersección especular con rectángulo, elipse, esfera y sol" {
+    let e = motor.Escena.nueva()
+    let r = Rayo { o: math.Vec3.ZERO, d: math.Vec3.Y, uso: .Rebote }
+    let f = motor.Lampara { tipo: .Rectangulo, direccion: math.Vec3.Y.neg(), posicion: math.Vec3.Y.scale(2.0),
+        luz: math.Vec3.X.scale(3.14159265), u: math.Vec3.X, v: math.Vec3.Z }
+    e.lamparas = [f]
+    assert reflejo_lamparas(e, r, 1.9).x == 0.0
+    assert (reflejo_lamparas(e, r, 2.1).x - 1.0).abs() < 0.00001
+    r.o = math.Vec3.new(0.4, 0.0, 0.4)
+    assert reflejo_lamparas(e, r, LEJOS).x > 0.0
+    e.lamparas[0].tipo = .Elipse
+    assert reflejo_lamparas(e, r, LEJOS).x == 0.0
+    r.o = math.Vec3.ZERO
+    assert (reflejo_lamparas(e, r, LEJOS).x - 1.2732395).abs() < 0.00001
+    e.lamparas[0].tipo = .Punto
+    assert reflejo_lamparas(e, r, LEJOS).x == 0.0
+    e.lamparas[0].radio = 0.5
+    assert reflejo_lamparas(e, r, 1.4).x == 0.0
+    assert (reflejo_lamparas(e, r, 1.6).x - 4.0).abs() < 0.00001
+    e.lamparas[0].tipo = .Sol
+    assert reflejo_lamparas(e, r, 2.1).x == 0.0
+    assert reflejo_lamparas(e, r, LEJOS).x > 0.0
+    r.d = math.Vec3.X
+    assert reflejo_lamparas(e, r, LEJOS).x == 0.0
+}

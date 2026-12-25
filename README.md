@@ -201,11 +201,11 @@ blood test
 python3 benchmark/cpu.py
 ```
 
-The material demo and GLB loader accept `--cpu output.png [width] [samples] [workers] [simd|scalar]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or external denoiser.
+The material demo and GLB loader accept `--cpu output.png [width] [samples] [workers] [simd|scalar] [oidn]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or external denoiser.
 
-From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. The still path uses `ancho`, `alto`, `muestras`, `rebotes` and `semilla`. Set `limpiar: false` or `exacto: true` to bypass the CPU bilateral filter. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each leaf. Packing adds memory and can cost more than it saves on small scenes.
+From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. The still path uses `ancho`, `alto`, `muestras`, `rebotes`, `rebotes_humo`, `semilla`, `busca_cielo`, `filtro_pixel`, `ancho_filtro`, `detalle`, `tope` and `causticas`. Set `limpiar: false` or `exacto: true` to bypass the CPU bilateral filter. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each leaf. Packing adds memory and can cost more than it saves on small scenes.
 
-For animated shots, pass `--cpu frame output.png [width] [shutter steps] [samples per step]` to either film. Defaults are 320, 1 and 2. These use four workers, SIMD and the film aspect ratio. Each step calls the original pose function and rebuilds the BVH. `motor.cpu.animado` uses `fps`, `obturador`, `trozos` and `semilla_fija`, accumulating linear light before grading.
+For animated shots, pass `--cpu frame output.png [width] [shutter steps] [samples per step] [neighbors] [adaptive limit] [oidn]` to the Fair or Candle. Defaults are 320, 1, 2, 0 and 1. These use four workers, SIMD and the film aspect ratio. Each step calls the original pose function and rebuilds the BVH. `motor.cpu.animado` uses `fps`, `obturador`, `trozos` and `semilla_fija`, accumulating linear light before grading.
 
 ```sh
 blood build cortos.feria.main --release -o salida/feria
@@ -214,14 +214,36 @@ salida/feria --cpu 95 salida/fur.png 120 1 2
 salida/vela --cpu 130 salida/candle.png 120 2 2
 ```
 
+Append `oidn` after all numeric and mode arguments for guided CPU denoising. For example, `salida/prueba --cpu salida/clean.png 320 8 4 simd oidn`. Install Open Image Denoise and put its libraries on the loader path (`LD_LIBRARY_PATH` on Linux). The explicit option fails if the library is missing. The default bilateral filter needs no external library.
+
+With at least eight shutter steps, `reparto` (1–16) allocates additional samples to noisy 2×2 blocks using variance from previous steps. `cristal` can increase sampling behind glass. Set `estabiliza` (0–4) for neighboring frames and `Opciones.ultimo` to the last valid frame of the film. Neighbors are retraced for every output frame. `causticas` sets the number of photons per step for solid glass, disabled by default and in exact mode.
+
+For the Fair and Candle, use `abierta WIDTH --cpu` for a persistent JSON session. With the binaries above:
+
+```sh
+node herramientas/retina.mjs open vela width=96 exe=salida/vela --cpu
+node herramientas/retina.mjs render frame=130 out=salida/live.png
+node herramientas/retina.mjs close
+python3 benchmark/cpu_sesion.py
+```
+
+Build other programs with the same `blood build cortos.NAME.main --release -o salida/NAME` command. Prepend `--cpu` to the usual batch arguments for Camaleon and the noise suite. The hair and texture demos write to their usual PNG paths.
+
+```sh
+salida/ruidos --cpu ventana 0-1 96 1 2 salida/ventana
+salida/pelo --cpu 0 64 1 1
+salida/texturas --cpu 0 2 64
+```
+
 | Area | CPU implementation | Differences from GPU |
 |---|---|---|
-| Geometry | Smooth normals, UVs, morphs, skinning, six-sided strand tubes | No swept spheres. Dense fur and repeated instances can use substantial memory. |
-| Materials | Bilinear color, emission, normal and metal/roughness maps, alpha, vertex colors, wood, checker, eye and other patterns, rough reflections, refraction, thin sheets and coat | No mip selection or high-precision texture levels. Approximate lobes and patterns. Missing full skin, cloth and fiber scattering. |
-| Lighting | All five lamp shapes, mesh emission, shadows, sky, stars, HDR panorama, fog and stochastic smoke | No specular lamp intersections, environment importance sampling, photon cache or direct volume lighting. Interiors and smoke can look darker and noisier. |
-| Output | Depth of field, shutter sampling, two-scale bilateral filtering, bloom, AgX, vignette and grain | No OIDN guides, temporal stabilization, adaptive sampling or live editing. |
+| Geometry | Smooth normals, UVs, morphs, skinning, tapered six-sided strand tubes | No swept spheres. Dense fur and repeated instances can use substantial memory. |
+| Materials | Trilinear mipmaps, 16-bit and float originals, alpha, normal maps, rough reflections, refraction, thin sheets, coat, skin random walk, cloth sheen and fiber scattering | Approximate texture footprints, lobes and procedural patterns. Direct cloth and fiber lighting uses a cosine approximation. |
+| Lighting | Five lamp shapes, specular lamp hits, mesh emission, shadows, HDR panorama importance sampling, fog, smoke scattering and solid-glass photon mapping | Different photon placement and gathering. No subsurface photon gathering, learned path guiding or shared indirect radiance cache. |
+| Sampling and output | Scrambled Sobol pixel and lens samples, adaptive sampling, shutter averaging, guided OIDN or bilateral filtering, bloom, AgX, vignette and grain | Different random streams after camera sampling. Camera reprojection uses surface guides before filtering, without per-object motion vectors or a second temporal pass. |
+| Live sessions | List, inspect, edit, undo, render, crop and measure strips in the Fair and Candle | Full-frame retracing. No raw archive, incremental patches or history comparisons. Object crops use the last pose. |
 
-Other film entry points still use the GPU. Unsupported material properties may fall back to base values. CPU and Vulkan images have not been validated against each other.
+CPU and Vulkan image quality and temporal stability have not been validated against each other. Unsupported settings, including `cache`, `guia`, `ruleta`, `previos` and `entrelazar`, have no effect on CPU.
 
 `benchmark/cpu.py` checks identical PNG bytes across both kernels and worker counts for each scene. It reports the median of five runs after one warm-up per configuration. Timing includes BVH construction, tracing and conversion to RGBA8, excluding scene loading, PNG compression and disk I/O.
 

@@ -443,9 +443,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     }
     e.cielo = cielo()
     pose(0.0, r, mut e)
-    if args.len() > 0 && args[0] == "--cpu" {
+    if abierta && args.len() > 1 && args[args.len()-1] == "--cpu" {
+        if a.ancho < 6 || a.ancho > 8192 { return 2 }
         provide { std.tasks.PoolTasks } {
-            return motor.cpu.corto(mut e, args, FOTOGRAMAS.to_u64() - 1, { s, mut x => pose(s, r, mut x) })?
+            motor.atiende_cpu(mut e, motor.Ajustes { archivar: false, trozos: 1, muestras: 2, estabiliza: 0, cristal: 1, ..a }, FOTOGRAMAS-1, { s, mut x => pose(s, r, mut x) })?
+        }
+        return 0
+    }
+    if args.len() > 0 && args[0] == "--cpu" {
+        provide { std.Unsafe, std.tasks.PoolTasks } {
+            provide { motor.nativo.Win, motor.nativo.Llama } {
+                return motor.cpu.corto(mut e, args, FOTOGRAMAS.to_u64() - 1, { s, mut x => pose(s, r, mut x) })?
+            }
         }
     }
     if !abierta { std.sys.Fs.make_dir_all(carpeta)? }

@@ -59,7 +59,7 @@ priv fn salida_srgb(c: f32) -> f32 {
 }
 
 @overflow(wrap)
-priv fn mezcla_grano(a: u32, b: u32) -> u32 {
+fn mezcla_grano(a: u32, b: u32) -> u32 {
     mezcla_cielo(a ^ (b * 0x9e3779b9 + 0x7f4a7c15 + (a << 6) + (a >> 2)))
 }
 

@@ -32,7 +32,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     provide { std.Unsafe, std.tasks.PoolTasks } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--cpu" {
-            return motor.cpu.archivo(e, args.view_of()[1..args.len()])?
+            provide { motor.nativo.Win, motor.nativo.Llama } {
+                return motor.cpu.archivo(e, args.view_of()[1..args.len()])?
+            }
         }
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {

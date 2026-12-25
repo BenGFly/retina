@@ -1,0 +1,72 @@
+// Equivalente de reparte.comp. La varianza se calcula con el promedio de
+// la primera ronda del instante, antes de sumar las muestras adicionales.
+namespace motor.cpu
+
+priv fn brillo_reparto(c: math.Vec3, blanco: f32) -> f32 {
+    let l = motor.luminancia(c)
+    l / (l + blanco)
+}
+
+priv fn cuadrado_reparto(x: f32) -> f32 { x * x }
+
+fn reparte(a: motor.Ajustes, k: u32, blanco: f32, color: Vec<math.Vec3>, guias: Vec<Guia>,
+    mut varianza: Vec<f32>, mut veces: Vec<u32>) {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    let tope = std.num.clamp(a.reparto, 1u32, 16u32)
+    let umbral = std.num.max(1.0e-8, a.trozos.to_f32() * a.fallo * a.fallo)
+    for fila in 0..((h + 1) / 2) {
+        for columna in 0..((w + 1) / 2) {
+            let x = columna * 2
+            let y = fila * 2
+            let x1 = std.num.min(x + 1, w - 1)
+            let y1 = std.num.min(y + 1, h - 1)
+            let i = y * w + x
+            let j = y * w + x1
+            let m = y1 * w + x
+            let n = y1 * w + x1
+            let p = brillo_reparto(color[i], blanco)
+            let q = brillo_reparto(color[j], blanco)
+            let r = brillo_reparto(color[m], blanco)
+            let s = brillo_reparto(color[n], blanco)
+            let mu = (p + q + r + s) * 0.25
+            let v = (cuadrado_reparto(p - mu) + cuadrado_reparto(q - mu)
+                + cuadrado_reparto(r - mu) + cuadrado_reparto(s - mu)) * 0.25
+            // Solo se guarda el dato del primer píxel. El signo conserva la
+            // marca de vidrio incluso en un bloque uniforme (−0.0).
+            let anterior = varianza[i].abs()
+            let media = if k == 0 { v } else { anterior + (v - anterior) / (k.to_f32() + 1.0) }
+            let vidrio = a.cristal > 1 && (if k == 0 {
+                guias[i].vidrio || guias[j].vidrio || guias[m].vidrio || guias[n].vidrio
+            } else { (std.f32.to_bits(varianza[i]) & 0x80000000) != 0 })
+            let marca = if vidrio { 0x80000000u32 } else { 0u32 }
+            varianza[i] = std.f32.from_bits(std.f32.to_bits(media) | marca)
+            let cuenta = std.num.min(tope - 1, (media / umbral).to_u32_sat()) + 1
+            if vidrio { cuenta = std.num.max(cuenta, std.num.min(a.cristal, 16)) }
+            veces[i] = cuenta
+            veces[j] = cuenta
+            veces[m] = cuenta
+            veces[n] = cuenta
+        }
+    }
+}
+
+test "CPU: reparto conserva el cristal inicial en un borde impar y promedia la varianza" {
+    let a = motor.Ajustes { ancho: 3, alto: 3, reparto: 8, cristal: 5, trozos: 4, fallo: 0.0625 }
+    let color = Vec.filled(9, math.Vec3.ZERO)
+    let guias = Vec.filled(9, Guia {})
+    let varianza = Vec.filled(9, 0.0f32)
+    let veces = Vec.filled(9, 1u32)
+    color[1] = math.Vec3.splat(1.0)
+    color[4] = math.Vec3.splat(1.0)
+    guias[8].vidrio = true
+    reparte(a, 0, 1.0, color, guias, mut varianza, mut veces)
+    assert veces[0] == 5 && veces[1] == 5 && veces[3] == 5 && veces[4] == 5
+    assert veces[2] == 1 && veces[5] == 1 && veces[6] == 1 && veces[7] == 1 && veces[8] == 5
+    guias[8].vidrio = false
+    guias[5].vidrio = true
+    color[1] = math.Vec3.ZERO
+    color[4] = math.Vec3.ZERO
+    reparte(a, 1, 1.0, color, guias, mut varianza, mut veces)
+    assert veces[0] == 3 && veces[4] == 3 && veces[5] == 1 && veces[8] == 5
+}

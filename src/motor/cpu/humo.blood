@@ -78,20 +78,60 @@ priv fn tramo_humo(o: f32, d: f32, bajo: f32, alto: f32, mut inicio: f32, mut fi
     inicio < fin
 }
 
+priv fn intervalo_humo(h: motor.Humo, r: Rayo, t: f32) -> (f32, f32) {
+    let m = h.medio
+    if h.densidad <= 0.0 || m.x <= 0.0 || m.y <= 0.0 || m.z <= 0.0 { return (0.0, 0.0) }
+    let o = r.o.sub(h.centro)
+    let a = 0.0f32
+    let b = t
+    let techo = if h.forma == .Anillo { std.num.min(m.y, 3.7 * h.alto - m.y) } else { m.y }
+    if !tramo_humo(o.x, r.d.x, -m.x, m.x, mut a, mut b) { return (0.0, 0.0) }
+    if !tramo_humo(o.y, r.d.y, -m.y, techo, mut a, mut b) { return (0.0, 0.0) }
+    if !tramo_humo(o.z, r.d.z, -m.z, m.z, mut a, mut b) { return (0.0, 0.0) }
+    (a, b)
+}
+
+// Transmitancia exacta en las cajas uniformes. En las demás se estima con
+// seguimiento de cocientes: cada punto multiplica por 1 - densidad / máximo.
+fn cruza_humo(e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> f32 {
+    let paso = 1.0f32
+    for h in e.humos {
+        let (a, b) = intervalo_humo(h, r, fin)
+        if a >= b { continue }
+        if h.forma == .Caja && h.escala <= 0.0 {
+            paso = paso * std.f32.exp(-h.densidad * (b - a))
+            continue
+        }
+        let o = r.o.sub(h.centro)
+        for _ in 0..4096 {
+            a -= std.f32.log1p(-azar(mut s)) / h.densidad
+            if a >= b { break }
+            let x = o.add(r.d.scale(a))
+            let c = contorno(h, x)
+            if c > 0.0 { paso = paso * (1.0 - c * remolinos(h, x)) }
+            if paso <= 0.0 { return 0.0 }
+            if paso < 0.05 {
+                if azar(mut s) < 0.5 { return 0.0 }
+                paso = paso * 2.0
+            }
+        }
+    }
+    paso
+}
+
 fn humo(e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> (f32, math.Vec3, math.Vec3) {
+    let (t, c, d, _) = humo_fase(e, r, fin, mut s)
+    (t, c, d)
+}
+
+fn humo_fase(e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> (f32, math.Vec3, math.Vec3, f32) {
     let t = fin
     let color = math.Vec3.ZERO
     let g = 0.0f32
     for h in e.humos {
-        let m = h.medio
-        if h.densidad <= 0.0 || m.x <= 0.0 || m.y <= 0.0 || m.z <= 0.0 { continue }
+        let (a, b) = intervalo_humo(h, r, t)
+        if a >= b { continue }
         let o = r.o.sub(h.centro)
-        let a = 0.0f32
-        let b = t
-        let techo = if h.forma == .Anillo { std.num.min(m.y, 3.7 * h.alto - m.y) } else { m.y }
-        if !tramo_humo(o.x, r.d.x, -m.x, m.x, mut a, mut b) { continue }
-        if !tramo_humo(o.y, r.d.y, -m.y, techo, mut a, mut b) { continue }
-        if !tramo_humo(o.z, r.d.z, -m.z, m.z, mut a, mut b) { continue }
         for _ in 0..4096 {
             a -= std.f32.log1p(-azar(mut s)) / h.densidad
             if a >= b { break }
@@ -106,7 +146,7 @@ fn humo(e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> (f32, math.Vec3, math
             }
         }
     }
-    if t >= fin { return (fin, color, r.d) }
+    if t >= fin { return (fin, color, r.d, g) }
     // Muestreo de la fase de Henyey y Greenstein.
     let u = azar(mut s)
     let k = (1.0 - g * g) / (1.0 - g + 2.0 * g * u)
@@ -115,5 +155,5 @@ fn humo(e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> (f32, math.Vec3, math
     let ang = 6.283185307 * azar(mut s)
     let lado = motor.lado_camara(r.d)
     let d = r.d.scale(c).add(lado.scale(radio * std.f32.cos(ang))).add(r.d.cross(lado).scale(radio * std.f32.sin(ang)))
-    (t, color, d)
+    (t, color, d, g)
 }

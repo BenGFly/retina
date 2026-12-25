@@ -2,19 +2,22 @@ namespace motor.cpu
 
 /// Argumentos tras --cpu. El tiempo incluye preparar la escena y revelar, sin PNG ni disco.
 pub fn archivo(e: motor.Escena, args: [str]) -> u8
-needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, image.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, image.Error } {
     let w = if args.len() > 1 { std.num.parse_u32(args[1]) ?? 0 } else { 320u32 }
     let m = if args.len() > 2 { std.num.parse_u32(args[2]) ?? 0 } else { 8u32 }
     let h = if args.len() > 3 { std.num.parse_u64(args[3]) ?? 0 } else { 4u64 }
     let vectorial = args.len() < 5 || args[4] == "simd"
-    if args.len() == 0 || args.len() > 5 || w < 2 || w > 8192 || m == 0 || h == 0 || h > 64 || (!vectorial && args[4] != "scalar") {
-        std.sys.Stdio.eprintln("Uso: --cpu imagen.png [ancho 2..8192] [muestras] [hilos 1..64] [simd|scalar]")
+    let oidn = args.len() == 6 && args[5] == "oidn"
+    if args.len() == 0 || (args.len() > 5 && !oidn) || w < 2 || w > 8192 || m == 0 || h == 0 || h > 64 || (!vectorial && args[4] != "scalar") {
+        std.sys.Stdio.eprintln("Uso: --cpu imagen.png [ancho 2..8192] [muestras] [hilos 1..64] [simd|scalar] [oidn]")
         return 2
     }
     let a = motor.Ajustes { ancho: w, alto: w * 9 / 16, muestras: m, rebotes: 5 }
     let hilos = std.num.min(h, a.alto.to_u64())
     let inicio = std.perf.now_ns()
-    let rgb = fotograma(e, a, Opciones { hilos, vectorial })
+    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn)
+    if oidn && !limpia_plano(mut plano, a) { return 1 }
+    let rgb = termina(plano.color, e.revelado, a, oidn)
     let us = (std.perf.now_ns() - inicio) / 1000
     std.sys.Fs.write(args[0], motor.png.codifica_rgb(w, a.alto, rgb.view_of())?)?
     std.sys.Stdio.write_out("CPU ${w}x${a.alto}, $m muestras, $hilos hilos, SIMD=$vectorial, $us us\n")?
@@ -23,20 +26,41 @@ needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, im
 
 /// Un fotograma de un corto con su obturador y su relación de aspecto.
 pub fn corto(mut e: motor.Escena, args: Vec<str>, ultimo: u64, pose: (f32, mut motor.Escena) -> ()) -> u8
-needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, image.Error } {
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError, image.Error } {
     let f = if args.len() > 1 { std.num.parse_u64(args[1]) ?? (ultimo + 1) } else { ultimo + 1 }
     let ancho = if args.len() > 3 { std.num.parse_u32(args[3]) ?? 0 } else { 320u32 }
     let trozos = if args.len() > 4 { std.num.parse_u32(args[4]) ?? 0 } else { 1u32 }
     let muestras = if args.len() > 5 { std.num.parse_u32(args[5]) ?? 0 } else { 2u32 }
-    if args.len() < 3 || args.len() > 6 || f > ultimo || ancho < 6 || ancho > 8192 || trozos == 0 || muestras == 0 {
-        std.sys.Stdio.eprintln("Uso: --cpu fotograma imagen.png [ancho] [instantes] [muestras]")
+    let vecinos = if args.len() > 6 { std.num.parse_u32(args[6]) ?? 5 } else { 0u32 }
+    let reparto = if args.len() > 7 { std.num.parse_u32(args[7]) ?? 0 } else { 1u32 }
+    let oidn = args.len() == 9 && args[8] == "oidn"
+    if args.len() < 3 || (args.len() > 8 && !oidn) || vecinos > 4 || reparto < 1 || reparto > 16 || f > ultimo || ancho < 6 || ancho > 8192 || trozos == 0 || muestras == 0 {
+        std.sys.Stdio.eprintln("Uso: --cpu fotograma imagen.png [ancho] [instantes] [muestras] [vecinos 0..4] [reparto 1..16] [oidn]")
         return 2
     }
-    let a = motor.Ajustes { ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos, muestras }
+    let a = motor.Ajustes { ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, trozos, muestras, estabiliza: vecinos, reparto }
     let inicio = std.perf.now_ns()
-    let rgba = animado(mut e, a, Opciones {}, f.to_u32(), pose)
+    let plano = secuencia(mut e, a, Opciones { ultimo: ultimo.to_u32() }, f.to_u32(), oidn, pose)
+    if oidn && !limpia_plano(mut plano, a) { return 1 }
+    let rgba = termina(plano.color, e.revelado, motor.Ajustes { semilla: f.to_u32(), ..a }, oidn)
     let ms = (std.perf.now_ns() - inicio) / 1000000
     std.sys.Fs.write(args[2], motor.png.codifica_rgb(a.ancho, a.alto, rgba.view_of())?)?
     std.sys.Stdio.write_out("CPU $f ${ancho}x${a.alto}, $ms ms\n")?
     0
+}
+
+fn limpia_plano(mut plano: Plano, a: motor.Ajustes) -> bool
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio } {
+    let albedo: Vec<math.Vec3> = []
+    let normal: Vec<math.Vec3> = []
+    for g in plano.guias {
+        albedo.push(g.albedo.clamp(math.Vec3.ZERO, math.Vec3.splat(1.0)))
+        normal.push(g.normal.normalize_or_zero())
+    }
+    try {
+        limpia_cpu(mut plano.color, albedo, normal, a.ancho, a.alto)?
+        true
+    } catch {
+        motor.gpu.Error { donde, codigo } => { std.sys.Stdio.eprintln("$donde ($codigo)"); false }
+    }
 }

@@ -75,11 +75,3 @@ fn convierte(plano: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes) -> Vec<
     }
     salida
 }
-
-fn termina(plano: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes) -> Vec<u8> {
-    if !a.limpiar || a.exacto { return convierte(plano, v, a) }
-    let w = a.ancho.to_u64()
-    let h = a.alto.to_u64()
-    let fino = filtra(plano, w, h, 1, a.muestras)
-    convierte(filtra(fino, w, h, 2, a.muestras), v, a)
-}

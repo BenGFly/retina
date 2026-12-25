@@ -1,0 +1,109 @@
+// La reducción y el estabilizador trabajan sobre radiancia, antes del revelado.
+namespace motor.cpu
+
+fn amplia(a: motor.Ajustes) -> motor.Ajustes {
+    let d = std.num.clamp(a.detalle, 1u32, 4u32)
+    motor.Ajustes { ancho: a.ancho*d, alto: a.alto*d, detalle: d, ..a }
+}
+
+fn termina(plano: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes, limpio: bool) -> Vec<u8> {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    if !limpio && a.limpiar && !a.exacto {
+        let fino = filtra(plano, w, h, 1, a.muestras)
+        return reduce_cpu(filtra(fino, w, h, 2, a.muestras), v, a)
+    }
+    reduce_cpu(plano, v, a)
+}
+
+fn reduce_cpu(color: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes) -> Vec<u8> {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    if a.detalle <= 1 { return convierte(color, v, a) }
+    let d = a.detalle.to_u64()
+    let bajo: Vec<math.Vec3> = Vec.with_capacity(w*h/(d*d))
+    for j in 0..(h/d) {
+        for i in 0..(w/d) {
+            let suma = math.Vec3.ZERO
+            for y in 0..d {
+                let k = (j*d+y)*w+i*d
+                for x in 0..d { suma = suma.add(color[k+x]) }
+            }
+            bajo.push(suma.scale(1.0 / (d*d).to_f32()))
+        }
+    }
+    convierte(bajo, v, motor.Ajustes { ancho: a.ancho/a.detalle, alto: a.alto/a.detalle, detalle: 1, ..a })
+}
+
+/// Una pose, con la misma salida RGBA8 que Render.
+pub fn fotograma(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<u8> needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 { return [] }
+    let alta = amplia(a)
+    let plano = lineal(e, alta, opciones, [], false)
+    termina(plano.color, e.revelado, alta, false)
+}
+
+fn instante_cpu(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, guardar: bool,
+    pose: (f32, mut motor.Escena) -> ()) -> Plano needs { std.tasks.Tasks } {
+    let tam = a.ancho.to_u64() * a.alto.to_u64()
+    let suma = Plano { color: Vec.filled(tam, math.Vec3.ZERO) }
+    let adapta = !a.exacto && ((a.trozos >= 8 && a.reparto > 1) || a.cristal > 1)
+    let veces: Vec<u32> = if adapta { Vec.filled(tam, 1u32) } else { [] }
+    let varianza: Vec<f32> = if adapta { Vec.filled(tam, 0.0f32) } else { [] }
+    let q = 1.0 / a.trozos.to_f32()
+    if guardar { suma.guias = Vec.filled(tam, Guia {}) }
+    for k in 0..a.trozos {
+        let t = (n.to_f32() + (k.to_f32() + 0.5) / a.trozos.to_f32() * a.obturador) / a.fps
+        pose(t, mut e)
+        let semilla = a.semilla ^ k.wrapping_mul(0x85ebca6b) ^ (if a.semilla_fija { 0u32 } else { n.wrapping_mul(0xc2b2ae35) })
+        let plano = lineal(e, motor.Ajustes { semilla, ..a }, opciones, veces, guardar || adapta)
+        if adapta && k+1 < a.trozos {
+            let blanco = 0.18 / std.num.max(e.revelado.exposicion, 0.0001)
+            reparte(a, k, blanco, plano.primera, plano.guias, mut varianza, mut veces)
+        }
+        for i in 0..tam {
+            suma.color[i] = suma.color[i].add(plano.color[i].scale(q))
+            if guardar {
+                let g = plano.guias[i]
+                let prev = suma.guias[i]
+                suma.guias[i] = Guia { p: g.p, vidrio: g.vidrio || prev.vidrio,
+                    normal: prev.normal.add(g.normal.scale(q)), albedo: prev.albedo.add(g.albedo.scale(q)) }
+            }
+        }
+    }
+    suma
+}
+
+fn secuencia(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, oidn: bool,
+    pose: (f32, mut motor.Escena) -> ()) -> Plano needs { std.tasks.Tasks } {
+    let radio = if a.limpiar { std.num.min(4u32, a.estabiliza) } else { 0u32 }
+    let actual = instante_cpu(mut e, a, opciones, n, oidn || radio > 0, pose)
+    if radio == 0 { return actual }
+    let c = e.camara
+    let suma: Vec<math.Vec3> = Vec.filled(actual.color.len(), math.Vec3.ZERO)
+    let cuenta = 0u32
+    for d in 1..(radio+1) {
+        for antes in [true, false] {
+            if antes && d > n { continue }
+            if !antes && n.to_u64()+d.to_u64() > opciones.ultimo.to_u64() { continue }
+            let vecino = instante_cpu(mut e, a, opciones, if antes { n-d } else { n+d }, true, pose)
+            if c.toma != e.camara.toma { continue }
+            let mezcla = estabilizado(actual.color, actual.guias, c, vecino.color, vecino.guias, e.camara, a, d)
+            for i in 0..suma.len() { suma[i] = suma[i].add(mezcla[i]) }
+            cuenta += 1
+        }
+    }
+    if cuenta > 0 {
+        for i in 0..suma.len() { actual.color[i] = suma[i].scale(1.0 / cuenta.to_f32()) }
+    }
+    pose((n.to_f32() + (a.trozos.to_f32()-0.5)/a.trozos.to_f32()*a.obturador)/a.fps, mut e)
+    actual
+}
+
+pub fn animado(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, pose: (f32, mut motor.Escena) -> ()) -> Vec<u8>
+needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 || a.trozos == 0 || a.fps <= 0.0 || n > opciones.ultimo { return [] }
+    let alta = amplia(a)
+    let plano = secuencia(mut e, alta, opciones, n, false, pose)
+    termina(plano.color, e.revelado, motor.Ajustes { semilla: n, ..alta }, false)
+}

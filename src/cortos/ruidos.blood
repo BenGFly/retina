@@ -75,6 +75,8 @@ priv fn numero(args: [str], i: u64, defecto: u64) -> u64 {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     let t0 = std.perf.now_ns()
     let args = std.os.args()
+    let cpu = args.len() > 0 && args[0] == "--cpu"
+    if cpu { args = [args[i].clone() for i in 1..args.len()] }
     if args.len() > 0 && args[0] == "lista" {
         for nombre in ESCENAS { std.sys.Stdio.write_out("{\"escena\":\"$nombre\",\"fotogramas\":7,\"version\":$VERSION}\n")? }
         return 0
@@ -125,6 +127,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     std.sys.Fs.make_dir_all(carpeta)?
     let montaje = (std.perf.now_ns() - t0) / 1000000
     provide { std.Unsafe, std.tasks.PoolTasks } {
+        if cpu {
+            for n in fotos {
+                let inicio = std.perf.now_ns()
+                let rgba = motor.cpu.animado(mut e, a, motor.cpu.Opciones { ultimo: 6 }, n, { s, mut x => pose(nombre, p, s, mut x) })
+                let hecho = std.perf.now_ns()
+                std.sys.Fs.write("$carpeta/${10000 + n}.png", motor.png.codifica_rgb(a.ancho, a.alto, rgba.view_of())?)?
+                let png = (std.perf.now_ns() - hecho).to_f32() / 1000000.0
+                let todo = (hecho - inicio).to_f32() / 1000000.0
+                std.sys.Stdio.write_out("{\"version\":$VERSION,\"escena\":\"$nombre\",\"n\":$n,\"camino\":\"CPU\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":$instantes,\"muestras\":$muestras,\"semilla\":$semilla,\"todo\":$todo,\"png\":$png}\n")?
+            }
+            return 0
+        }
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?

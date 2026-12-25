@@ -30,6 +30,9 @@ struct Nodo {
 struct Emisor { cara: u64, acumulada: f32 }
 
 struct Arbol {
+    fotones: MapaFotones = MapaFotones {}
+    mapas: MapasCPU = MapasCPU {}
+    tabla: Vec<u32> = []
     atributos: Vec<Atributos> = []
     emisores: Vec<Emisor> = []
     area: f32 = 0.0
@@ -40,6 +43,8 @@ struct Arbol {
 
 fn prepara(e: motor.Escena, vectorial: bool) -> Arbol needs { std.tasks.Tasks } {
     let b = Arbol {}
+    b.mapas = piramides_cpu(e)
+    if e.panorama.pixeles.len() == e.panorama.ancho.to_u64() * e.panorama.alto.to_u64() { b.tabla = motor.tabla_del_cielo(e.panorama) }
     for o in e.objetos {
         if !o.visible { continue }
         agrega_malla(mut b, e.mallas[o.malla], o)

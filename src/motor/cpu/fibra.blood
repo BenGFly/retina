@@ -1,0 +1,83 @@
+// Chiang et al. (2016), como en materiales/pelo.glsl. Se elige una de
+// las cuatro rutas por luminancia y se compensa por su probabilidad.
+namespace motor.cpu
+
+priv fn coseno_fibra(seno: f32) -> f32 {
+    std.f32.sqrt(std.num.max(0.0, 1.0 - seno * seno))
+}
+
+priv fn fresnel_fibra(c: f32, eta: f32) -> f32 {
+    let ct = coseno_fibra(coseno_fibra(c) / eta)
+    let s = (c - eta * ct) / (c + eta * ct)
+    let p = (eta * c - ct) / (eta * c + ct)
+    0.5 * (s * s + p * p)
+}
+
+fn sigue_fibra(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, p: math.Vec3,
+    g: math.Vec3, n: math.Vec3, d: math.Vec3, mut s: u32) -> (math.Vec3, math.Vec3, math.Vec3, math.Vec3) {
+    // En los laterales del tubo, una arista enlaza dos anillos por el mismo índice.
+    let a = b.atributos[t.ia].datos
+    let x = b.atributos[t.ib].datos
+    let y = b.atributos[t.ic].datos
+    let eje = if x.y == a.y { t.v } else { t.u }
+    if a.y == y.y { eje = t.normal }
+    eje = eje.try_normalize() ?? math.Vec3.Y
+    let z = eje.cross(d.neg()).try_normalize() ?? motor.lado_camara(eje)
+    let frente = z.cross(eje)
+    let so = std.f32.clamp(-d.dot(eje), -1.0, 1.0)
+    let co = coseno_fibra(so)
+    let h = std.f32.clamp(-n.dot(z), -0.99999, 0.99999)
+    let ct = std.num.max(0.0001, coseno_fibra(so / m.ior))
+    let st = std.f32.clamp(h * co / (m.ior * ct), -1.0, 1.0)
+    let f = fresnel_fibra(co * coseno_fibra(h), m.ior)
+    let raiz = (t.ia / 7).to_u32().wrapping_sub(a.y.abs().to_u32_sat())
+    let variacion = 1.0 + m.alcance.z * (2.0 * unidad_cielo(mezcla_cielo(raiz)) - 1.0)
+    let paso = perdida(m.base2, variacion * 2.0 * coseno_fibra(st) / ct)
+    let vuelta = paso.scale(f)
+    let tt = paso.scale((1.0 - f) * (1.0 - f))
+    let trt = tt.mul(vuelta)
+    let otras = trt.mul(vuelta).div(math.Vec3.splat(1.0).sub(vuelta).max(math.Vec3.splat(1.0e-7)))
+    let total = f + motor.luminancia(tt) + motor.luminancia(trt) + motor.luminancia(otras)
+    let u = azar(mut s) * total
+    let ruta = 0u32
+    let energia = math.Vec3.splat(f)
+    let giro = -2.0 * m.alcance.y
+    let v = m.rugosidad
+    if u >= f {
+        if u < f + motor.luminancia(tt) {
+            ruta = 1
+            energia = tt
+            giro = m.alcance.y
+            v *= 0.25
+        } else if u < f + motor.luminancia(tt) + motor.luminancia(trt) {
+            ruta = 2
+            energia = trt
+            giro = 4.0 * m.alcance.y
+            v *= 4.0
+        } else {
+            ruta = 3
+            energia = otras
+            giro = 0.0
+            v *= 4.0
+        }
+    }
+    let seno = std.f32.clamp(so * std.f32.cos(giro) + co * std.f32.sin(giro), -1.0, 1.0)
+    let minimo = std.f32.exp(-2.0 / v)
+    let q = minimo + (1.0 - minimo) * azar(mut s)
+    let c = std.f32.clamp(1.0 + v * std.f32.ln(std.num.max(1.0e-20, q)), -1.0, 1.0)
+    let si = -c * seno + coseno_fibra(c) * std.f32.cos(6.283185307 * azar(mut s)) * coseno_fibra(seno)
+    let ci = coseno_fibra(si)
+    let w = azar(mut s)
+    let borde = std.f32.exp(-3.14159265 / m.alcance.x)
+    let cola = borde / (1.0 + borde)
+    let r = std.f32.clamp(cola + (1.0 - 2.0 * cola) * w, 1.0e-7, 0.9999999)
+    let azimut = ruta.to_f32() * (3.14159265 + 2.0 * std.f32.asin(st)) - 2.0 * std.f32.asin(h)
+    let phi = if ruta == 3 { 6.283185307 * w } else { azimut + m.alcance.x * std.f32.ln(r / (1.0 - r)) }
+    let dir = eje.scale(si).add(frente.scale(ci * std.f32.cos(phi))).add(z.scale(ci * std.f32.sin(phi))).normalize_or_zero()
+    let factor = energia.scale(total / std.num.max(1.0e-20, motor.luminancia(energia)))
+    let o = p.add(g.scale(EPS))
+    let directa = ilumina(b, e, o, n, mut s).mul(m.base)
+    // TT ya incluye el cruce de la fibra. Salta la otra pared del tubo.
+    let salida = if dir.dot(g) < 0.0 { p.add(dir.scale(EPS + 2.0 * a.x.abs() / std.num.max(ci, 0.001))) } else { o }
+    (salida, dir, factor, directa)
+}

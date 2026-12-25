@@ -1,0 +1,29 @@
+namespace motor.cpu
+
+test "CPU: reproyección de cámara, cortes, oclusión y cambios bruscos de luz" {
+    let a = motor.Ajustes { ancho: 3, alto: 1 }
+    let c = motor.Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.Z.neg(), fov: 90.0 }
+    // Avanzar dos metros a la derecha lleva el punto central al primer
+    // píxel de la cámara vecina, a un metro de profundidad.
+    let cam = motor.Camara { ojo: math.Vec3.new(2.0, 0.0, 0.0), mira: math.Vec3.new(2.0, 0.0, -1.0), fov: 90.0 }
+    let punto = Guia { p: math.Vec3.Z.neg(), normal: math.Vec3.Z, albedo: math.Vec3.Y }
+    let guia: Vec<Guia> = [Guia {}, punto, Guia {}]
+    let otra: Vec<Guia> = [punto, Guia {}, Guia {}]
+    let actual: Vec<math.Vec3> = Vec.filled(3, math.Vec3.X)
+    let vecino: Vec<math.Vec3> = [math.Vec3.X.scale(1.1), math.Vec3.ZERO, math.Vec3.ZERO]
+    let uno = estabilizado(actual, guia, c, vecino, otra, cam, a, 1)
+    let dos = estabilizado(actual, guia, c, vecino, otra, cam, a, 2)
+    assert uno[1].x > dos[1].x && dos[1].x > 1.0 && uno[1].x <= 1.05
+    assert uno[0].x == 1.0 && uno[2].x == 1.0
+    cam.toma = 1
+    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    cam.toma = 0
+    otra[0].p = math.Vec3.Z.neg().scale(0.5)
+    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    otra[0] = punto
+    otra[0].vidrio = true
+    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+    otra[0] = punto
+    vecino[0] = math.Vec3.X.scale(12.0)
+    assert estabilizado(actual, guia, c, vecino, otra, cam, a, 1)[1].x == 1.0
+}

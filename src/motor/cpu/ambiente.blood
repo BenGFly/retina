@@ -1,0 +1,78 @@
+// Muestreo del panorama con la tabla compensada del motor. Las cuatro
+// primeras palabras son la cabecera; las demás contienen acumulados f32.
+namespace motor.cpu
+
+priv const PI_FOTO: f32 = 3.141592653589793
+
+priv fn probabilidad(t: Vec<u32>, i: u64) -> f32 {
+    std.f32.from_bits(t[i + 1]) - std.f32.from_bits(t[i])
+}
+
+// La última casilla cuyo acumulado no supera u. Las casillas de peso cero
+// no reciben muestras, ni siquiera si u coincide con su borde.
+priv fn elige_casilla(t: Vec<u32>, inicio: u64, n: u64, mut u: f32) -> u64 {
+    let a = 0u64
+    let b = n - 1
+    while a < b {
+        let m = (a + b + 1) / 2
+        if std.f32.from_bits(t[inicio + m]) <= u { a = m } else { b = m - 1 }
+    }
+    let i = inicio + a
+    u = std.num.clamp((u - std.f32.from_bits(t[i])) / std.num.max(probabilidad(t, i), 1.0e-12), 0.0, 0.99999994)
+    a
+}
+
+priv fn altura_foto(y: u64, h: u64) -> f32 {
+    std.f32.cos(PI_FOTO * y.to_f32() / h.to_f32())
+}
+
+priv fn densidad_casilla(t: Vec<u32>, x: u64, y: u64) -> f32 {
+    let w = t[0].to_u64()
+    let h = t[1].to_u64()
+    let fila = 5 + h + y * (w + 1)
+    let area = (2.0 * PI_FOTO / w.to_f32()) * (altura_foto(y, h) - altura_foto(y + 1, h))
+    if area <= 0.0 { return 0.0 }
+    probabilidad(t, 4 + y) * probabilidad(t, fila + x) / area
+}
+
+fn toma_foto(t: Vec<u32>, giro: f32, u: f32, v: f32) -> (math.Vec3, f32) {
+    let w = t[0].to_u64()
+    let h = t[1].to_u64()
+    let fx = u
+    let fy = v
+    let y = elige_casilla(t, 4, h, mut fy)
+    let x = elige_casilla(t, 5 + h + y * (w + 1), w, mut fx)
+    let a = ((x.to_f32() + fx) / w.to_f32() - 0.5 - giro) * 2.0 * PI_FOTO
+    // Uniforme en ángulo sólido dentro de la casilla, no en latitud.
+    let z = altura_foto(y, h) * (1.0 - fy) + altura_foto(y + 1, h) * fy
+    let r = std.f32.sqrt(std.num.max(0.0, 1.0 - z * z))
+    (math.Vec3.new(r * std.f32.sin(a), z, -r * std.f32.cos(a)), densidad_casilla(t, x, y))
+}
+
+fn densidad_foto(t: Vec<u32>, giro: f32, d: math.Vec3) -> f32 {
+    if t.len() == 0 { return 0.0 }
+    let u = std.f32.atan2(d.x, -d.z) / (2.0 * PI_FOTO) + 0.5 + giro
+    let v = std.f32.acos(std.num.clamp(d.y, -1.0, 1.0)) / PI_FOTO
+    let x = std.num.min(((u - std.f32.floor(u)) * t[0].to_f32()).to_u64(), t[0].to_u64() - 1)
+    let y = std.num.min((v * t[1].to_f32()).to_u64(), t[1].to_u64() - 1)
+    densidad_casilla(t, x, y)
+}
+
+// Heurística de potencia de trazador.comp y luz_directa.glsl. Al escapar
+// el rebote lleva ya el cociente entre la respuesta difusa y su densidad.
+fn peso_ambiente(b: Arbol, e: motor.Escena, d: math.Vec3, pb: f32) -> f32 {
+    if b.tabla.len() == 0 || pb <= 0.0 { return 1.0 }
+    let pl = densidad_foto(b.tabla, e.panorama.desplazamiento, d)
+    pb * pb / (pb * pb + pl * pl)
+}
+
+fn muestra_ambiente(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, mut s: u32) -> math.Vec3 {
+    if b.tabla.len() == 0 { return math.Vec3.ZERO }
+    let u = azar(mut s)
+    let v = azar(mut s)
+    let (d, pl) = toma_foto(b.tabla, e.panorama.desplazamiento, u, v)
+    let pb = n.dot(d) / PI_FOTO
+    if pl <= 0.0 || pb <= 0.0 { return math.Vec3.ZERO }
+    let l = ambiente(e, d).scale(pl / (pl * pl + pb * pb))
+    ilumina_muestra(b, e, o, n, 2.0, d, l, 1.0e6, mut s)
+}

@@ -24,3 +24,27 @@ test "CPU: humo homogéneo, profundidad óptica y rebote normalizado" {
     h.ancho = 0.1
     assert contorno(h, math.Vec3.new(0.5, -1.0, 0.0)) == 1.0
 }
+
+test "CPU: fase de la mota, transmitancia de cajas solapadas y sombra sobre el humo" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let o = math.Vec3.ZERO
+        let d = math.Vec3.Y
+        let s = 1729u32
+        e.lamparas.push(motor.Lampara { tipo: .Punto, posicion: d.scale(2.0), luz: math.Vec3.X.scale(16.0 * 3.14159265) })
+        let b = prepara(e, true)
+        assert (luz_humo(b, e, o, d, 0.0, mut s).x - 1.0).abs() < 0.00001
+        assert (luz_humo(b, e, o, d, 0.5, mut s).x - 6.0).abs() < 0.00001
+        assert luz_humo(b, e, o, d.neg(), 0.5, mut s).x < 0.25
+        let caja = motor.Humo { centro: o, medio: math.Vec3.splat(1.0), densidad: 0.5, color: d }
+        e.humos = [caja, caja]
+        let esperado = std.f32.exp(-1.0)
+        assert (luz_humo(b, e, o, d, 0.0, mut s).x - esperado).abs() < 0.00001
+        assert (lamparas(b, e, o, d, mut s).x - 4.0 * esperado).abs() < 0.00001
+        let m = e.malla(motor.formas.suelo(2.0, 2.0))
+        let gris = e.material(motor.Material {})
+        let _ = e.objeto(m, gris, math.Transform.from_translation(d))
+        let tapado = prepara(e, true)
+        assert luz_humo(tapado, e, o, d, 0.0, mut s).x == 0.0
+    }
+}

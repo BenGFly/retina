@@ -128,3 +128,37 @@ test "CPU: dos láminas atenúan la sombra en orden de profundidad" {
         assert (c.x - 0.25).abs() < 0.0001
     }
 }
+
+test "CPU: detalle, filtro, reparto y vecinos mantienen el tamaño y la secuencia por píxel" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let a = motor.Ajustes { ancho: 9, alto: 5, muestras: 1, trozos: 8, detalle: 2, filtro_pixel: .Harris,
+            rebotes: 2, reparto: 3, fallo: 0.001, estabiliza: 1, fps: 1.0 }
+        let uno = animado(mut e, a, Opciones { hilos: 1, vectorial: false, ultimo: 1 }, 0, { t, mut x => {
+            x.camara.toma = t.to_u32()
+        } })
+        assert e.camara.toma == 0 && uno.len() == 180
+        let varios = animado(mut e, motor.Ajustes { estabiliza: 0, ..a }, Opciones {}, 0, { t, mut x => { x.camara.toma = t.to_u32() } })
+        for i in 0..uno.len() { assert uno[i] == varios[i] }
+    }
+}
+
+test "CPU: el tope solo recorta la luz indirecta fuera del modo exacto" {
+    let c = math.Vec3.splat(20.0)
+    let a = motor.Ajustes { tope: 5.0 }
+    assert recorta(c, a, 0).x == 20.0
+    assert (recorta(c, a, 1).x - 5.0).abs() < 0.001
+    assert recorta(c, motor.Ajustes { exacto: true, ..a }, 1).x == 20.0
+}
+
+test "CPU: cada factor de detalle reduce en luz lineal antes de revelar" {
+    let v = motor.Revelado { contraste: -1.0, grano: 0.0, vineta: 0.0, resplandor: 0.0 }
+    for d in 1..5u32 {
+        let a = amplia(motor.Ajustes { ancho: 1, alto: 1, detalle: d })
+        assert a.alto == d && a.ancho == d
+        let plano: Vec<math.Vec3> = Vec.filled((d*d).to_u64(), math.Vec3.ZERO)
+        plano[0] = math.Vec3.splat((d*d).to_f32()*0.5)
+        let rgba = reduce_cpu(plano, v, a)
+        assert rgba.len() == 4 && rgba[0] >= 186 && rgba[0] <= 189
+    }
+}

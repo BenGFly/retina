@@ -5,7 +5,7 @@ namespace motor.cpu
 priv fn fraccion(x: f32) -> f32 { x - std.f32.floor(x) }
 priv fn unidad(x: f32) -> f32 { std.num.max(0.0, std.num.min(x, 1.0)) }
 
-priv fn vecinos(x: f32, n: u64, borde: motor.Borde) -> (u64, u64, f32) {
+fn vecinos(x: f32, n: u64, borde: motor.Borde) -> (u64, u64, f32) {
     let t = match borde {
         .Repite => fraccion(x)
         .Sujeta => unidad(x)
@@ -22,7 +22,7 @@ priv fn desde_srgb(x: f32) -> f32 {
     if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
 }
 
-priv fn color_lineal(c: math.Vec3) -> math.Vec3 {
+fn color_lineal(c: math.Vec3) -> math.Vec3 {
     math.Vec3.new(desde_srgb(c.x), desde_srgb(c.y), desde_srgb(c.z))
 }
 
@@ -36,6 +36,9 @@ priv fn texel(f: image.Image, i: u64, t: motor.Textura, color: bool) -> math.Vec
 }
 
 fn mapa(e: motor.Escena, t: motor.Textura, uv: math.Vec2, color: bool) -> math.Vec4 {
+    if t.texeles == .AltaPrecision && t.imagen > 0 && t.imagen.to_u64() <= e.originales.len() {
+        return nivel_alta(e.originales[t.imagen.to_u64() - 1], t, uv)
+    }
     if t.imagen == 0 || t.imagen.to_u64() > e.imagenes.len() { return math.Vec4.splat(1.0) }
     let f = e.imagenes[t.imagen.to_u64() - 1]
     let w = f.w.to_u64()
@@ -52,8 +55,12 @@ fn mapa(e: motor.Escena, t: motor.Textura, uv: math.Vec2, color: bool) -> math.V
 }
 
 fn evalua(e: motor.Escena, m: motor.Material, uv: math.Vec2, p: math.Vec3) -> motor.Material {
+    evalua_nivel(MapasCPU {}, e, m, uv, p, math.Vec2.ZERO)
+}
+
+fn evalua_nivel(tabla: MapasCPU, e: motor.Escena, m: motor.Material, uv: math.Vec2, p: math.Vec3, huella: math.Vec2) -> motor.Material {
     let s = m
-    if m.pelo is .Some(pelo) { return motor.material_fibra(pelo) }
+    if m.pelo is .Some(pelo) { return motor.Material { pelo: m.pelo, ..motor.material_fibra(pelo) } }
     let pos = p.scale(m.escala)
     if m.patron == .Madera {
         let tabla = std.f32.floor(pos.z * 0.8)
@@ -77,17 +84,17 @@ fn evalua(e: motor.Escena, m: motor.Material, uv: math.Vec2, p: math.Vec3) -> mo
         if fraccion((q.x + q.y + q.z) * 0.5) != 0.0 { s.base = m.base2 }
     }
     if m.mapa_base.imagen != 0 {
-        let c = mapa(e, m.mapa_base, uv, true)
+        let c = mapa_nivel(tabla, e, m.mapa_base, uv, true, huella)
         s.base = s.base.mul(c.truncate())
         if m.usa_alfa() { s.opacidad *= c.w }
     }
     if m.mapa_metal_rugosidad.imagen != 0 {
-        let datos = mapa(e, m.mapa_metal_rugosidad, uv, false)
+        let datos = mapa_nivel(tabla, e, m.mapa_metal_rugosidad, uv, false, huella)
         s.rugosidad *= datos.y
         s.metal *= datos.z
     }
     if m.mapa_emision.imagen != 0 {
-        s.emision = m.emision.mul(mapa(e, m.mapa_emision, uv, true).truncate())
+        s.emision = m.emision.mul(mapa_nivel(tabla, e, m.mapa_emision, uv, true, huella).truncate())
     }
     s.opacidad = unidad(s.opacidad)
     if m.alfa == .Recorte && m.patron != .Vertices { s.opacidad = if s.opacidad < m.corte { 0.0 } else { 1.0 } }
@@ -152,6 +159,10 @@ priv fn vetas(p: math.Vec3) -> f32 {
 // El verde apunta hacia −V. El signo del determinante tiene en cuenta
 // tanto islas reflejadas como instancias con escala negativa.
 fn normal_mapa(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, uv: math.Vec2, n: math.Vec3) -> math.Vec3 {
+    normal_nivel(b, e, t, m, uv, n, math.Vec2.ZERO)
+}
+
+fn normal_nivel(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, uv: math.Vec2, n: math.Vec3, huella: math.Vec2) -> math.Vec3 {
     if m.mapa_normal.imagen == 0 || m.escala_normal == 0.0 { return n }
     let a = b.atributos[t.ia].uv
     let x = b.atributos[t.ib].uv.sub(a)
@@ -166,7 +177,7 @@ fn normal_mapa(b: Arbol, e: motor.Escena, t: Triangulo, m: motor.Material, uv: m
     tangente = tangente.normalize_or_zero()
     let bitangente = n.cross(tangente)
     if bitangente.dot(dv) > 0.0 { bitangente = bitangente.neg() }
-    let q = mapa(e, m.mapa_normal, uv, false).truncate().scale(2.0).sub(math.Vec3.splat(1.0))
+    let q = mapa_nivel(b.mapas, e, m.mapa_normal, uv, false, huella).truncate().scale(2.0).sub(math.Vec3.splat(1.0))
     let r = tangente.scale(q.x).add(bitangente.scale(q.y)).scale(m.escala_normal).add(n.scale(q.z))
     if r.length_sq() > 1.0e-20 { r.normalize_or_zero() } else { n }
 }
