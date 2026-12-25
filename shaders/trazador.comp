@@ -146,10 +146,10 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     // Las lámparas que cruza el rayo, antes de que el humo o la superficie de detrás cambien su fuerza
 #ifdef LUCES_BLENDER
     if (CON_LAMPARAS && (L_VISIBLES || !(recto && reb == 0u)) && caustica != 2u) {
-      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, L_VISIBLES && recto && reb == 0u, reb == 0u);
+      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, dot(o - ori, d), L_VISIBLES && recto && reb == 0u, reb == 0u);
 #else
     if (CON_LAMPARAS && !(recto && reb == 0u) && caustica != 2u) {
-      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, reb == 0u);
+      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, dot(o - ori, d), reb == 0u);
 #endif
       luz = recorta(luz, reb);
       L += luz;
