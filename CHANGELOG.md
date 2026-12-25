@@ -52,6 +52,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 - With `exacto: true`, rough plastic and glass follow Cycles more closely and small lamps cast exact shadows. `Render.nuevo` now defaults to zero neighbours before denoising in exact mode and one per side in normal mode. Explicit `previos` values still apply.
 - The engine is split into small modules, listed in [AGENTS.md](AGENTS.md).
 - The comparison with Cycles in the README measures both engines against the same reference. The first speed table did not, and is gone.
+- Compiling Retina now needs Blood 0.0.23. The version before, 0.0.19, has no download for Windows. The [README](README.md#run-it) lists every step on Windows, and LLVM and the Vulkan SDK can now be installed in the usual place instead of in `.tools`. Blood's `math` package rounds a few operations differently: in 2 of our 19 test scenes, some pixels change by 1 level out of 255.
 
 ### Fixed
 
