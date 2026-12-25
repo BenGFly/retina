@@ -267,7 +267,7 @@ priv fn ejes_de(c: Camara) -> (math.Vec3, math.Vec3) {
 priv fn camara_igual(a: Camara, b: Camara) -> bool {
     a.ojo.x == b.ojo.x && a.ojo.y == b.ojo.y && a.ojo.z == b.ojo.z
         && a.mira.x == b.mira.x && a.mira.y == b.mira.y && a.mira.z == b.mira.z
-        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco
+        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco && a.cerca == b.cerca
 }
 
 /// Donde estaría la cámara si pasara de largo por `c` viniendo de `d`: igual de lejos, al otro lado. Si es la misma, sale `c` tal cual.
@@ -478,7 +478,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
     }
     z.u64(dir_cam_mov)
-    z.u32(0)
+    z.f32(std.f32.max(c.cerca, 0.0))
     z.u32(partes - 1)
     assert z.uso == 336
     if r.a.causticas > 0 {

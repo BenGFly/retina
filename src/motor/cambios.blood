@@ -102,6 +102,7 @@ priv fn pon_camara(mut m: Camara, c: str, v: Valor) -> bool {
     if c == "fov" { m.fov = v.x; return true }
     if c == "lente" { m.lente = v.x; return true }
     if c == "foco" { m.foco = v.x; return true }
+    if c == "cerca" { m.cerca = v.x; return true }
     false
 }
 

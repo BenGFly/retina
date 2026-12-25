@@ -401,7 +401,7 @@ bool ve_cristal(uvec2 px) {
     vec2 f = vec2(px) + .5 + (i == 0 ? vec2(0.) : (i == 1 ? 2. : -2.) * vec2(cos(g), sin(g)));
     vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
     float a = 2. * PI * u.y, r = sqrt(u.x) * T_.lente; vec3 w = r * (cos(a) * T_.cam_x + sin(a) * T_.cam_y), d = (T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z) * T_.foco - w;
-    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, 0., normalize(d), 1e6); while (rayQueryProceedEXT(q)) {}
+    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, T_.cerca / max(dot(normalize(d), T_.cam_z), 1e-4), normalize(d), 1e6); while (rayQueryProceedEXT(q)) {}
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
     Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
     Mat m = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)] : I.material];
@@ -507,6 +507,8 @@ void main() {
       if (len > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * len; vec3 w = q * (cos(a) * cx + sin(a) * cy); o += w; dm = dm * foc - w; }
       dir = normalize(dm);
     }
+    // El plano cercano: el rayo sale de donde lo cruza. Va medido sobre el eje de la cámara, como en un visor.
+    if (T_.cerca > 0.) o += dir * (T_.cerca / max(dot(dir, T_.cam_z), 1e-4));
     g_subpixel = f - (vec2(px) + .5);
     // La ruleta y la guía aprenden por zonas. Cada muestra usa la suya o la de al lado, al azar según lo cerca que esté: con un borde
     // seco el ruido cambia de golpe entre una zona y otra, y el limpiador deja cuadrados.
