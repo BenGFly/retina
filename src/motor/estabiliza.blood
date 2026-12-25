@@ -251,7 +251,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             let h = k % cuantos
             if r.estable.limpio[h] || r.estable.camaras[h].toma != r.estable.camaras[yo % cuantos].toma { continue }
             let juntos = ventana(r, k, r.estable.previos)
-            let _ = pasa_estable(mut r, juntos, h, 3, r.estable.previos, 0.0)?
+            let _ = pasa_estable(mut r, juntos, h, 3, r.estable.previos, 0.05 / std.f32.pow(2.0, r.estable.revelados[h].exposicion))?
             if r.limpiador is .Some(l) { l.pasa_luz()? }
             let dir: [u64; 1] = [r.estable.huecos[h].dir]
             let _ = pasa_estable(mut r, dir, h, 4, 0, 0.0)?
