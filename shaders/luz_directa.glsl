@@ -92,7 +92,11 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
     vec3 luz = toma_lampara(lampara(i), p, d, t, pl);
 #endif
     if (lum(luz) <= 0. || !llega(modo, ng, B[2], d, c)) continue;
+#ifdef LUCES_BLENDER
+    float pb; vec3 f = devuelve(d, wo, o, B, L_DIRECTAS && modo == 0 && (l.tipo & L_SIN_MIS) != 0u ? sin_espejos(c) : c, modo, sin_difuso, entra, h, pb);
+#else
     float pb; vec3 f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
+#endif
 #ifdef LUCES_BLENDER
     if (L_SIN_SOMBRAS && (l.tipo & L_SIN_SOMBRA) != 0u) {
       if (lum(f) > 0.) L += f * luz * peso_luz(pl, pb);

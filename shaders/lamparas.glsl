@@ -144,7 +144,9 @@ vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, bool camara) {
   for (uint i = 0u; i < T_.n_lamparas; ++i) {
     LamparaG l = lampara(i);
     if (L_VISIBLES && camara ? (l.tipo & L_CAMARA) == 0u : L_DIRECTAS && (l.tipo & L_SIN_MIS) != 0u) continue;
-    suma += golpe_lampara(l, p, d, limite, pdf);
+    vec3 luz = golpe_lampara(l, p, d, limite, pdf);
+    if (CON_HUMO && L_VISIBLES && camara && T_.bruma_densidad > 0. && lum(luz) > 0.) luz *= exp(-T_.bruma_densidad * distancia_lampara(l, l.p - p, d));
+    suma += luz;
   }
   return suma;
 }

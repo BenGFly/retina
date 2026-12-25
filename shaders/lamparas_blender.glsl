@@ -36,6 +36,24 @@ float caida_lampara(LamparaG l, uint marcas, float t) {
   return f;
 }
 
+// Hasta dónde llega un rayo que ya se sabe que acierta. El sol está en el infinito y, como al cielo, la bruma no lo tapa.
+float distancia_lampara(LamparaG l, vec3 q, vec3 d) {
+  uint tipo = l.tipo & L_TIPO;
+  if (tipo == 2u) return 0.;
+  if (tipo >= 3u) return dot(l.eje, q) / dot(l.eje, d);
+  return es_disco(l.tipo, l.radio) ? dot(q, q) / dot(q, d) : distancia_bola(q, d, l.radio);
+}
+
+// Para Cycles, un brillo por debajo de esta rugosidad es un espejo, y a un espejo solo llega la luz que encuentra el rebote. Una
+// lámpara sin importancia múltiple no sale en los rebotes, así que ahí no se ve. En capas() esa rugosidad ya no se distingue de 0,03.
+const float ESPEJO = .00376;
+bvec2 g_espejo = bvec2(false);   // si lo son el brillo de la base y el del barniz, en el choque de ahora
+Capas sin_espejos(Capas c) {
+  if (g_espejo.x) c.mas = vec3(0.);
+  if (g_espejo.y) c.ac = 1e9;   // un lóbulo tan ancho no brilla en ninguna parte, y lo que el barniz quita debajo no cambia
+  return c;
+}
+
 // Disco perpendicular al segmento del punto iluminado al centro. La densidad
 // del área uniforme pasa a ángulo sólido con el mismo coseno en ambos caminos.
 vec3 toma_disco(LamparaG l, vec3 p, out vec3 d, out float t, out float pl) {

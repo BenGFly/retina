@@ -129,7 +129,8 @@ pub enum Alfa { Opaco, Mezcla, Recorte }
 pub enum CaraEmisora { Ambas, Frente, Dorso }
 
 /// Con qué se busca el color en `mapa_emision`: las UV, la dirección del reflejo o la de quien mira. En las dos últimas, la imagen es un
-/// cielo entero: `u` da la vuelta y `v` va de arriba (0) abajo (1).
+/// cielo entero, puesto como en el nodo Environment Texture de Blender: `v` va de arriba (0) abajo (1), el centro (`u` = 0,5) es +X y
+/// un cuarto de vuelta más a la derecha es -Y de Blender (+Z aquí). Los demás mapas del material siguen en sus UV.
 @derive(Copy, Eq)
 pub enum CoordenadasEmision { Uv, Reflejo, Incidente }
 

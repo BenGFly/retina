@@ -127,6 +127,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     bool al_cielo = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; float largo = al_cielo ? 1e6 : rayQueryGetIntersectionTEXT(q, true);
 #ifdef LUCES_BLENDER
     if (L_TOPES) g_rebote_luz = reb;
+    vec3 T_lampara = T;   // la bruma que apaga una lámpara es la que hay hasta ella, no hasta lo que tenga detrás
 #endif
     if (CON_CACHE) huella += largo * abre;
     if (CON_HUMO) {
@@ -145,7 +146,8 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     }
 #ifdef LUCES_BLENDER
     if (CON_LAMPARAS && (L_VISIBLES || !(recto && reb == 0u)) && caustica != 2u) {
-      vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, L_VISIBLES && recto && reb == 0u);
+      bool camara = L_VISIBLES && recto && reb == 0u;
+      vec3 luz = (camara ? T_lampara : T) * reflejo_lamparas(o, d, largo, pdf, camara);
 #else
     if (CON_LAMPARAS && !(recto && reb == 0u) && caustica != 2u) {
       vec3 luz = T * reflejo_lamparas(o, d, largo, pdf);
@@ -264,12 +266,19 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       }
     }
     Capas c = capas(s, con_relieve_blender ? clamp(dot(espejo, wo), 1e-4, 1.) : co, con_relieve_blender ? clamp(dot(barniz, wo), 1e-4, 1.) : co);
+#ifdef LUCES_BLENDER
+    if (L_DIRECTAS) g_espejo = lessThanEqual(vec2(s.rug, s.barniz_rug), vec2(ESPEJO));
+#endif
     if (con_relieve_blender && dot(espejo, wo) <= 0.) { c.pd += c.ps; c.ps = 0.; }   // por detrás no hay reflejo que sortear
     if (!hecho) {
       if (c.a < .01 && s.metal > .5) { talb *= s.base; } else { alb = talb * mix((CON_HOJA ? c.dif + c.pasa : c.dif) + c.f0 * .5, s.base, s.metal); nor = s.n; hecho = true; }
     }
     vec3 color = min(c.dif + reflejo_base(c, co) + .04 * c.bz, vec3(1.)); if (CON_HOJA) color += c.pasa; if (CON_TELA) color = max(color, c.pelo.color);   // cuánta luz devuelve en total
     // Lo que no es del todo mate devuelve en cada dirección una luz distinta (un suelo que refleja la ventana): ni se apunta ni se lee.
+#ifdef LUCES_BLENDER
+    // Con un límite de rebotes, la luz de un sitio depende de en qué rebote se llega a él, y la caché no lo sabe.
+    if (!(CON_LAMPARAS && L_TOPES))
+#endif
     if (CON_CACHE && c.pd + c.ph + c.pt + c.ps * smoothstep(.1, .6, c.a) > CACHE_MATE) {
       float lado = lado_cache(g.p); vec3 luz, cp = c.dif + c.f0 + .04 * c.bz; if (CON_HOJA) cp += c.pasa; if (CON_TELA) cp = max(cp, c.pelo.color); cp = clamp(cp, vec3(.02), vec3(1.));
       if (huella > CACHE_HUELLA * lado && lee_cache(g.p, ng, lado, luz)) {

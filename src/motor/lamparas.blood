@@ -37,7 +37,7 @@ pub struct Lampara {
     pub rebotes: u32 = 1024
     /// Su luz directa atraviesa lo que haya en medio.
     pub sin_sombra: bool = false
-    /// No sale en los reflejos (Multiple Importance desactivado).
+    /// Solo da luz directa (Multiple Importance desactivado): no se ve reflejada en lo pulido ni a través de un cristal liso.
     pub sin_mis: bool = false
     /// La cámara ve la lámpara.
     pub visible_camara: bool = false

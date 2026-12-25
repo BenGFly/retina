@@ -77,7 +77,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[cara].huesos = [math.Transform.IDENTITY]
     for i in 1..e.objetos.len() { e.objetos[i].visible = false }
     let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 64, rebotes: 0, limpiar: false, validar: true }
-    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee_para("shaders", true)?)?
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
     defer r.cierra()
     let mal: u8 = 0
     for n in [1u64, 3] {
@@ -90,13 +90,6 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.objetos[0].en_camara = false
     mal += mira("una capa oculta a la cámara", centro(mut r, mut e)?, 0.25, 0.0001)?
     e.objetos[0].en_camara = true
-    for i in 1..3 { e.objetos[i].visible = false }
-    e.materiales[0].opacidad = 1.0
-    e.materiales[0].cara_emisora = .Frente
-    mal += mira("tarjeta de frente", centro(mut r, mut e)?, 0.0, 0.0001)?
-    e.materiales[0].cara_emisora = .Dorso
-    mal += mira("transparencia por la cara opuesta", centro(mut r, mut e)?, 1.0, 0.0001)?
-    e.materiales[0] = negro_mate
     for i in 0..3 { e.objetos[i].visible = false }
     e.objetos[velo].visible = true
     mal += mira("factor × vértice × mapa", centro(mut r, mut e)?, 1.0 - 0.25 * 128.0 / 255.0, 0.001)?
@@ -160,14 +153,6 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let fija = centro(mut r, mut e)?
     assert fija > 0.1
     mal += mira("alfa de la fuente directa", fuente, fija, 0.0001)?
-    e.materiales[combinado.to_u64()].cara_emisora = .Frente
-    mal += mira("la tarjeta no ilumina por detrás", centro(mut r, mut e)?, 0.0, 0.0001)?
-    e.materiales[combinado.to_u64()].cara_emisora = .Dorso
-    mal += mira("emisión trasera", centro(mut r, mut e)?, fija, 0.0001)?
-    e.objetos[velo].t = sitio(0.0, 5.0, 9.0).mul(math.Transform.from_scale(v3(-1.0, 1.0, 1.0)))
-    mal += mira("emisión trasera con escala reflejada", centro(mut r, mut e)?, fija, 0.002)?
-    e.objetos[velo].t = sitio(0.0, 5.0, 9.0)
-    e.materiales[combinado.to_u64()].cara_emisora = .Ambas
     r.a.rebotes = 1
     let limpia = centro(mut r, mut e)?
     assert limpia > 0.1
@@ -195,6 +180,43 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal += mira("reaparece con la expresión nueva", centro(mut r, mut e)?, 0.0, 0.0001)?
     e.objetos[cara].huesos[0] = math.Transform.from_translation(v3(-1.0, 0.0, 0.0))
     mal += mira("se actualiza el hueso", centro(mut r, mut e)?, 1.0, 0.0001)?
+    mal
+}
+
+/// Una tarjeta que solo brilla por una cara deja pasar los rayos por la otra. Es la única prueba de aquí con los programas de las luces
+/// de Blender.
+priv fn tarjeta() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let blanco = math.Vec3.ONE
+    let negro = math.Vec3.ZERO
+    e.cielo = motor.Cielo { cenit: blanco, horizonte: blanco, suelo: blanco }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: negro, fov: 3.0 }
+    let pared = e.malla(cuadro(false))
+    let delante = e.objeto(pared, e.material(motor.Material { base: negro, ior: 1.0, cara_emisora: .Frente }), sitio(0.0, 1.0, 0.6))
+    let fondo = e.objeto(pared, e.material(motor.Material { base: blanco, ior: 1.0 }), sitio(0.0, 0.0, 20.0))
+    // Detrás de la cámara, mirando hacia ella: a la pared le da la espalda.
+    let brillo = e.objeto(pared, e.material(motor.Material { base: negro, emision: blanco, cara_emisora: .Frente }), sitio(0.0, 5.0, 9.0))
+    e.objetos[fondo].visible = false
+    e.objetos[brillo].visible = false
+    let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 64, rebotes: 0, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee_para("shaders", true)?)?
+    defer r.cierra()
+    let mal = mira("tarjeta de frente", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.materiales[0].cara_emisora = .Dorso
+    mal += mira("transparencia por la cara opuesta", centro(mut r, mut e)?, 1.0, 0.0001)?
+    e.objetos[delante].visible = false
+    e.objetos[fondo].visible = true
+    e.objetos[brillo].visible = true
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    mal += mira("la tarjeta no ilumina por detrás", centro(mut r, mut e)?, 0.0, 0.0001)?
+    e.materiales[2].cara_emisora = .Ambas
+    let fija = centro(mut r, mut e)?
+    assert fija > 0.1
+    e.materiales[2].cara_emisora = .Dorso
+    mal += mira("emisión trasera", centro(mut r, mut e)?, fija, 0.0001)?
+    e.objetos[brillo].t = sitio(0.0, 5.0, 9.0).mul(math.Transform.from_scale(v3(-1.0, 1.0, 1.0)))
+    mal += mira("emisión trasera con escala reflejada", centro(mut r, mut e)?, fija, 0.002)?
     mal
 }
 
@@ -311,7 +333,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
-            try { prueba()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
+            try { prueba()? + tarjeta()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
                 + mira("la cara que se vuelve cera", cera(true)?, cera(false)?, 0.00001)? } catch {
                 motor.gpu.Error { donde, codigo } => {
                     std.sys.Stdio.eprintln("$donde ($codigo)")

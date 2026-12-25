@@ -13,10 +13,11 @@ float altura(uint pat, vec3 p) {
 #ifdef LUCES_BLENDER
 // Coordenadas Reflection de Cycles (Apache-2.0, Copyright 2011-2022 Blender
 // Foundation). Véase THIRD_PARTY.md. La ficha pasa de (X,Y,Z) a (X,Z,-Y).
+// La imagen se lee como en Environment Texture: el centro es +X y hacia la derecha se va a -Y (de Blender).
 vec2 direccion_emision(uint marcas, vec3 n, vec3 d) {
   vec3 r = (marcas & M_REFLEJO) != 0u ? reflect(d, n) : -d;
   float a = dot(r.xz, r.xz) > 0. ? atan(-r.z, r.x) : 0.;
-  return vec2(.5 + a / (2. * PI), acos(clamp(r.y, -1., 1.)) / PI);
+  return vec2(.5 - a / (2. * PI), acos(clamp(r.y, -1., 1.)) / PI);
 }
 #endif
 Sup superficie(Golpe g, vec3 d) {
@@ -77,9 +78,12 @@ Sup superficie(Golpe g, vec3 d) {
   if (CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
 #ifdef LUCES_BLENDER
     if (CON_EMISION_MAPA && (m.marcas & (M_REFLEJO | M_INCIDENTE)) != 0u) {
-      g.tex = direccion_emision(m.marcas, g.ns, d);
-      g.huella_tex = vec2(0.);
-    }
+      // La dirección solo elige el color de la emisión. Los demás mapas siguen en sus UV.
+      Mapas t = mapas_de(g.mat);
+      if (t.emision != 0ul) s.emision *= emision_mapa(t, direccion_emision(m.marcas, g.ns, d), vec2(0.));
+      t.emision = 0ul;
+      aplica_mapas(s, t, g);
+    } else
 #endif
     aplica_mapas(s, mapas_de(g.mat), g);
   }
