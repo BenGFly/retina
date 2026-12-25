@@ -21,4 +21,6 @@ Copyright 2011–2022 Blender Foundation.
 
 The [specular correction](https://github.com/blender/blender/blob/v5.3.1/intern/cycles/kernel/closure/bsdf_util.h#L292-L376) comes from a Cycles header that credits Open Shading Language. Retina adapts the quadratic solution to GLSL in `normal_espejo` in [reflejo.glsl](shaders/reflejo.glsl), with a reduced discriminant, explicit degenerate cases and a separate frame for glossy sampling.
 
-The [BSD 3-Clause License](LICENSES/BSD-3-Clause.txt) applies to this upstream portion.
+The color that light picks up when it bounces several times inside a rough metal follows `microfacet_ggx_preserve_energy`, from [bsdf_microfacet.h](https://github.com/blender/blender/blob/v5.3.1/intern/cycles/kernel/closure/bsdf_microfacet.h), which is also adapted from Open Shading Language. Retina writes the formula in `capas` in [reflejo.glsl](shaders/reflejo.glsl).
+
+The [BSD 3-Clause License](LICENSES/BSD-3-Clause.txt) applies to these upstream portions.

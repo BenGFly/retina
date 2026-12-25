@@ -41,6 +41,12 @@ float fresnel_medio(float x, float v, float t) {
   return clamp(x2*p/q, 0., 1.);
 }
 
+// La media de energia_ggx en todas las direcciones.
+float media_ggx(float r) {
+  float a = r*r;
+  return 1. / (1. + a*a*(4.9632424 + r*(-9.1404337 + r*(8.3568218 + r*-2.7366586))));
+}
+
 // Principled neutro de Cycles 5.3.1. La primera componente es el albedo
 // direccional de la capa. La segunda compensa los rebotes entre microcaras.
 vec2 capa_dielectrica(float r, float m, float eta, float t) {
@@ -48,7 +54,7 @@ vec2 capa_dielectrica(float r, float m, float eta, float t) {
   float x = 1. - sqrt(v/(v + sqrt(t)*(1.-t)*(1.-t) + .0001));
   float E = energia_ggx(r, u);
   float S = fresnel_medio(x, 1. - u, t);
-  float media = 1. / (1. + a*a*(4.9632424 + r*(-9.1404337 + r*(8.3568218 + r*-2.7366586))));
+  float media = media_ggx(r);
   float f0 = t*t, f = max(f0, (eta - 1.) / (4.08567 + 1.00071*eta));
   float multiple = f*media / (1. - f*(1. - media));
   float total = E + (1. - E)*multiple;
@@ -95,7 +101,15 @@ Capas capas(Sup s, float co) {
     resto = 1. - c.albedo;
   } else {
     float fa = falta(co, s.rug);
-    c.mas = 1. + c.f0 * fa / (1. - fa);
+    vec3 varias = c.f0;
+    if (s.metal > 0.) {
+      // La luz que rebota varias veces entre las microcaras de un metal coge más color en cada rebote, como en Cycles.
+      // Con un metal blanco, `varias` es 1 justo.
+      float media = media_ggx(s.rug);
+      vec3 f = c.f0 + (1. - c.f0) / 21.;
+      varias = f * media / (1. - f + f * media);
+    }
+    c.mas = 1. + varias * fa / (1. - fa);
     ws = max(lum(schlick(c.f0, co)), 1e-3);
   }
   ws *= 1. - wc;

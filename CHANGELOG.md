@@ -49,6 +49,7 @@ Everything since the first upload (`3a0cee8`, 23 December 2026). How much each t
 
 ### Fixed
 
+- Rough gold, copper and other colored metals were too bright and too pale, up to 20 % seen from the side. The light that bounces several times inside the surface now takes on the color of the metal each time, as in Cycles.
 - Neighbouring frames could leave a faint trace of fur on the background after the fur moved away.
 - When fur passes in front of the background and the light changes at the same moment, a flash from a neighbouring frame no longer stays on that background.
 - A program that opened several renders kept the GPU memory of every one. Write `defer r.cierra()` after `Render.nuevo` to give it back. If the graphics card cannot be opened or the scene fails to load, nothing is kept.
