@@ -22,6 +22,9 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ### Changed
 
+- In normal mode, a coat or light inside a material only costs time in scenes that use it. Frames trace 2.6 % faster on average. ([#46])
+- A material can get its first coat or inner light in the middle of a film, also with `exacto`. That frame waits 4 to 6 seconds, once. ([#46])
+
 ### Fixed
 
 - Partly metal materials (`metal` between 0 and 1) came out up to 29 % too dark. Thanks to @alex-hughes-miris. ([#34])
@@ -176,6 +179,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#46]: https://github.com/BenGFly/retina/pull/46
 [#44]: https://github.com/BenGFly/retina/pull/44
 [#41]: https://github.com/BenGFly/retina/pull/41
 [#40]: https://github.com/BenGFly/retina/pull/40

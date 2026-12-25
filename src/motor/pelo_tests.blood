@@ -97,6 +97,15 @@ test "la luz por dentro solo se compila si alguien la lleva" {
     assert (DENTRO & ADAPTABLES) != 0
 }
 
+test "un material que gana barniz o luz interior solo añade eso al trazador" {
+    let mate = Material {}
+    assert con_capas(HUMO, [mate, Material { tela: math.Vec3.ONE }]) == HUMO
+    assert con_capas(HUMO, [mate, Material { barniz: 0.2 }]) == (HUMO | BARNIZ)
+    assert con_capas(HUMO, [Material { translucido: 0.2, tela: math.Vec3.ONE }, mate]) == (HUMO | DENTRO)
+    // Lo que ya llevaba no se quita
+    assert con_capas(BARNIZ | DENTRO, [mate]) == (BARNIZ | DENTRO)
+}
+
 test "el pelo, las texturas y el humo solo activan los bits que usan" {
     let e = Escena.nueva()
     assert funciones(e) == 0

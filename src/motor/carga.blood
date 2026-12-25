@@ -270,11 +270,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         a.rebotes_humo = a.rebotes
         a.reparto = 1
         a.cristal = 1
-    } else {
-        opciones = opciones | BARNIZ
-        opciones = opciones | DENTRO
-        if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
-    }
+    } else if pelo && detalle >= 2 { opciones = opciones | PELO_FINO }
     if a.obturador > 0.0 { opciones = opciones | MOV_CAM }
     if pelo {
         for m in e.mallas { if m.curvas { comprueba_hebras(m)? } }

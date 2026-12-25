@@ -334,7 +334,7 @@ pub fn c_add_material(h: u64, valores: [f32], mut id: u32) -> i32 {
 
 /// Changes the numbers of a material. Once the engine is open its image slots must stay as they were, and alpha (a mode, or
 /// an opacity below 1) can only be turned on if some material had it when the engine was opened. The first time a material
-/// turns on sheen or thin (with retina_set_exact, also coat or subsurface), the next render rebuilds the tracer and takes longer.
+/// turns on sheen, thin, coat or subsurface, the next render rebuilds the tracer and takes longer.
 @export("retina_set_material")
 pub fn c_set_material(h: u64, id: u32, valores: [f32]) -> i32 {
     con(h, { mut m =>

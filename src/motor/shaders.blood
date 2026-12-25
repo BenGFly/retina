@@ -139,10 +139,10 @@ priv const HOJA: u64 = 8388608
 /// Cámara continua dentro del obturador.
 priv const MOV_CAM: u64 = 2097152
 
-/// Algún material lleva barniz. Fuera del modo exacto está siempre puesto.
+/// Algún material lleva barniz.
 priv const BARNIZ: u64 = 32768
 
-/// Algún material deja entrar la luz (`translucido`). Fuera del modo exacto está siempre puesto.
+/// Algún material deja entrar la luz (`translucido`).
 priv const DENTRO: u64 = 2147483648
 
 /// Algún metal puede pasar de 0,55 de rugosidad: parte de su reflejo se sortea por coseno. Es de la segunda palabra, que tiene
@@ -212,6 +212,29 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
     let todas = opciones_adaptadas(r.r.opciones, funciones(e))
     if todas == r.r.opciones { return }
     let t0 = std.perf.now_ns()
+    rehace(mut r, todas)?
+    guarda_cache_disco(mut r.g, mut r.cache_tub)
+    r.cuenta.adapta_ms = ms_desde(t0)
+}
+
+// Una pose puede dar barniz o luz interior a un material que no los tenía al abrir.
+priv fn amplia_capas(mut r: Render, materiales: [Material])
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let todas = con_capas(r.r.opciones, materiales)
+    if todas == r.r.opciones { return }
+    let t0 = std.perf.now_ns()
+    rehace(mut r, todas)?
+    r.cuenta.adapta_ms += ms_desde(t0)
+}
+
+priv fn con_capas(opciones: u64, materiales: [Material]) -> u64 {
+    let todas = opciones
+    for m in materiales { todas = todas | (funciones_de(m) & (BARNIZ | DENTRO)) }
+    todas
+}
+
+priv fn rehace(mut r: Render, todas: u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
     let movimiento = if r.estable.movimiento.activa() {
@@ -234,8 +257,6 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
     r.trazador = nuevo
     r.estable.movimiento = movimiento
     r.r.opciones = todas
-    guarda_cache_disco(mut r.g, mut r.cache_tub)
-    r.cuenta.adapta_ms = ms_desde(t0)
 }
 
 /// El trazador que mejor le va a esta gráfica.

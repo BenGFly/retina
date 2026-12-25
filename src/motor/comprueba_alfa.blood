@@ -311,21 +311,24 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
-/// Una bola con cera en una cara de cada dos. Debe verse igual si es cera desde el principio o si se vuelve cera después.
-priv fn cera(animada: bool) -> f32
+/// Una bola con cera o laca en una cara de cada dos. Debe verse igual si la lleva desde el principio o si la gana después.
+priv fn capa_tardia(laca: bool, animada: bool) -> f32
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = motor.Escena.nueva()
     e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: 20.0 }
     e.cielo = motor.Cielo { cenit: math.Vec3.ONE, horizonte: math.Vec3.ONE, suelo: math.Vec3.ONE }
     let mate = e.material(motor.Material { base: v3(0.8, 0.8, 0.8) })
-    let cera = e.material(motor.Material { base: v3(0.8, 0.8, 0.8), translucido: if animada { 0.0 } else { 1.0 }, alcance: v3(0.3, 0.3, 0.3) })
+    let capa = e.material(motor.Material { base: v3(0.8, 0.8, 0.8), alcance: v3(0.3, 0.3, 0.3) })
+    let puesta = e.materiales[capa.to_u64()]
+    if laca { puesta.barniz = 1.0 } else { puesta.translucido = 1.0 }
+    if !animada { e.materiales[capa.to_u64()] = puesta }
     let bola = motor.formas.esfera(24, 48)
-    for k in 0..bola.n_triangulos() { bola.mats.push(if k % 2 == 0 { cera } else { mate }) }
+    for k in 0..bola.n_triangulos() { bola.mats.push(if k % 2 == 0 { capa } else { mate }) }
     let _ = e.objeto(e.malla(bola), mate, math.Transform.from_scale(v3(0.5, 0.5, 0.5)))
     let aj = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 64, rebotes: 4, limpiar: false, validar: true }
     let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
     defer r.cierra()
-    e.materiales[cera.to_u64()].translucido = 1.0
+    e.materiales[capa.to_u64()] = puesta
     let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
     r.luz_en(20, 20, 24)?.x
 }
@@ -334,7 +337,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try { prueba()? + tarjeta()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
-                + mira("la cara que se vuelve cera", cera(true)?, cera(false)?, 0.00001)? } catch {
+                + mira("la cara que se vuelve cera", capa_tardia(false, true)?, capa_tardia(false, false)?, 0.00001)?
+                + mira("la cara que gana barniz", capa_tardia(true, true)?, capa_tardia(true, false)?, 0.00001)? } catch {
                 motor.gpu.Error { donde, codigo } => {
                     std.sys.Stdio.eprintln("$donde ($codigo)")
                     99

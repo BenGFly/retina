@@ -92,6 +92,7 @@ static int on_another_thread(Job *j) {
 int main(int argc, char **argv) {
     static const struct { const char *name; uint64_t at; int count; uint32_t exact; } turns[] = {
         {"sheen turned on later", RETINA_MATERIAL_SHEEN_COLOR, 3, 0}, {"thin turned on later", RETINA_MATERIAL_THIN, 1, 0},
+        {"coat turned on later", RETINA_MATERIAL_COAT, 1, 0}, {"subsurface turned on later", RETINA_MATERIAL_SUBSURFACE, 1, 0},
         {"sheen turned on later, exact", RETINA_MATERIAL_SHEEN_COLOR, 3, 1}, {"coat turned on later, exact", RETINA_MATERIAL_COAT, 1, 1},
         {"subsurface turned on later, exact", RETINA_MATERIAL_SUBSURFACE, 1, 1}};
     static float before[FLOATS], after[FLOATS], back[FLOATS], direct[FLOATS];
