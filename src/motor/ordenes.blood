@@ -145,5 +145,5 @@ priv fn mira(e: Escena, orden: std.json.Cursor) -> str fails { Queja, std.json.B
     }
     let c = e.camara
     let v = e.revelado
-    "{\"ok\":true,\"camara\":{\"ojo\":${tres(c.ojo)},\"mira\":${tres(c.mira)},\"giro\":${c.giro},\"fov\":${c.fov},\"lente\":${c.lente},\"foco\":${c.foco},\"cerca\":${c.cerca},\"desvio_x\":${c.desvio_x},\"desvio_y\":${c.desvio_y}},\"revelado\":{\"exposicion\":${v.exposicion},\"contraste\":${v.contraste},\"saturacion\":${v.saturacion},\"resplandor\":${v.resplandor},\"vineta\":${v.vineta},\"grano\":${v.grano},\"fundido\":${v.fundido}}}"
+    "{\"ok\":true,\"camara\":{\"ojo\":${tres(c.ojo)},\"mira\":${tres(c.mira)},\"giro\":${c.giro},\"fov\":${c.fov},\"lente\":${c.lente},\"foco\":${c.foco},\"cerca\":${cerca_segura(c.cerca)},\"desvio_x\":${desvio_seguro(c.desvio_x)},\"desvio_y\":${desvio_seguro(c.desvio_y)}},\"revelado\":{\"exposicion\":${v.exposicion},\"contraste\":${v.contraste},\"saturacion\":${v.saturacion},\"resplandor\":${v.resplandor},\"vineta\":${v.vineta},\"grano\":${v.grano},\"fundido\":${v.fundido}}}"
 }

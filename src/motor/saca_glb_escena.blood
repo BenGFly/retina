@@ -65,8 +65,8 @@ priv fn lente_glb(mut w: std.json.Writer, c: Camara, a: AjustesGlb) {
     w.field_f32("apertureRadiusM", c.lente * a.metros)
     w.field_f32("focusDistanceM", foco * a.metros)
     // En tangentes, como en `Camara`: glTF no tiene desvío de lente, y quien abra la escena lo tiene que poner a mano.
-    w.field_f32("lensShiftX", c.desvio_x)
-    w.field_f32("lensShiftY", c.desvio_y)
+    w.field_f32("lensShiftX", desvio_seguro(c.desvio_x))
+    w.field_f32("lensShiftY", desvio_seguro(c.desvio_y))
     w.field_f32("shutterFraction", a.obturador)
     w.field_f32("shutterOpenS", a.fotograma.to_f32() / a.fps)
     w.field_f32("shutterCloseS", (a.fotograma.to_f32() + a.obturador) / a.fps)

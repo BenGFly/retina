@@ -122,6 +122,26 @@ test "las semillas pequeñas dan los números de siempre y las grandes no se cae
     }
 }
 
+test "mira y la ficha del GLB cuentan el desvío que recibe la gráfica" {
+    let e = Escena.nueva()
+    e.camara.cerca = std.f32.from_bits(0x7F800000)
+    e.camara.desvio_x = std.f32.from_bits(0x7FC00000)
+    e.camara.desvio_y = -2.0 * DESVIO_MAX
+    let bytes = std.bytes.of_str("{}")
+    let respuesta = std.json.Doc.parse(mira(e, std.json.Cursor.new(bytes.view_of()))?)?
+    let .Some(c) = respuesta.root().get("camara") else { assert false; return }
+    let .Some(plano) = c.get("cerca") else { assert false; return }
+    let .Some(x) = c.get("desvio_x") else { assert false; return }
+    let .Some(y) = c.get("desvio_y") else { assert false; return }
+    assert (plano.as_f64() ?? -1.0) == 0.0 && (x.as_f64() ?? -1.0) == 0.0 && (y.as_f64() ?? 0.0).to_f32() == -DESVIO_MAX
+    let w = std.json.Writer.new()
+    lente_glb(mut w, e.camara, AjustesGlb {})
+    let glb = std.json.Doc.parse(w.finish())?
+    let .Some(dx) = glb.root().get("lensShiftX") else { assert false; return }
+    let .Some(dy) = glb.root().get("lensShiftY") else { assert false; return }
+    assert (dx.as_f64() ?? -1.0) == 0.0 && (dy.as_f64() ?? 0.0).to_f32() == -DESVIO_MAX
+}
+
 test "una orden no admite cifras que no caben" {
     let lee = "{\"n\":5000000000,\"muestras\":4294967295,\"instantes\":4294967297}"
     let bytes = std.bytes.of_str(lee)
