@@ -1,0 +1,176 @@
+// Lo primero que ve cada píxel: que conteste bien, que vea el pelo como lo ve el trazador y que se niegue cuando la escena
+// que hay en la gráfica no es la del fotograma que se muestra.
+namespace motor.comprueba_primero
+
+priv const LADO: u32 = 32
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn dice(que: str, bien: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $que\n")?
+    if bien { 0 } else { 1 }
+}
+
+/// Una pared de cara a la cámara en z = -1 y, si se pide, una hebra vertical de 0,2 m de radio que pasa por el origen.
+priv fn escena(pelo: bool) -> motor.Escena {
+    let e = motor.Escena.nueva()
+    let gris = math.Vec3.splat(0.5)
+    e.cielo = motor.Cielo { cenit: gris, horizonte: gris, suelo: gris }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 5.0), mira: math.Vec3.ZERO, fov: 40.0 }
+    let panel = e.malla(motor.formas.suelo(12.0, 12.0))
+    let mate = e.material(motor.Material { base: gris, rugosidad: 0.9 })
+    let _ = e.objeto(panel, mate, math.Transform.from_translation(v3(0.0, 0.0, -1.0)).mul(math.Transform.from_rotation_x(1.57079633)))
+    if pelo {
+        let m = motor.Malla.vacia()
+        let _ = m.hebra([v3(0.0, -3.0, 0.0), v3(0.0, 0.0, 0.0), v3(0.0, 3.0, 0.0)], 0.2, 0.2)
+        let forma = e.malla(m)
+        let fibra = e.pelo(motor.Pelo { melanina: 0.5, inclinacion: 0.0 })
+        let _ = e.objeto(forma, fibra, math.Transform.IDENTITY)
+    }
+    e
+}
+
+/// La cámara se aleja un metro por fotograma: por la distancia a la pared se sabe de qué fotograma es la escena que contesta.
+priv fn se_aleja(s: f32, mut x: motor.Escena) { x.camara.ojo = v3(0.0, 0.0, 5.0 + s * 24.0) }
+
+priv fn quieta(s: f32, mut x: motor.Escena) {}
+
+priv fn se_niega(mut r: motor.Render) -> bool needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    if r.hay_primero() { return false }
+    let _ = r.primero() catch { motor.gpu.Error { donde, codigo } => { return true } }
+    false
+}
+
+/// Distancia y objeto del píxel (x, y).
+priv fn en(v: Vec<u32>, x: u32, y: u32) -> (f32, u32) {
+    let i = (y * LADO + x).to_u64() * 3
+    (std.f32.from_bits(v[i]), v[i + 1])
+}
+
+/// Si el centro ve la pared desde el fotograma `n`: entre 6 y 7 metros en el 0, entre 7 y 8 en el 1.
+priv fn pared_de(v: Vec<u32>, n: u32) -> bool {
+    let (lejos, objeto) = en(v, LADO / 2, LADO / 2)
+    let cerca = 6.0 + n.to_f32()
+    objeto == 0 && lejos > cerca - 0.01 && lejos < cerca + 0.99
+}
+
+priv fn ajustes() -> motor.Ajustes {
+    motor.Ajustes { ancho: LADO, alto: LADO, trozos: 1, muestras: 1, rebotes: 1, limpiar: false, validar: true }
+}
+
+/// Cuándo contesta y cuándo no, sin estabilizar.
+priv fn estados(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
+fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena(false)
+    let r = motor.Render.nuevo(ajustes(), e, spv)?
+    defer r.cierra()
+    let mal: u8 = 0
+    mal += dice("antes del primer fotograma no contesta", se_niega(mut r))?
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    let v = r.primero()?
+    mal += dice("tras un fotograma ve la pared a su distancia", r.hay_primero() && pared_de(v, 0))?
+    let (_, cielo) = en(v, 0, 0)
+    mal += dice("la pared llena la imagen", cielo == 0)?
+    // Un material con barniz cambia las opciones del trazador, y con ellas el programa de `primero`. La escena de la gráfica es la misma.
+    e.materiales[0].barniz = 1.0
+    r.adapta(e)?
+    let otra = r.primero()?
+    let igual = otra.len() == v.len()
+    for i in 0..v.len() { if otra[i] != v[i] { igual = false } }
+    mal += dice("al cambiar las opciones del trazador contesta lo mismo", r.cuenta.adapta_ms > 0.0 && igual)?
+    // Con sitio para dos fotogramas, el que ya está trazado se recupera sin subir su escena.
+    r.guarda_crudos(2)?
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    let _ = r.fotograma(mut e, 1, se_aleja)?
+    mal += dice("el segundo fotograma contesta desde su cámara", pared_de(r.primero()?, 1))?
+    let antes = r.cuenta.rescatados
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    mal += dice("un fotograma recuperado sin trazar no contesta con la escena de otro", r.cuenta.rescatados == antes + 1 && se_niega(mut r))?
+    let _ = r.fotograma(mut e, 1, se_aleja)?
+    mal += dice("recuperado el que sigue en la gráfica, vuelve a contestar", r.cuenta.rescatados == antes + 2 && pared_de(r.primero()?, 1))?
+    mal
+}
+
+/// Lo que se revela otra vez desde lo guardado no es un fotograma trazado ahora, y su cámara puede ser la de un archivo.
+priv fn guardado(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
+fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena(false)
+    let r = motor.Render.nuevo(motor.Ajustes { archivar: true, ..ajustes() }, e, spv)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    let mal = dice("con archivo, el fotograma trazado contesta", pared_de(r.primero()?, 0))?
+    let abierto = true
+    let _ = r.revela_crudo(0, .None) catch {
+        motor.ErrorCrudo { que } => {
+            abierto = false
+            motor.Tiempos { total: 0.0, trazado: 0.0, limpieza: 0.0, revelado: 0.0, luces: 0 }
+        }
+        _ => ?
+    }
+    mal += dice("lo revelado de nuevo desde lo guardado no contesta", abierto && se_niega(mut r))?
+    let antes = r.cuenta.rescatados
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    mal += dice("al pedir otra vez ese fotograma, sin trazarlo, vuelve a contestar", r.cuenta.rescatados == antes + 1 && pared_de(r.primero()?, 0))?
+    mal
+}
+
+/// Con el estabilizador se trazan también los vecinos, y el último en la gráfica es uno posterior al que se muestra.
+priv fn estable(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
+fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena(false)
+    // Sin limpiar no hay estabilizador.
+    let r = motor.Render.nuevo(motor.Ajustes { estabiliza: 1, limpiar: true, ..ajustes() }, e, spv)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    dice("con el estabilizador no contesta con la escena de un vecino", se_niega(mut r))?
+}
+
+/// La hebra tapa el centro y la pared se ve en la esquina, con la geometría de pelo que se pida.
+priv fn pelo(spv: motor.Shaders, geometria: motor.GeometriaPelo) -> (u8, bool)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
+fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena(true)
+    let r = motor.Render.nuevo(motor.Ajustes { hebras: geometria, ..ajustes() }, e, spv)?
+    defer r.cierra()
+    let como = if r.g.barridas { "esferas barridas" } else { "tubos" }
+    let _ = r.fotograma(mut e, 0, quieta)?
+    let v = r.primero()?
+    let (lejos, objeto) = en(v, LADO / 2, LADO / 2)
+    let (fondo, pared) = en(v, 0, 0)
+    // El centro del píxel pasa a 6 cm del eje de la hebra: su superficie queda a 4,81 m.
+    let mal = dice("pelo en $como: la hebra a $lejos m, la pared a $fondo m", objeto == 1 && (lejos - 4.81).abs() < 0.05 && pared == 0 && (fondo - 6.0).abs() < 0.01)?
+    (mal, r.g.barridas)
+}
+
+priv fn prueba() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
+fails { std.sys.IoError, motor.gpu.Error } {
+    let spv = motor.Shaders.lee("shaders")?
+    let mal = estados(spv)?
+    mal += guardado(spv)?
+    mal += estable(spv)?
+    let (con_pelo, barridas) = pelo(spv, .Automatico)?
+    mal += con_pelo
+    if barridas {
+        let (tubos, _) = pelo(spv, .Tubos)?
+        mal += tubos
+    }
+    mal
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try { prueba()? } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}

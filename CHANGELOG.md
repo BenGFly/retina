@@ -19,6 +19,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Added
 
 - A C library, still experimental, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
+- `Render.primero` and `retina_read_first_hit` return depth, object and triangle per pixel. Thanks to @alex-hughes-miris. ([#45])
 
 ### Changed
 
@@ -184,6 +185,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#50]: https://github.com/BenGFly/retina/pull/50
 [#48]: https://github.com/BenGFly/retina/pull/48
 [#46]: https://github.com/BenGFly/retina/pull/46
+[#45]: https://github.com/BenGFly/retina/pull/45
 [#44]: https://github.com/BenGFly/retina/pull/44
 [#41]: https://github.com/BenGFly/retina/pull/41
 [#40]: https://github.com/BenGFly/retina/pull/40

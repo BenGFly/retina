@@ -70,6 +70,10 @@ test "c api: a scene goes in with ids in order and bad arguments stay out" {
     assert c_render(h, 0) == C_BAD_STATE
     let sale: Vec<u8> = Vec.filled(64 * 36 * 4, 0)
     assert c_read_rgba8(h, mut sale) == C_BAD_STATE
+    let lejos: Vec<f32> = Vec.filled(64 * 36, 0.0)
+    let objetos: Vec<u32> = Vec.filled(64 * 36, 0)
+    let triangulos: Vec<u32> = Vec.filled(64 * 36, 0)
+    assert c_read_first_hit(h, mut lejos, mut objetos, mut triangulos) == C_BAD_STATE
 
     assert c_free(h) == C_OK
     assert c_free(h) == C_BAD_HANDLE

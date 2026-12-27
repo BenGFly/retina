@@ -151,6 +151,16 @@ pub fn Gpu.barrera(mut g: Gpu) needs { std.Unsafe, motor.nativo.Llama } {
     let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, t, t, 0, 1, b, 0, 0, 0, 0)
 }
 
+/// Lo que ha escrito un programa de cálculo queda listo para leerlo desde la CPU en cuanto acabe el envío.
+pub fn Gpu.barrera_lectura(mut g: Gpu) needs { std.Unsafe, motor.nativo.Llama } {
+    let b = g.z.st(motor.vk.ST_MEMORY_BARRIER, 0)
+    g.z.u32(motor.vk.ACCESS_SHADER_WRITE_BIT)
+    g.z.u32(motor.vk.ACCESS_HOST_READ_BIT)
+    let de = motor.vk.PIPELINE_STAGE_COMPUTE_SHADER_BIT.to_u64()
+    let a = motor.vk.PIPELINE_STAGE_HOST_BIT.to_u64()
+    let _ = motor.nativo.Llama.a10(g.f.barrera, g.orden, de, a, 0, 1, b, 0, 0, 0, 0)
+}
+
 pub fn Gpu.copia(mut g: Gpu, de: Bufer, a: Bufer, tam: u64) needs { std.Unsafe, motor.nativo.Llama } {
     g.copia_desde(de, 0, a, tam)
 }
