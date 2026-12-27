@@ -283,6 +283,18 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     e.humos[0].densidad = 0.0
     e.camara = motor.Camara { cerca: -1.0, ..quieta }
     mal += mira("plano cercano negativo: como si no hubiera", centro(mut r, mut e)?, 0.0, 0.0001)?
+    // La cámara sale y vuelve durante el instante. La pared solo llena el centro en la pose intermedia.
+    e.objetos[bola].visible = false
+    e.objetos[muro].visible = true
+    e.objetos[muro].t = sitio(1.0, -5.0, 0.5)
+    let _ = r.fotograma(mut e, 0, { t, mut x =>
+        let u = t * 48.0
+        let p = 4.0 * u * (1.0 - u)
+        x.camara = motor.Camara { ojo: v3(p, 0.0, 0.0), mira: v3(p, 0.0, -1.0), cerca: 0.1 + 0.1 * u, ..quieta }
+    })?
+    mal += mira("mover solo el plano no aparta la cámara de la pared", r.luz_en(24, 24, 16)?.x, 0.0, 0.0001)?
+    e.objetos[muro].visible = false
+    e.objetos[muro].t = sitio(0.0, -1.0, 2.0)
     // Un farol a 10 m, desenfocado, detrás de un muro que está a 1 m.
     e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
     e.objetos[bola].visible = false
@@ -315,6 +327,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     // Cuando el radio pasa de R a 2R, la media de (R/radio)² es 1/2.
     let _ = r.fotograma(mut e, 0, { t, mut x => x.camara = motor.Camara { cerca: 2.0, lente: 0.1 * (1.0 + t * 48.0), ..abierta } })?
     mal += mira("apertura animada detrás del plano", r.luz_en(24, 24, 16)?.x / libre, 0.5, 0.02)?
+    e.objetos[muro].visible = false
+    for corte in [0.0f32, 0.001] {
+        let _ = r.fotograma(mut e, 0, { t, mut x => x.camara = motor.Camara { cerca: corte, lente: 0.1 * (1.0 + t * 48.0), ..abierta } })?
+        mal += mira("misma apertura animada sin obstáculos con el plano a $corte", r.luz_en(24, 24, 16)?.x / libre, 0.5, 0.02)?
+    }
     // Repetimos el fotograma con estabilización y cristal. Cada distancia debe volver a trazar y dar su propio objeto.
     e.cielo = claro
     e.objetos[bola].visible = true

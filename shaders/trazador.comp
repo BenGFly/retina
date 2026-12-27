@@ -485,13 +485,12 @@ void main() {
   g_empeno = 1.; float fuerte = 0.;   // la muestra con más luz de rebotes
   float cuesta = 0.; if (mide && T_.trozo > 0u) { float y = lum(c.d[k]) + blanco_guia(); cuesta = blanco_guia() / (y * y); }   // cuánto se nota un cambio de luz ya revelado
   vec2 forma = vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov; uint n_f = 0u, resto = 0u, cuales[MAX_FAROLES_PIXEL];
-  // Con recorte y cámara móvil la lista del centro puede descartar un farol que entra en otra muestra.
+  // Con cámara móvil la lista del centro puede descartar un farol que entra en otra muestra.
   // Si solo cambia la distancia del plano, la lista sigue valiendo.
   bool lente_movil = false;
   if (CON_FAROLES && CON_MOV_CAM && T_.cam_mov != 0ul) {
     CamMov cm = CamMovB(T_.cam_mov).d;
-    lente_movil = (cm.cerca0 > 0. || cm.cerca1 > 0.) &&
-      (cm.ojo0 != cm.ojo1 || cm.q0 != cm.q1 || cm.lente0 != cm.lente1 || cm.foco0 != cm.foco1 || cm.tan_fov0 != cm.tan_fov1);
+    lente_movil = cm.ojo0 != cm.ojo1 || cm.q0 != cm.q1 || cm.lente0 != cm.lente1 || cm.foco0 != cm.foco1 || cm.tan_fov0 != cm.tan_fov1;
   }
   if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
   for (uint j = 0u; j < cuantas; j++) {
@@ -541,7 +540,7 @@ void main() {
     if (CON_GUIA) g_nota = notas;
     vec3 al, no, col = camino(o, dir, t0, al, no); float rebotada = 0.; if (CON_PUNTOS && g_mate >= 0.) rebotada = lum(col) - g_mate;
     if (CON_FAROLES && n_f + T_.n_faroles > resto) {
-      // Solo con recorte y óptica en movimiento. No hace falta conservar los ejes durante todos los rebotes.
+      // Solo con óptica en movimiento. No hace falta conservar los ejes durante todos los rebotes.
       Optica lente = optica_central();
       if (lente_movil) {
         CamMov cm = CamMovB(T_.cam_mov).d;
