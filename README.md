@@ -70,6 +70,12 @@ Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, open
 <p align="center"><img src="docs/caustics.jpg" width="100%" alt="A water drop on a leaf and a glass ball, three times each: without photons, with photons, and the reference"></p>
 <p align="center"><sub>Without photons, with photons, reference.</sub></p>
 
+### Sharper edges on stills
+
+In Blood, set `auxiliares_nitidos: true` in `Ajustes` for an opaque scene with `obturador: 0.0` and `lente: 0.0`. Retina averages the surface normal at the centre of each pixel with the normal from all its samples, giving each half the weight. It still filters the material colour and skips the normal filter. This can save time and bring out corners. Fine edges may show more noise or shimmer in motion.
+
+The option is off by default. The usual filters stay in place with depth of field, an open shutter, fog, smoke, hair, transparency, glass, sharp metal, neighbouring frames or raw frame storage. It has no effect with `limpiar: false`.
+
 ## Fine fur
 
 Strands thinner than a pixel came out smeared, however many samples they got: the denoiser took them for noise. With `detalle: 2` Retina traces and cleans at twice the size, keeps the width and energy of each strand, and follows the fur as one object from frame to frame.

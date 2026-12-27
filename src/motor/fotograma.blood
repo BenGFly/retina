@@ -21,9 +21,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     let (trazado, luces) = traza(mut r, mut e, n, pose)?
     let t1 = std.perf.now_ns()
-    if r.limpiador is .Some(l) {
-        if auxiliares_nitidos(r.a, e) { l.pasa_luz()? } else { l.pasa()? }
-    }
+    if r.limpiador is .Some(l) { l.pasa(usa_nitidos(r, e))? }
     let limpieza = ms_desde(t1)
     if r.claves is .Some(_) { r.limpio = n.to_u64() }
     let revelado = revela(mut r, e.revelado, n)?
@@ -217,11 +215,17 @@ priv fn sin_corte(c0: Camara, m: Camara, c1: Camara) -> (Camara, Camara) {
     (m, m)
 }
 
-/// Auxiliares (albedo y normal) sin ruido geométrico: cámara estenopeica sin obturador,
-/// sin pelo, sin volúmenes, sin alfa/cristal estocástico ni espejos perfectos.
-/// Permite escribir la normal exacta del centro del píxel y omitir el prefiltrado de auxiliares en OIDN.
-priv fn auxiliares_nitidos(a: Ajustes, e: Escena) -> bool {
-    if a.obturador > 0.0 || e.camara.lente > 0.0 || e.humos.len() > 0 || e.bruma.densidad > 0.0 { return false }
+priv fn permite_nitidos(a: Ajustes) -> bool {
+    a.auxiliares_nitidos && a.limpiar && a.obturador == 0.0 && a.estabiliza == 0 && !a.archivar
+}
+
+/// El trazador y OIDN deben tomar la misma decisión. Los crudos pueden activarse después de abrir la escena.
+priv fn usa_nitidos(r: Render, e: Escena) -> bool {
+    (r.r.opciones & NORMAL_CENTRAL) != 0 && auxiliares_nitidos(r.a, e, r.crudos.len())
+}
+
+priv fn auxiliares_nitidos(a: Ajustes, e: Escena, crudos: u64 = 0) -> bool {
+    if !permite_nitidos(a) || crudos > 0 || e.camara.lente > 0.0 || e.humos.len() > 0 || e.bruma.densidad > 0.0 { return false }
     for m in e.mallas { if m.curvas { return false } }
     for m in e.materiales {
         if m.usa_alfa() || m.cristal > 0.0 || m.fino || m.llama || m.reflejo_fresnel is .Some(_) { return false }
@@ -267,8 +271,14 @@ test "un tramo del obturador no va de un plano a otro" {
 test "auxiliares nítidos solo en escenas estenopeicas opacas sin movimiento ni pelo" {
     let e = Escena.nueva()
     let _ = e.material(Material { base: math.Vec3.splat(0.7), rugosidad: 0.8 })
-    let a = Ajustes { ancho: 64, alto: 64, obturador: 0.0 }
+    let foto = Ajustes { ancho: 64, alto: 64, obturador: 0.0 }
+    assert !auxiliares_nitidos(foto, e)
+    let a = Ajustes { auxiliares_nitidos: true, ..foto }
     assert auxiliares_nitidos(a, e)
+    assert !auxiliares_nitidos(Ajustes { limpiar: false, ..a }, e)
+    assert !auxiliares_nitidos(Ajustes { archivar: true, ..a }, e)
+    assert !auxiliares_nitidos(Ajustes { estabiliza: 1, ..a }, e)
+    assert !auxiliares_nitidos(a, e, 1)
     assert !auxiliares_nitidos(Ajustes { obturador: 0.5, ..a }, e)
     e.camara.lente = 0.01
     assert !auxiliares_nitidos(a, e)

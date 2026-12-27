@@ -16,7 +16,7 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 #define PIXEL gl_GlobalInvocationID.xy
 #endif
-layout(push_constant, scalar) uniform P { uint64_t toma; uvec2 desde; uint64_t cola_in, cola_out; uint ronda, cache_px; uint64_t ruleta, guia, cache, fotones; uint cantidad; } pc;   // desde: esquina del trozo que se rehace
+layout(push_constant, scalar) uniform P { uint64_t toma; uvec2 desde; uint64_t cola_in, cola_out; uint ronda, cache_px; uint64_t ruleta, guia, cache, fotones; uint cantidad, normal_central; } pc;   // desde: esquina del trozo que se rehace
 layout(buffer_reference, scalar) buffer Cola { uint x, y, z, n; uint d[]; };
 layout(buffer_reference, scalar) buffer Ruleta { uint d[]; };   // por bloque de 8×8: cuatro sumas (ruleta.comp); detrás, un decimal por bloque
 Toma T_;
@@ -432,7 +432,7 @@ float en_pixel(float u) {
 float blanco_guia() { return .18 / max(log2(.18 / T_.blanco), 1e-4); }
 
 // Normal exacta del centro del píxel para escenas estenopeicas opacas sin movimiento ni pelo:
-// evita diluir la normal en bordes geométricos al promediar muestras desplazadas por el filtro de píxel.
+// se mezcla con la media para conservar la cobertura de las dos caras en los bordes.
 vec3 normal_centro(uvec2 px, vec2 forma) {
   vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma;
   vec3 dir = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
@@ -560,29 +560,30 @@ void main() {
     float x = lum(C) * q; x /= x + blanco_guia(); float v = x - D.d[k].y; if (!ind) D.d[k].y = x;
     if (T_.trozo > 0u && T_.trozo <= MIRADOS) { mira = min(mira * q, vec4(1.)); mira.x = min(.5 * float(cuantas) * v * v, 1.); uvec4 z = uvec4(mira * 1048576. + .5); Ruleta r = Ruleta(pc.ruleta); for (uint i = 0u; i < 4u; i++) atomicAdd(r.d[4u * kb + i], z[i]); }
   }
-  bool nitida = (T_.mov_flags & 1u) != 0u;
   if (ind) {
     if (pc.ronda == 0u) {
       float x = lum(C) * q; x /= x + (CON_RULETA ? blanco_guia() : T_.blanco); D.d[k].y = x;
       if (T_.trozo == 0u) {
         if (T_.cristal > 1u) D.d[k].z = uintBitsToFloat(ve_cristal(px) ? 1u : 0u);
-        c.d[k] = C * q; a.d[k] = A * q; n.d[k] = nitida ? normal_centro(px, forma) : N * q;
+        c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q;
       } else {
         float s = w * q / float(veces);
-        c.d[k] = c.d[k] * (1. - w) + C * s; a.d[k] = a.d[k] * (1. - w) + A * s;
-        if (!nitida) n.d[k] = n.d[k] * (1. - w) + N * s;
+        c.d[k] = c.d[k] * (1. - w) + C * s; a.d[k] = a.d[k] * (1. - w) + A * s; n.d[k] = n.d[k] * (1. - w) + N * s;
         if ((px.x & 1u) == 0u && (px.y & 1u) == 0u && veces > 1u) apunta_cola((px.x >> 1u) | ((px.y >> 1u) << 14u) | ((veces - 1u) << 28u));
       }
     } else {
       float s = w * q / float(veces);
-      c.d[k] += C * s; a.d[k] += A * s; if (!nitida) n.d[k] += N * s;
+      c.d[k] += C * s; a.d[k] += A * s; n.d[k] += N * s;
       if (sub == 0u && pc.ronda + 1u < veces && pc.cola_out != 0ul) apunta_cola(item);
     }
   } else {
     // La muestra más fuerte del píxel en todo el fotograma. En este plano deja luego el limpiador su resultado. Va un decimal por píxel,
     // seguidos, y solo se escribe si sube: con la x de cada vec3 y escribiendo siempre, cada instante costaba 0,2 ms a 1080p
     if (CON_PUNTOS) { Decimales f = Decimales(uint64_t(D)); float x = fuerte * q; if (T_.trozo == 0u || x > f.d[k]) f.d[k] = x; }
-    if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = nitida ? normal_centro(px, forma) : N * q; }
-    else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); if (!nitida) n.d[k] = mix(n.d[k], N * q, w); }
+    if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q; }
+    else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); n.d[k] = mix(n.d[k], N * q, w); }
   }
+  // Solo al cerrar la última tanda de este píxel. También en el reparto, cada bloque puede pedir un número distinto de rondas.
+  if ((OPCIONES_2 & 8u) != 0u && pc.normal_central != 0u && T_.trozo + 1u == T_.n_trozos && (!ind || pc.ronda + 1u == veces))
+    n.d[k] = mix(n.d[k], normal_centro(px, forma), .5);
 }

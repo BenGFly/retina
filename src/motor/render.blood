@@ -54,6 +54,9 @@ pub struct Ajustes {
     /// Pasa el limpiador. En `exacto` se rebajan antes los puntos sueltos (puntos.glsl), y eso ya va en lo que dan `vuelca` y
     /// `guarda_crudo`. Para la luz tal como se trazó, apágalo: lo guardado de una forma no se abre de la otra.
     pub limpiar: bool = true
+    /// Para fotos opacas con lente y obturador cerrados. Mezcla a partes iguales la normal media con la del
+    /// centro del píxel y omite el prefiltro de normales. Puede añadir ruido y parpadeo. Se desactiva con crudos o vecinos.
+    pub auxiliares_nitidos: bool = false
     /// Veces más grande que la salida, por lado, se traza y se limpia antes de reducir. Con 2, el pelo y la hierba más finos
     /// que un píxel llegan al limpiador ya separados y salen nítidos. Con 2 y la cuarta parte de `muestras` cuesta lo mismo.
     /// La memoria sí crece: con 2, los planos y los vecinos ocupan cuatro veces más.

@@ -148,6 +148,8 @@ priv const DENTRO: u64 = 2147483648
 /// Algún metal puede pasar de 0,55 de rugosidad: parte de su reflejo se sortea por coseno. Es de la segunda palabra, que tiene
 /// reservados los dos primeros bits.
 priv const METAL_RUGOSO: u64 = 4u64 << 32
+/// Solo los renders que piden esta opción compilan el rayo adicional.
+priv const NORMAL_CENTRAL: u64 = 8u64 << 32
 
 /// Lo que un material necesita que lleve el trazador.
 priv fn funciones_de(m: Material, anteriores: u64 = 0) -> u64 {

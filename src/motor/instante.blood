@@ -479,7 +479,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
     }
     z.u64(dir_cam_mov)
-    z.u32(if auxiliares_nitidos(r.a, e) { 1u32 } else { 0u32 })
+    z.u32(0)
     z.u32(partes - 1)
     assert z.uso == 336
     if r.a.causticas > 0 {

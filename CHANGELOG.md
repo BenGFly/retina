@@ -19,12 +19,12 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Added
 
 - A C library, still experimental, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
+- Set `auxiliares_nitidos: true` for sharper edges on opaque stills. It saves one denoising pass but can add noise and shimmer. Off by default. ([#54])
 
 ### Changed
 
 - In normal mode, a coat or light inside a material only costs time in scenes that use it. Frames trace 2.6 % faster on average. ([#46])
 - A material can get its first coat or inner light in the middle of a film, also with `exacto`. That frame waits 4 to 6 seconds, once. ([#46])
-- On static opaque pinhole scenes, OIDN keeps sharp pixel-center normals and skips aux prefiltering (98.9 % edge gain, 48 % faster OIDN). ([#54])
 
 ### Fixed
 

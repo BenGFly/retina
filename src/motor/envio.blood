@@ -8,13 +8,15 @@ priv fn par(mut d: Vec<u32>, v: u64) {
 
 // En el bloque de constantes de trazador.comp, `ronda` queda en el byte 32. Las direcciones de 8 bytes van en múltiplos de 8
 // incluso en modo scalar: el hueco que quedaría lo ocupa `cache_px`. Los fotones solo se mandan si los hay.
-priv fn parametros_ronda(mut d: Vec<u32>, numero: u32, cache_px: u32, ruleta: u64, guia: u64, cache: u64, fotones: u64, cuantos: u32) {
+priv fn parametros_ronda(mut d: Vec<u32>, numero: u32, cache_px: u32, ruleta: u64, guia: u64, cache: u64, fotones: u64, cuantos: u32, nitidos: bool = false) {
     d.push(numero)
     d.push(cache_px)
     par(mut d, ruleta)
     par(mut d, guia)
     par(mut d, cache)
-    if fotones != 0 { par(mut d, fotones); d.push(cuantos) }
+    // El byte 76 elige la normal de esta pose. El resto del bloque de 128 bytes se manda a cero.
+    if fotones != 0 || nitidos { par(mut d, fotones); d.push(cuantos) }
+    if nitidos { d.push(1) }
 }
 
 test "las direcciones que siguen a la ronda empiezan en el byte 40 del trazador" {
@@ -25,6 +27,11 @@ test "las direcciones que siguen a la ronda empiezan en el byte 40 del trazador"
     let f: Vec<u32> = Vec.filled(8, 0)
     parametros_ronda(mut f, 0, 16, 0, 0, 0, 0x1u64, 99)
     assert f.len() == 19 && f[16] == 1 && f[17] == 0 && f[18] == 99
+    for mapa in [0u64, 1] {
+        let n: Vec<u32> = Vec.filled(8, 0)
+        parametros_ronda(mut n, 0, 16, 0, 0, 0, mapa, 99, true)
+        assert n.len() == 20 && n[16] == mapa.to_u32() && n[17] == 0 && n[18] == 99 && n[19] == 1
+    }
 }
 
 /// Apunta la orden de doblar la malla del objeto `i` con los huesos y las expresiones que se le digan.
@@ -224,7 +231,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         let medio_alto = !reparte && !fuera && fases == 4
         let todo = Caja { x0: 0, y0: 0, x1: if medio_ancho { zw / 2 } else { zw }, y1: if medio_alto { zh / 2 } else { zh } }
         if reparte { par(mut d, 0); par(mut d, r.cola_reparto.dir) } else { par(mut d, mapa); par(mut d, 0) }
-        parametros_ronda(mut d, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas)
+        parametros_ronda(mut d, ronda, cache_px, ruleta, guia, cache, fotones, r.a.causticas, usa_nitidos(r, e))
         let calculo = r.g.camino == .Calculo
         let clase: u64 = if fuera { 1 } else { 0 }
         let area = todo.x1.to_u64() * todo.y1.to_u64()

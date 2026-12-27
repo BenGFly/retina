@@ -87,15 +87,16 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 }
 
 /// Limpia la imagen. Devuelve el control cuando el resultado ya está en la gráfica.
-pub fn Limpiador.pasa(l: Limpiador) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
-    l.pasa_auxiliares()?
+pub fn Limpiador.pasa(l: Limpiador, normal_limpia: bool = false) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
+    l.pasa_auxiliares(normal_limpia)?
     l.pasa_luz()?
 }
 
 /// Limpia el albedo y las normales en su sitio.
-pub fn Limpiador.pasa_auxiliares(l: Limpiador) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
+pub fn Limpiador.pasa_auxiliares(l: Limpiador, normal_limpia: bool = false) needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
     let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_albedo)
-    let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_normal)
+    // La normal se ha reforzado con un rayo al centro. El albedo aún necesita su prefiltro.
+    if !normal_limpia { let _ = motor.nativo.Llama.a1(l.ejecuta, l.pre_normal) }
     mira(l, "limpiar los auxiliares")?
 }
 

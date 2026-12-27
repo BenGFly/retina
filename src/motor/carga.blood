@@ -262,6 +262,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     let avisos: Vec<str> = []
     if aviso_de_angulo(e.camara.fov) is .Some(s) { avisos.push(s) }
     let opciones = funciones(e)
+    if permite_nitidos(a) { opciones = opciones | NORMAL_CENTRAL }
     let filtro = filtro_de_pixel(a.filtro_pixel, a.ancho_filtro)
     if filtro.len() != 0 { opciones = opciones | FILTRO_PIXEL }
     let pelo = (opciones & PELO) != 0
