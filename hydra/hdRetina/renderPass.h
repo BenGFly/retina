@@ -3,8 +3,11 @@
 
 #include "pxr/pxr.h"
 #include "pxr/base/gf/matrix4d.h"
+#include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/renderPass.h"
+#include "pxr/imaging/hd/rprimCollection.h"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -13,6 +16,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 class HdRetinaRenderDelegate;
 class HdRetinaRenderParam;
 class HdRetinaRenderBuffer;
+class HdRetinaMesh;
 
 /// Owns the engine. Each Execute traces one more pass and averages it into the colour buffer,
 /// so the picture refines until the configured number of passes is reached.
@@ -26,14 +30,18 @@ public:
 
 protected:
     void _Execute(HdRenderPassStateSharedPtr const &renderPassState, TfTokenVector const &renderTags) override;
-    void _MarkCollectionDirty() override {}
+    void _MarkCollectionDirty() override
+    {
+        _sceneVersion = -1;
+        _converged = false;
+    }
 
 private:
     bool _Build(unsigned int width, unsigned int height);
     void _Close();
     bool _Check(int32_t code, const char *what);
-    void _WriteFirstHit(HdRetinaRenderBuffer *depth, HdRetinaRenderBuffer *primId, HdRetinaRenderBuffer *instanceId,
-                        HdRetinaRenderBuffer *elementId);
+    bool _WriteFirstHit(HdRetinaRenderBuffer *depth, HdRetinaRenderBuffer *primId, HdRetinaRenderBuffer *instanceId,
+                        HdRetinaRenderBuffer *elementId, HdRetinaRenderBuffer *normal);
 
     HdRetinaRenderDelegate *_delegate;
     HdRetinaRenderParam *_param;
@@ -43,6 +51,8 @@ private:
     bool _broken = false;
     int _sceneVersion = -1;
     int _settingsVersion = -1;
+    unsigned int _renderTagVersion = 0;
+    TfTokenVector _renderTags;
     unsigned int _width = 0;
     unsigned int _height = 0;
     GfMatrix4d _view{0.0};
@@ -60,14 +70,19 @@ private:
     std::vector<double> _sum;
     std::vector<float> _plane;
     std::vector<float> _average;
-    std::vector<float> _normal;
     /// Stage space to the engine's metres with +Y up.
     GfMatrix4d _toEngine{1.0};
     double _metres = 1.0;
-    /// Hydra's prim id and the triangle-to-face table of each engine object, in the engine's order.
-    std::vector<int32_t> _objectPrimIds;
-    std::vector<const std::vector<int> *> _objectFaces;
-    bool _firstHitRead = false;
+    /// One entry per engine object, including lamps. Rebuilt when the scene changes.
+    struct Object {
+        int32_t primId;
+        const HdRetinaMesh *mesh;
+        double orientation;
+    };
+    std::vector<Object> _objects;
+    // A buffer can be replaced, reallocated or reused for another output between two Executes.
+    enum _Slot { Color, Normal, Depth, PrimId, InstanceId, ElementId, SlotCount };
+    std::array<uint64_t, SlotCount> _writes{};
 };
 
 PXR_NAMESPACE_CLOSE_SCOPE

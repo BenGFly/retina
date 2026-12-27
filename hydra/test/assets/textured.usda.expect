@@ -10,3 +10,5 @@ prim 0.42 0.20 /World/Wall
 prim 0.55 0.85 /World/Floor
 prim 0.73 0.75 /World/LeftHanded
 prim 0.05 0.05 -
+normal 0.73 0.75 0 0 1
+normal 0.05 0.05 0 0 0

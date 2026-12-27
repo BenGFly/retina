@@ -49,7 +49,7 @@ void HdRetinaMesh::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderPar
         transform = sceneDelegate->GetTransform(id);
     }
     if (*dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPrimvar
-                      | HdChangeTracker::DirtyNormals)) {
+                      | HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyMaterialId)) {
         _Rebuild(sceneDelegate);
     }
     static_cast<HdRetinaRenderParam *>(renderParam)->Touch();
@@ -157,6 +157,7 @@ void HdRetinaMesh::_Rebuild(HdSceneDelegate *sceneDelegate)
     const HdMeshUtil util(&topology, id);
     VtVec3iArray triangles;
     VtIntArray primitiveParams;
+    // HdMeshUtil converts left-handed winding, including face-varying primvars below.
     util.ComputeTriangleIndices(&triangles, &primitiveParams);
     if (triangles.empty() || p.empty()) {
         return;
@@ -170,7 +171,6 @@ void HdRetinaMesh::_Rebuild(HdSceneDelegate *sceneDelegate)
         }
     }
     const size_t nt = triangles.size();
-    const bool flip = topology.GetOrientation() == HdTokens->leftHanded;
 
     // Normals and uvs: per point, or per triangle corner when they are face-varying.
     VtVec3fArray pointNormals, cornerNormals;
@@ -223,10 +223,7 @@ void HdRetinaMesh::_Rebuild(HdSceneDelegate *sceneDelegate)
         // Smooth normals: every triangle adds its area-weighted normal to its three points.
         pointNormals.assign(p.size(), GfVec3f(0.0f));
         for (GfVec3i const &t : triangles) {
-            GfVec3f c = GfCross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]]);
-            if (flip) {
-                c = -c;
-            }
+            const GfVec3f c = GfCross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]]);
             for (int k = 0; k < 3; ++k) {
                 pointNormals[t[k]] += c;
             }
@@ -256,14 +253,14 @@ void HdRetinaMesh::_Rebuild(HdSceneDelegate *sceneDelegate)
                 push(triangles[t][k], t * 3 + k);
             }
             const uint32_t b = uint32_t(t * 3);
-            indices.insert(indices.end(), {b, flip ? b + 2 : b + 1, flip ? b + 1 : b + 2});
+            indices.insert(indices.end(), {b, b + 1, b + 2});
         }
     } else {
         for (size_t i = 0; i < p.size(); ++i) {
             push(int(i), 0);
         }
         for (GfVec3i const &t : triangles) {
-            indices.insert(indices.end(), {uint32_t(t[0]), uint32_t(flip ? t[2] : t[1]), uint32_t(flip ? t[1] : t[2])});
+            indices.insert(indices.end(), {uint32_t(t[0]), uint32_t(t[1]), uint32_t(t[2])});
         }
     }
 

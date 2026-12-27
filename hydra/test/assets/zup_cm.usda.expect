@@ -5,3 +5,4 @@
 prim 0.50 0.45 /World/Pillar
 prim 0.40 0.62 /World/Floor
 prim 0.10 0.90 -
+normal 0.40 0.62 0 0 1

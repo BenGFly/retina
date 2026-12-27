@@ -26,7 +26,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 - [Faro](c_api/faro/README.md) shows how to render a walk in eight directions with the C API and play it offline from one PNG. ([#57])
 - `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
-- A Hydra render delegate in [`hydra/`](hydra/README.md) renders USD stages with Retina. Tried with `render_usd` only. Thanks to @alex-hughes-miris. ([#59])
+- An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
 
 ### Changed
 

@@ -53,7 +53,7 @@ target_include_directories(hdRetina PRIVATE "${RETINA_DIR}")
 target_include_directories(hdRetina SYSTEM PRIVATE ${PXR_INCLUDE_DIRS})
 target_compile_definitions(hdRetina PRIVATE MFB_PACKAGE_NAME=hdRetina MFB_ALT_PACKAGE_NAME=hdRetina)
 target_compile_options(hdRetina PRIVATE ${HDRETINA_WARNINGS})
-target_link_libraries(hdRetina PRIVATE retina arch tf gf vt plug sdf hd hio)
+target_link_libraries(hdRetina PRIVATE retina arch tf gf vt plug ar sdf hd hio)
 
 add_executable(render_usd test/render_usd.cpp)
 set_target_properties(render_usd PROPERTIES INSTALL_RPATH "${PXR_CMAKE_DIR}/lib")

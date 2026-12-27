@@ -15,10 +15,14 @@
 #include "pxr/base/plug/plugin.h"
 #include "pxr/base/plug/thisPlugin.h"
 #include "pxr/base/tf/getenv.h"
+#include "pxr/base/tf/stringUtils.h"
 #include "pxr/base/work/loops.h"
 #include "pxr/imaging/hd/renderPassState.h"
 #include "pxr/imaging/hd/tokens.h"
 #include "pxr/imaging/hio/image.h"
+#include "pxr/usd/ar/asset.h"
+#include "pxr/usd/ar/resolver.h"
+#include "pxr/usd/ar/resolvedPath.h"
 
 #include <algorithm>
 #include <array>
@@ -27,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <string>
 
@@ -58,8 +63,7 @@ struct SurfaceImages {
     uint32_t base = 0, emission = 0, metalRoughness = 0, normal = 0;
     /// A textured ior went into the metal of the metal and roughness picture.
     bool shine = false;
-    bool baseBaked = false;
-    bool emissionBaked = false;
+    GfVec3f baseGain{1.0f}, emissionGain{1.0f};
     bool alpha = false;
 };
 
@@ -182,16 +186,9 @@ void SurfaceToFloats(HdRetinaSurface const &s, SurfaceImages const &images, floa
     for (size_t i = 0; i < RETINA_MATERIAL_FLOATS; ++i) {
         m[i] = 0.0f;
     }
-    // An image multiplies the material's own value, so a textured input leaves 1 there, or the texture's scale.
-    GfVec3f base = s.diffuseColor;
-    if (images.base != 0 && s.diffuseTexture.Wired()) {
-        base = images.baseBaked ? GfVec3f(1.0f) : GfVec3f(s.diffuseTexture.scale[0], s.diffuseTexture.scale[1], s.diffuseTexture.scale[2]);
-    }
-    GfVec3f emission = s.emissiveColor;
-    if (images.emission != 0) {
-        emission = images.emissionBaked ? GfVec3f(1.0f)
-                                        : GfVec3f(s.emissiveTexture.scale[0], s.emissiveTexture.scale[1], s.emissiveTexture.scale[2]);
-    }
+    // The engine multiplies the decoded sRGB picture by these linear values.
+    const GfVec3f base = images.base ? images.baseGain : s.diffuseColor;
+    const GfVec3f emission = images.emission ? images.emissionGain : s.emissiveColor;
     const bool roughMap = images.metalRoughness != 0 && s.roughnessTexture.Wired();
     const bool metalMap = images.metalRoughness != 0 && (s.metallicTexture.Wired() || images.shine);
     const float opacity = images.alpha ? 1.0f : s.opacity;
@@ -215,21 +212,51 @@ void SurfaceToFloats(HdRetinaSurface const &s, SurfaceImages const &images, floa
     m[RETINA_MATERIAL_NORMAL_MAP] = float(images.normal);
 }
 
-/// An image file as RGBA8 with its first row on top. `linear` says a float file's numbers were light, not sRGB.
+/// Pixels in file order, first row on top. Keep wide samples until after scale and bias:
+/// packing an EXR spanning -1 to 500 into a byte early turns black into a light source.
 struct Loaded {
-    int width = 0, height = 0;
-    bool linear = false;
-    /// What sourceColorSpace auto makes of the file: sRGB when it has 8 bits and three or four channels.
+    int width = 0, height = 0, channels = 0;
     bool srgb = false;
     std::vector<uint8_t> rgba;
+    std::vector<float> fp;
+    GfVec4f low{0.0f}, peak{1.0f};
 
-    bool Empty() const { return rgba.empty(); }
-    /// The texel of a picture of another size that covers the same place.
-    const uint8_t *At(int x, int y, int ofWidth, int ofHeight) const
+    bool Empty() const { return rgba.empty() && fp.empty(); }
+    float Sample(size_t pixel, int c) const
     {
-        const int sx = std::min(width - 1, int((int64_t(x) * width) / ofWidth));
-        const int sy = std::min(height - 1, int((int64_t(y) * height) / ofHeight));
-        return &rgba[(size_t(sy) * width + sx) * 4];
+        if (c == 3 && (channels == 1 || channels == 3)) {
+            return 1.0f;
+        }
+        // One and two channels are grey and grey with alpha.
+        const int from = channels >= 3 ? c : (c == 3 ? 1 : 0);
+        return fp[pixel * channels + from];
+    }
+
+    /// The texel of a picture of another size that covers the same place.
+    size_t At(int x, int y, int ofWidth, int ofHeight) const
+    {
+        const int sx = int(((2LL * x + 1) * width) / (2LL * ofWidth));
+        const int sy = int(((2LL * y + 1) * height) / (2LL * ofHeight));
+        return size_t(sy) * width + sx;
+    }
+
+    // Base and opacity must share a map. An output texel can straddle two mask
+    // texels on either axis. Weight their opacity by the area covered.
+    template <class Channel>
+    uint8_t Opacity(int x, int y, int w, int h, const Channel &table) const
+    {
+        if (width == w && height == h) {
+            return table[size_t(y) * width + x];
+        }
+        const int sx = x * width / w, sy = y * height / h;
+        const int right = std::max(0, (x + 1) * width - (sx + 1) * w);
+        const int bottom = std::max(0, (y + 1) * height - (sy + 1) * h);
+        auto row = [&](int r) {
+            const size_t i = size_t(r) * width + sx;
+            return (width - right) * table[i] + (right ? right * table[i + 1] : 0);
+        };
+        const int64_t total = int64_t(height - bottom) * row(sy) + (bottom ? int64_t(bottom) * row(sy + 1) : 0);
+        return uint8_t((total + width * height / 2) / (width * height));
     }
 };
 
@@ -243,85 +270,161 @@ float ToLinear(float v)
     return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
 
+// Explicit sRGB floats may exceed one. Clamp only when writing a byte.
 float ToSrgb(float v)
 {
-    v = std::clamp(v, 0.0f, 1.0f);
     return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
 }
 
-/// Halves a picture, averaging each two by two block, until its longer side fits `limit`.
-void Shrink(Loaded *image, int limit)
+/// A halving step covers two samples per axis, or three for an odd size.
+/// For example 5 -> 2 uses weights (2,2,1)/5 and (1,2,2)/5.
+struct Footprint {
+    int weight[3], count, total;
+    Footprint(int size, int i)
+    {
+        if (size == 1) {
+            weight[0] = total = count = 1;
+        } else if (size % 2 == 0) {
+            weight[0] = weight[1] = 1;
+            total = count = 2;
+        } else {
+            weight[0] = size / 2 - i;
+            weight[1] = size / 2;
+            weight[2] = i + 1;
+            count = 3;
+            total = size;
+        }
+    }
+};
+
+/// Read the first level straight from Hio. Each later level overwrites only samples already read.
+template <class T, class Read, class Decode, class Encode>
+std::vector<T> Shrink(int &width, int &height, int channels, int limit, Read read, Decode decode, Encode encode)
 {
-    while (std::max(image->width, image->height) > limit && image->width > 1 && image->height > 1) {
-        const int w = image->width / 2, h = image->height / 2;
-        std::vector<uint8_t> half(size_t(w) * h * 4);
+    std::vector<T> pixels;
+    while (std::max(width, height) > limit) {
+        const int w = std::max(1, width / 2), h = std::max(1, height / 2);
+        const bool first = pixels.empty();
+        if (first) {
+            pixels.resize(size_t(w) * h * channels);
+        }
+        auto at = [&](size_t i) { return first ? read(i) : pixels[i]; };
+        size_t to = 0;
         for (int y = 0; y < h; ++y) {
-            const uint8_t *a = &image->rgba[size_t(2 * y) * image->width * 4];
-            const uint8_t *b = a + size_t(image->width) * 4;
-            uint8_t *to = &half[size_t(y) * w * 4];
+            const Footprint rows(height, y);
             for (int x = 0; x < w; ++x) {
-                for (int c = 0; c < 4; ++c) {
-                    to[x * 4 + c] = uint8_t((a[x * 8 + c] + a[x * 8 + 4 + c] + b[x * 8 + c] + b[x * 8 + 4 + c] + 2) / 4);
+                const Footprint cols(width, x);
+                const size_t from = (size_t(2 * y) * width + 2 * x) * channels;
+                for (int c = 0; c < channels; ++c) {
+                    double sum = 0.0;
+                    for (int j = 0; j < rows.count; ++j) {
+                        for (int k = 0; k < cols.count; ++k) {
+                            const size_t i = from + (size_t(j) * width + k) * channels + c;
+                            sum += double(decode(c, at(i))) * rows.weight[j] * cols.weight[k];
+                        }
+                    }
+                    pixels[to++] = encode(c, sum / (double(rows.total) * cols.total));
                 }
             }
         }
-        image->rgba.swap(half);
-        image->width = w;
-        image->height = h;
+        width = w;
+        height = h;
     }
+    return pixels;
 }
 
-Loaded LoadImage(std::string const &path)
+// Some Hio readers deliver even a 16-bit PNG as bytes. UsdUVTexture's auto rule
+// needs the source bit depth. Read the PNG signature and IHDR through the same asset resolver.
+bool Is16BitPng(std::string const &path)
+{
+    auto &resolver = ArGetResolver();
+    if (TfStringToLower(resolver.GetExtension(path)) != "png") {
+        return false;
+    }
+    const auto asset = resolver.OpenAsset(ArResolvedPath(path));
+    uint8_t header[25];
+    return asset && asset->Read(header, sizeof(header), 0) == sizeof(header)
+           && std::memcmp(header, "\x89PNG\r\n\x1a\n", 8) == 0
+           && std::memcmp(header + 12, "IHDR", 4) == 0 && header[24] == 16;
+}
+
+/// Filter in linear light. Both raw and sRGB copies can share the input buffer.
+Loaded MakeImage(std::vector<uint8_t> &file, HioImage::StorageSpec const &spec, int limit,
+                 bool autoSrgb, bool filterSrgb)
 {
     Loaded out;
-    HioImageSharedPtr image = HioImage::OpenForReading(path);
-    if (!image) {
-        return out;
-    }
-    // The reader hands pixels over only in the file's own format.
-    HioImage::StorageSpec spec;
-    spec.width = image->GetWidth();
-    spec.height = image->GetHeight();
-    spec.depth = 1;
-    spec.format = image->GetFormat();
-    spec.flipped = false;
-    const int channels = int(HioGetComponentCount(spec.format));
+    out.width = spec.width;
+    out.height = spec.height;
+    out.srgb = autoSrgb;
+    const int channels = out.channels = int(HioGetComponentCount(spec.format));
     const HioType type = HioGetHioType(spec.format);
     const size_t bytes = HioGetDataSizeOfType(type);
-    if (spec.width <= 0 || spec.height <= 0 || channels < 1 || channels > 4
-        || (type != HioTypeUnsignedByte && type != HioTypeUnsignedShort && type != HioTypeHalfFloat && type != HioTypeFloat)) {
+    // At full size every colour space shares the original bytes.
+    if (type == HioTypeUnsignedByte && channels == 4 && std::max(out.width, out.height) <= limit) {
+        out.rgba.swap(file);
         return out;
     }
-    const size_t count = size_t(spec.width) * spec.height;
-    std::vector<uint8_t> file(count * channels * bytes);
-    spec.data = file.data();
-    if (!image->Read(spec)) {
-        return out;
-    }
-    auto value = [&](size_t i, int c) -> uint8_t {
-        const uint8_t *at = &file[(i * channels + c) * bytes];
-        switch (type) {
-        case HioTypeUnsignedByte:
-            return *at;
-        case HioTypeUnsignedShort: {
-            uint16_t v;
-            std::memcpy(&v, at, 2);
-            return uint8_t((uint32_t(v) * 255u + 32767u) / 65535u);
-        }
-        case HioTypeHalfFloat: {
-            GfHalf v;
-            std::memcpy(static_cast<void *>(&v), at, 2);
-            return ToByte(float(v));
-        }
-        default: {
+    const int colours = filterSrgb ? (channels < 3 ? 1 : 3) : 0;
+    if (type != HioTypeUnsignedByte) {
+        auto readFloat = [&](size_t i) {
+            const uint8_t *at = &file[i * bytes];
             float v;
-            std::memcpy(&v, at, 4);
-            return ToByte(v);
+            if (type == HioTypeUnsignedShort) {
+                uint16_t n;
+                std::memcpy(&n, at, 2);
+                return float(n) / 65535.0f;
+            }
+            if (type == HioTypeHalfFloat) {
+                GfHalf half;
+                std::memcpy(static_cast<void *>(&half), at, 2);
+                v = float(half);
+            } else {
+                std::memcpy(&v, at, 4);
+            }
+            return std::isfinite(v) ? v : 0.0f;
+        };
+        out.fp = Shrink<float>(out.width, out.height, channels, limit, readFloat,
+            [colours](int c, float v) { return c < colours ? ToLinear(v) : v; },
+            [colours](int c, double v) { return c < colours ? ToSrgb(float(v)) : float(v); });
+        const size_t count = size_t(out.width) * out.height;
+        if (out.fp.empty()) {
+            out.fp.resize(count * channels);
+            for (size_t i = 0; i < out.fp.size(); ++i) {
+                out.fp[i] = readFloat(i);
+            }
+        } else if (out.fp.size() > count * channels) {
+            out.fp.resize(count * channels);
+            out.fp.shrink_to_fit();
         }
+        for (int c = 0; c < 4; ++c) {
+            out.low[c] = out.peak[c] = out.Sample(0, c);
         }
-    };
-    out.linear = type == HioTypeHalfFloat || type == HioTypeFloat;
-    out.srgb = type == HioTypeUnsignedByte && channels >= 3;
+        for (size_t i = 1; i < count; ++i) {
+            for (int c = 0; c < 4; ++c) {
+                const float v = out.Sample(i, c);
+                out.low[c] = std::min(out.low[c], v);
+                out.peak[c] = std::max(out.peak[c], v);
+            }
+        }
+        return out;
+    }
+    static const auto linear = [] {
+        std::array<float, 256> table;
+        for (size_t i = 0; i < table.size(); ++i) {
+            table[i] = ToLinear(float(i) / 255.0f);
+        }
+        return table;
+    }();
+    auto bytes8 = Shrink<uint8_t>(out.width, out.height, channels, limit, [&](size_t i) { return file[i]; },
+        [colours](int c, uint8_t v) { return c < colours ? linear[v] : float(v); },
+        [colours](int c, double v) { return c < colours ? ToByte(ToSrgb(float(v))) : uint8_t(v + 0.5); });
+    const size_t count = size_t(out.width) * out.height;
+    if (channels == 4 && bytes8.size() == count * 4) {
+        out.rgba.swap(bytes8);
+        return out;
+    }
+    auto const &pixels = bytes8.empty() ? file : bytes8;
+    auto value = [&](size_t i, int c) { return pixels[i * channels + c]; };
     out.rgba.resize(count * 4);
     for (size_t i = 0; i < count; ++i) {
         uint8_t *to = &out.rgba[i * 4];
@@ -331,8 +434,6 @@ Loaded LoadImage(std::string const &path)
         to[2] = channels >= 3 ? value(i, 2) : to[0];
         to[3] = channels == 4 ? value(i, 3) : (channels == 2 ? value(i, 1) : 255);
     }
-    out.width = spec.width;
-    out.height = spec.height;
     return out;
 }
 
@@ -412,49 +513,136 @@ uint32_t Rgb9e5(float r, float g, float b)
     return part(r) | (part(g) << 9) | (part(b) << 18) | (uint32_t(e) << 27);
 }
 
-/// Image files read once per build, and the pictures made from them for the engine.
-struct ImageShelf {
-    int limit = 4096;
-    std::map<std::string, Loaded> files;
-    std::map<std::string, uint32_t> made;
+/// UsdUVTexture never decodes alpha. Auto selects sRGB only for 8-bit RGB(A).
+bool DecodeSrgb(HdRetinaTexture const &t, Loaded const &file, int c)
+{
+    return c < 3 && !t.raw && (t.srgb || file.srgb);
+}
 
-    Loaded const &File(std::string const &path)
+/// Read each path once. Only a reduced image used in both spaces needs two sets of pixels.
+struct ImageFile {
+    bool raw = false, srgb = false, automatic = false;
+    Loaded image, colour;
+
+    void Request(HdRetinaTexture const &t, bool normal)
     {
-        auto known = files.find(path);
-        if (known == files.end()) {
-            known = files.emplace(path, LoadImage(path)).first;
-            if (known->second.Empty()) {
-                TF_WARN("hdRetina: cannot read the image %s", path.c_str());
-            }
-            Shrink(&known->second, limit);
+        if (!normal && t.channel == 3) {
+            return; // Either reduction can supply alpha.
         }
-        return known->second;
+        if (normal || t.raw) {
+            raw = true;
+        } else if (t.srgb) {
+            srgb = true;
+        } else {
+            automatic = true;
+        }
+    }
+
+    void Read(std::string const &path, int limit)
+    {
+        HioImageSharedPtr reader = HioImage::OpenForReading(path);
+        if (!reader) {
+            return;
+        }
+        // The reader hands pixels over only in the file's own format.
+        HioImage::StorageSpec spec;
+        spec.width = reader->GetWidth();
+        spec.height = reader->GetHeight();
+        spec.depth = 1;
+        spec.format = reader->GetFormat();
+        spec.flipped = false;
+        const int channels = int(HioGetComponentCount(spec.format));
+        const HioType type = HioGetHioType(spec.format);
+        if (spec.width <= 0 || spec.height <= 0 || channels < 1 || channels > 4
+            || (type != HioTypeUnsignedByte && type != HioTypeUnsignedShort && type != HioTypeHalfFloat && type != HioTypeFloat)) {
+            return;
+        }
+        std::vector<uint8_t> file(size_t(spec.width) * spec.height * channels * HioGetDataSizeOfType(type));
+        spec.data = file.data();
+        if (!reader->Read(spec)) {
+            return;
+        }
+        const bool autoSrgb = type == HioTypeUnsignedByte && channels >= 3 && !Is16BitPng(path);
+        const bool needRaw = raw || (automatic && !autoSrgb);
+        const bool needSrgb = srgb || (automatic && autoSrgb);
+        image = MakeImage(file, spec, limit, autoSrgb, needSrgb && !needRaw);
+        if (needRaw && needSrgb && std::max(spec.width, spec.height) > limit) {
+            colour = MakeImage(file, spec, limit, autoSrgb, true);
+        }
     }
 };
 
-/// One number of a texture as the surface reads it: the chosen channel, scaled and biased.
-/// One number of a picture for a material input that is not a colour. UsdUVTexture decodes sRGB for these as
-/// well when the texture says so, or says nothing and the file is 8 bits of RGB; alpha is never encoded.
-float Number(HdRetinaTexture const &t, Loaded const &file, const uint8_t *texel)
-{
-    const int c = t.channel < 0 ? 0 : t.channel;
-    float stored = float(texel[c]) / 255.0f;
-    if (c < 3 && !t.raw && (t.srgb || file.srgb)) {
-        stored = ToLinear(stored);
+/// Image files read once per build, and the pictures made from them for the engine.
+struct ImageShelf {
+    int limit = 4096;
+    std::map<std::string, ImageFile> files;
+    struct Picture {
+        uint32_t id;
+        GfVec3f gain;
+        bool alpha;
+    };
+    std::map<std::string, Picture> made;
+
+    Loaded const &File(HdRetinaTexture const &t, bool normal = false) const
+    {
+        ImageFile const &file = files.at(t.file);
+        return !normal && !file.colour.Empty() && DecodeSrgb(t, file.image, t.channel) ? file.colour : file.image;
     }
-    return std::clamp(stored * t.scale[c] + t.bias[c], 0.0f, 1.0f);
+
+    Loaded const *Texture(HdRetinaTexture const &t) const
+    {
+        if (!t.Wired()) {
+            return nullptr;
+        }
+        Loaded const &file = File(t);
+        return file.Empty() ? nullptr : &file;
+    }
+};
+
+/// Decode colour before applying the UsdUVTexture scale and bias. Alpha is always linear.
+float TextureValue(HdRetinaTexture const &t, Loaded const &file, int c, float stored)
+{
+    const float linear = DecodeSrgb(t, file, c) ? ToLinear(stored) : stored;
+    return linear * t.scale[c] + t.bias[c];
 }
 
-/// Number() for every byte a texel can hold: a picture has millions of texels and 256 values.
-std::array<uint8_t, 256> NumberTable(HdRetinaTexture const &t, Loaded const &file)
-{
-    std::array<uint8_t, 256> table;
-    uint8_t texel[4];
-    for (int v = 0; v < 256; ++v) {
-        texel[0] = texel[1] = texel[2] = texel[3] = uint8_t(v);
-        table[v] = ToByte(Number(t, file, texel));
+/// Byte images need just a lookup table. For higher precision, transform each
+/// sample once, before resampling the channel into a shared engine texture.
+template <class T>
+struct Channel {
+    const Loaded *file = nullptr;
+    int channel = 0;
+    std::array<T, 256> table{};
+    std::vector<T> values;
+
+    T operator[](size_t i) const
+    {
+        return values.empty() ? table[file->rgba[i * 4 + channel]] : values[i];
     }
-    return table;
+};
+
+template <class T, class Transform>
+Channel<T> Values(HdRetinaTexture const &t, Loaded const &file, Transform transform)
+{
+    Channel<T> out;
+    out.file = &file;
+    const int c = out.channel = std::max(0, t.channel);
+    if (file.fp.empty()) {
+        for (size_t i = 0; i < out.table.size(); ++i) {
+            out.table[i] = transform(TextureValue(t, file, c, float(i) / 255.0f));
+        }
+    } else {
+        out.values.resize(size_t(file.width) * file.height);
+        for (size_t i = 0; i < out.values.size(); ++i) {
+            out.values[i] = transform(TextureValue(t, file, c, file.Sample(i, c)));
+        }
+    }
+    return out;
+}
+
+Channel<uint8_t> NumberTable(HdRetinaTexture const &t, Loaded const &file)
+{
+    return Values<uint8_t>(t, file, ToByte);
 }
 
 /// Runs `row(y)` for every row of a picture, on all cores.
@@ -468,62 +656,87 @@ void EachRow(int height, Row const &row)
     }, 64);
 }
 
-/// How much of a mirror each byte of an ior texture makes the surface, 0 to 1, beyond what `base` (the
+/// How much of a mirror each texel of an ior texture makes the surface, 0 to 1, beyond what `base` (the
 /// material's constant ior) already reflects. The engine has one ior for a material, so a textured one is
 /// folded into the metal and base colour pictures. An ior below 1 reflects all light past its critical
 /// angle: 1 - ior^2 of what falls on the surface, which is how exporters that write a specular map into
 /// ior get their white trims.
-std::array<float, 256> ShineTable(HdRetinaTexture const &t, Loaded const &file, float base)
+Channel<float> ShineTable(HdRetinaTexture const &t, Loaded const &file, float base)
 {
     auto facing = [](float ior) {
         const float r = (ior - 1.0f) / (ior + 1.0f);
         return r * r;
     };
-    const int c = t.channel < 0 ? 0 : t.channel;
-    const bool decode = c < 3 && !t.raw && (t.srgb || file.srgb);
     const float floor = facing(std::max(base, 1.0f));
-    std::array<float, 256> table;
-    for (int v = 0; v < 256; ++v) {
-        const float stored = float(v) / 255.0f;
-        const float ior = std::max(0.0f, (decode ? ToLinear(stored) : stored) * t.scale[c] + t.bias[c]);
+    return Values<float>(t, file, [=](float value) {
+        const float ior = std::max(0.0f, value);
         const float mirror = ior >= 1.0f ? facing(ior) : 1.0f - ior * ior * (1.0f - facing(ior));
-        table[v] = std::clamp((mirror - floor) / (1.0f - floor), 0.0f, 1.0f);
-    }
-    return table;
+        return std::clamp((mirror - floor) / (1.0f - floor), 0.0f, 1.0f);
+    });
 }
 
-/// Colour picture for the base or the emission: sRGB bytes. Sets `baked` when scale and bias went into the pixels.
-std::vector<uint8_t> ColourPicture(HdRetinaTexture const &t, Loaded const &file, bool *baked)
+/// The engine reads sRGB bytes and multiplies them by a linear colour.
+std::vector<uint8_t> ColourPicture(HdRetinaTexture const &t, Loaded const &file, int w, int h,
+                                   bool emission, GfVec3f *gain)
 {
-    const bool plain = !t.raw && !file.linear && t.channel < 0 && t.bias[0] == 0.0f && t.bias[1] == 0.0f && t.bias[2] == 0.0f;
-    *baked = !plain;
-    if (plain) {
+    const bool plain = DecodeSrgb(t, file, 0) && file.fp.empty() && t.channel < 0 &&
+                       t.scale[0] >= 0.0f && t.scale[1] >= 0.0f && t.scale[2] >= 0.0f &&
+                       t.bias[0] == 0.0f && t.bias[1] == 0.0f && t.bias[2] == 0.0f;
+    const bool sameSize = w == file.width && h == file.height;
+    *gain = plain ? GfVec3f(t.scale[0], t.scale[1], t.scale[2]) : GfVec3f(1.0f);
+    if (plain && sameSize) {
         return file.rgba;
     }
-    std::vector<uint8_t> out(file.rgba.size());
-    const bool data = t.raw || file.linear;
-    // What each stored byte becomes, for each of the three channels read.
+    std::vector<uint8_t> out(size_t(w) * h * 4);
     std::array<std::array<uint8_t, 256>, 3> table;
     int from[3];
     for (int c = 0; c < 3; ++c) {
-        from[c] = t.channel < 0 ? c : t.channel;
-        for (int v = 0; v < 256; ++v) {
-            const float stored = float(v) / 255.0f;
-            const float light = (data ? stored : ToLinear(stored)) * t.scale[from[c]] + t.bias[from[c]];
-            table[c][v] = ToByte(ToSrgb(light));
+        const int src = t.channel < 0 ? c : t.channel;
+        from[c] = src;
+        if (emission && !plain) {
+            // Either endpoint can be the brightest when the scale is negative.
+            (*gain)[c] = std::max({1.0f, TextureValue(t, file, src, file.low[src]),
+                                   TextureValue(t, file, src, file.peak[src])});
+        }
+        if (file.fp.empty()) {
+            for (int v = 0; v < 256; ++v) {
+                table[c][v] = plain ? uint8_t(v)
+                    : ToByte(ToSrgb(TextureValue(t, file, src, float(v) / 255.0f) / (*gain)[c]));
+            }
         }
     }
-    EachRow(file.height, [&](int y) {
-        const uint8_t *in = &file.rgba[size_t(y) * file.width * 4];
-        uint8_t *to = &out[size_t(y) * file.width * 4];
-        for (int x = 0; x < file.width; ++x, in += 4, to += 4) {
-            to[0] = table[0][in[from[0]]];
-            to[1] = table[1][in[from[1]]];
-            to[2] = table[2][in[from[2]]];
-            to[3] = in[3];
+    EachRow(h, [&](int y) {
+        uint8_t *to = &out[size_t(y) * w * 4];
+        for (int x = 0; x < w; ++x, to += 4) {
+            const size_t i = sameSize ? size_t(y) * w + x : file.At(x, y, w, h);
+            for (int c = 0; c < 3; ++c) {
+                const int src = from[c];
+                to[c] = file.fp.empty() ? table[c][file.rgba[i * 4 + src]]
+                    : ToByte(ToSrgb(TextureValue(t, file, src, file.Sample(i, src)) / (*gain)[c]));
+            }
+            to[3] = 255; // Opacity is supplied separately.
         }
     });
     return out;
+}
+
+// VkTransformMatrixKHR needs three independent axes. Test the actual floats sent
+// to Retina, relative to their lengths so even a very small model can be drawn.
+int InstanceTransform(const GfMatrix4d &matrix, float (&t)[12], const char *name)
+{
+    for (int row = 0; row < 4; ++row) {
+        for (int c = 0; c < 3; ++c) {
+            t[row * 3 + c] = float(matrix[row][c]);
+        }
+    }
+    const GfVec3d x(t[0], t[1], t[2]), y(t[3], t[4], t[5]), z(t[6], t[7], t[8]);
+    const double determinant = GfDot(GfCross(x, y), z);
+    const double scale = x.GetLength() * y.GetLength() * z.GetLength();
+    if (!std::isfinite(determinant) || std::abs(determinant) <= std::numeric_limits<float>::epsilon() * scale) {
+        TF_WARN("hdRetina: skipping %s with a singular transform", name);
+        return 0;
+    }
+    return determinant < 0.0 ? -1 : 1;
 }
 
 } // namespace
@@ -578,15 +791,16 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
     }
 
     const std::string up = _delegate->GetRenderSetting<std::string>(HdRetinaRenderSettingsTokens->upAxis, "Y");
-    const double metres = _delegate->GetRenderSetting<double>(HdRetinaRenderSettingsTokens->metersPerUnit, 1.0);
+    // usdview exposes float controls. Hosts passing the stage metadata directly use a double.
+    const VtValue units = _delegate->GetRenderSetting(HdRetinaRenderSettingsTokens->metersPerUnit);
+    const double metres = units.IsHolding<double>() ? units.UncheckedGet<double>() : units.GetWithDefault(1.0f);
     _toEngine = GfMatrix4d(1.0);
     if (up == "Z" || up == "z") {
         _toEngine.SetRotate(GfRotation(GfVec3d(1.0, 0.0, 0.0), -90.0));
     }
-    _metres = metres > 0.0 ? metres : 1.0;
+    _metres = std::isfinite(metres) && metres > 0.0 ? metres : 1.0;
     _toEngine = _toEngine * GfMatrix4d().SetScale(_metres);
-    _objectPrimIds.clear();
-    _objectFaces.clear();
+    _objects.clear();
 
     // HDRETINA_TIMING=1 prints how long each part of the build takes.
     const bool timing = !TfGetenv("HDRETINA_TIMING").empty();
@@ -602,40 +816,39 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
     ImageShelf shelf;
     // The engine takes pictures up to 4096 on a side; the default keeps big texture sets within memory.
     shelf.limit = std::clamp(_delegate->GetRenderSetting<int>(HdRetinaRenderSettingsTokens->maxTextureSize, 2048), 16, 4096);
-    auto give = [&](std::string const &key, int w, int h, std::vector<uint8_t> const &pixels, uint32_t *id) {
+    auto give = [&](std::string const &key, int w, int h, std::vector<uint8_t> const &pixels, uint32_t *id,
+                    GfVec3f gain = GfVec3f(1.0f), bool alpha = false) {
         if (!_Check(retina_add_image(_engine, uint32_t(w), uint32_t(h), pixels.data(), pixels.size(), id), "retina_add_image")) {
             return false;
         }
-        shelf.made[key] = *id;
+        shelf.made.emplace(key, ImageShelf::Picture{*id, gain, alpha});
         return true;
     };
     // Reading and shrinking the files is most of the wait on a textured stage: do them all at once.
     {
-        std::vector<std::string> wanted;
         for (auto const &entry : _param->materials) {
             HdRetinaSurface const &s = entry.second->surface;
             for (HdRetinaTexture const *t : {&s.diffuseTexture, &s.emissiveTexture, &s.roughnessTexture, &s.metallicTexture,
                                              &s.opacityTexture, &s.normalTexture, &s.iorTexture}) {
                 if (t->Wired()) {
-                    wanted.push_back(t->file);
+                    shelf.files[t->file].Request(*t, t == &s.normalTexture);
                 }
             }
         }
-        std::sort(wanted.begin(), wanted.end());
-        wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
-        std::vector<Loaded> read(wanted.size());
-        const int limit = shelf.limit;
+        std::vector<decltype(shelf.files)::value_type *> wanted;
+        for (auto &file : shelf.files) {
+            wanted.push_back(&file);
+        }
         WorkParallelForN(wanted.size(), [&](size_t begin, size_t end) {
             for (size_t i = begin; i < end; ++i) {
-                read[i] = LoadImage(wanted[i]);
-                Shrink(&read[i], limit);
+                auto &file = *wanted[i];
+                file.second.Read(file.first, shelf.limit);
             }
         }, 1);
-        for (size_t i = 0; i < wanted.size(); ++i) {
-            if (read[i].Empty()) {
-                TF_WARN("hdRetina: cannot read the image %s", wanted[i].c_str());
+        for (auto const &file : shelf.files) {
+            if (file.second.image.Empty()) {
+                TF_WARN("hdRetina: cannot read the image %s", file.first.c_str());
             }
-            shelf.files.emplace(wanted[i], std::move(read[i]));
         }
     }
     lap("reading image files");
@@ -644,64 +857,68 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
         HdRetinaSurface const &s = entry.second->surface;
         SurfaceImages images;
 
-        // Base colour, with the opacity in its alpha when a texture drives it.
-        if (s.diffuseTexture.Wired() || s.opacityTexture.Wired()) {
-            Loaded const *colour = s.diffuseTexture.Wired() ? &shelf.File(s.diffuseTexture.file) : nullptr;
-            Loaded const *shine = colour && !colour->Empty() && s.iorTexture.Wired() ? &shelf.File(s.iorTexture.file) : nullptr;
-            if (shine && shine->Empty()) {
-                shine = nullptr;
+        Loaded const *colour = shelf.Texture(s.diffuseTexture);
+        Loaded const *alpha = shelf.Texture(s.opacityTexture);
+        Loaded const *metal = shelf.Texture(s.metallicTexture);
+        // A fully metallic surface already reflects its own colour.
+        Loaded const *shine = (metal || s.metallic != 1.0f) ? shelf.Texture(s.iorTexture) : nullptr;
+        // Base colour, opacity and the white part of a textured ior share one picture.
+        if (colour || alpha || shine) {
+            std::string key = "base|" + s.diffuseTexture.Key() + "|" + s.opacityTexture.Key();
+            if (shine) {
+                key += TfStringPrintf("|ior|%s|%s|%g,%g", s.iorTexture.Key().c_str(), s.metallicTexture.Key().c_str(), s.metallic, s.ior);
+                if (!colour) {
+                    key += TfStringPrintf("|rgb|%.9g,%.9g,%.9g", s.diffuseColor[0], s.diffuseColor[1], s.diffuseColor[2]);
+                }
             }
-            const std::string key = "base|" + s.diffuseTexture.Key() + "|" + s.opacityTexture.Key() +
-                (shine ? TfStringPrintf("|ior|%s|%s|%g,%g", s.iorTexture.Key().c_str(), s.metallicTexture.Key().c_str(), s.metallic, s.ior) : std::string());
             auto known = shelf.made.find(key);
-            Loaded const *alpha = s.opacityTexture.Wired() ? &shelf.File(s.opacityTexture.file) : nullptr;
-            if (colour && colour->Empty()) {
-                colour = nullptr;
-            }
-            if (alpha && alpha->Empty()) {
-                alpha = nullptr;
-            }
-            if (colour || alpha) {
-                const int w = colour ? colour->width : alpha->width, h = colour ? colour->height : alpha->height;
+            if (known != shelf.made.end()) {
+                images.base = known->second.id;
+                images.baseGain = known->second.gain;
+                images.alpha = known->second.alpha;
+            } else {
+                int w = 1, h = 1;
+                for (Loaded const *file : {colour, alpha, shine, shine ? metal : nullptr}) {
+                    if (file) {
+                        w = std::max(w, file->width);
+                        h = std::max(h, file->height);
+                    }
+                }
                 std::vector<uint8_t> pixels;
                 if (colour) {
-                    pixels = ColourPicture(s.diffuseTexture, *colour, &images.baseBaked);
-                    if (shine && known == shelf.made.end()) {
-                        // Where a textured ior makes a mirror of a surface that is no metal, the mirror is white.
-                        Loaded const *metal = s.metallicTexture.Wired() ? &shelf.File(s.metallicTexture.file) : nullptr;
-                        if (metal && metal->Empty()) {
-                            metal = nullptr;
-                        }
-                        const std::array<float, 256> mirror = ShineTable(s.iorTexture, *shine, s.ior);
-                        const std::array<uint8_t, 256> metallic = metal ? NumberTable(s.metallicTexture, *metal) : std::array<uint8_t, 256>();
-                        const int shineChannel = std::max(0, s.iorTexture.channel), metalChannel = std::max(0, s.metallicTexture.channel);
-                        EachRow(h, [&](int y) {
-                            for (int x = 0; x < w; ++x) {
-                                const float m = metal ? float(metallic[metal->At(x, y, w, h)[metalChannel]]) / 255.0f : s.metallic;
-                                const float white = mirror[shine->At(x, y, w, h)[shineChannel]] * (1.0f - m);
-                                if (white > 0.0f) {
-                                    uint8_t *to = &pixels[(size_t(y) * w + x) * 4];
-                                    for (int c = 0; c < 3; ++c) {
-                                        const float light = ToLinear(float(to[c]) / 255.0f);
-                                        to[c] = ToByte(ToSrgb(light + (1.0f - light) * white));
-                                    }
-                                }
-                            }
-                        });
-                    }
+                    pixels = ColourPicture(s.diffuseTexture, *colour, w, h, false, &images.baseGain);
                 } else {
-                    // Only the opacity is textured: a white picture leaves the constant colour as it is.
                     pixels.assign(size_t(w) * h * 4, 255);
                 }
+                if (shine) {
+                    // Apply the tint before whitening so the mirror stays white.
+                    const GfVec3f tint = colour ? images.baseGain : s.diffuseColor;
+                    const bool tinted = tint != GfVec3f(1.0f);
+                    const auto mirror = ShineTable(s.iorTexture, *shine, s.ior);
+                    const auto metallic = metal ? NumberTable(s.metallicTexture, *metal) : Channel<uint8_t>();
+                    EachRow(h, [&](int y) {
+                        for (int x = 0; x < w; ++x) {
+                            const float m = metal ? float(metallic[metal->At(x, y, w, h)]) / 255.0f : s.metallic;
+                            const float white = mirror[shine->At(x, y, w, h)] * (1.0f - m);
+                            if (white > 0.0f || tinted) {
+                                uint8_t *to = &pixels[(size_t(y) * w + x) * 4];
+                                for (int c = 0; c < 3; ++c) {
+                                    const float light = tint[c] * ToLinear(float(to[c]) / 255.0f);
+                                    to[c] = ToByte(ToSrgb(light + (1.0f - light) * white));
+                                }
+                            }
+                        }
+                    });
+                    images.baseGain = GfVec3f(1.0f);
+                }
                 std::atomic<bool> seeThrough(false);
-                const std::array<uint8_t, 256> opacity = alpha ? NumberTable(s.opacityTexture, *alpha) : std::array<uint8_t, 256>();
-                const int channel = std::max(0, s.opacityTexture.channel);
+                const auto opacity = alpha ? NumberTable(s.opacityTexture, *alpha) : Channel<uint8_t>();
                 EachRow(h, [&](int y) {
                     bool any = false;
                     for (int x = 0; x < w; ++x) {
                         uint8_t &a = pixels[(size_t(y) * w + x) * 4 + 3];
-                        a = alpha ? opacity[alpha->At(x, y, w, h)[channel]] : 255;
-                        any = any || a < 254;
+                        a = alpha ? alpha->Opacity(x, y, w, h, opacity) : 255;
+                        any = any || a < 255;
                     }
                     if (any) {
                         seeThrough = true;
@@ -709,71 +926,60 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
                 });
                 // Exporters often wire the alpha of a picture that has none: that surface stays opaque.
                 images.alpha = seeThrough;
-                if (known != shelf.made.end()) {
-                    images.base = known->second;
-                } else if (!give(key, w, h, pixels, &images.base)) {
+                if (!give(key, w, h, pixels, &images.base, images.baseGain, images.alpha)) {
                     return false;
                 }
-                if (!colour) {
-                    images.baseBaked = false;
-                }
+            }
+            if (!colour && !shine) {
+                // A white opacity mask can be shared by materials of different colours.
+                images.baseGain = s.diffuseColor;
             }
         }
         if (s.emissiveTexture.Wired()) {
             const std::string key = "emission|" + s.emissiveTexture.Key();
-            Loaded const &file = shelf.File(s.emissiveTexture.file);
+            Loaded const &file = shelf.File(s.emissiveTexture);
             if (!file.Empty()) {
-                const std::vector<uint8_t> pixels = ColourPicture(s.emissiveTexture, file, &images.emissionBaked);
                 auto known = shelf.made.find(key);
                 if (known != shelf.made.end()) {
-                    images.emission = known->second;
-                } else if (!give(key, file.width, file.height, pixels, &images.emission)) {
-                    return false;
+                    images.emission = known->second.id;
+                    images.emissionGain = known->second.gain;
+                } else {
+                    const auto pixels = ColourPicture(s.emissiveTexture, file, file.width, file.height, true, &images.emissionGain);
+                    if (!give(key, file.width, file.height, pixels, &images.emission, images.emissionGain)) {
+                        return false;
+                    }
                 }
             }
         }
         // Roughness in green and metal in blue, as the engine reads them; an input without a texture stays 1 there.
         if (s.roughnessTexture.Wired() || s.metallicTexture.Wired() || s.iorTexture.Wired()) {
-            Loaded const *shine = s.iorTexture.Wired() ? &shelf.File(s.iorTexture.file) : nullptr;
-            if (shine && shine->Empty()) {
-                shine = nullptr;
-            }
             const std::string key = "mr|" + s.roughnessTexture.Key() + "|" + s.metallicTexture.Key() +
                 (shine ? TfStringPrintf("|ior|%s|%g,%g", s.iorTexture.Key().c_str(), s.metallic, s.ior) : std::string());
-            Loaded const *rough = s.roughnessTexture.Wired() ? &shelf.File(s.roughnessTexture.file) : nullptr;
-            Loaded const *metal = s.metallicTexture.Wired() ? &shelf.File(s.metallicTexture.file) : nullptr;
-            if (rough && rough->Empty()) {
-                rough = nullptr;
-            }
-            if (metal && metal->Empty()) {
-                metal = nullptr;
-            }
+            Loaded const *rough = shelf.Texture(s.roughnessTexture);
             auto known = shelf.made.find(key);
             images.shine = shine != nullptr;
             if (known != shelf.made.end()) {
-                images.metalRoughness = known->second;
+                images.metalRoughness = known->second.id;
             } else if (rough || metal || shine) {
                 const int w = std::max({rough ? rough->width : 0, metal ? metal->width : 0, shine ? shine->width : 0});
                 const int h = std::max({rough ? rough->height : 0, metal ? metal->height : 0, shine ? shine->height : 0});
-                const std::array<float, 256> mirror = shine ? ShineTable(s.iorTexture, *shine, s.ior) : std::array<float, 256>();
-                const int shineChannel = std::max(0, s.iorTexture.channel);
+                const auto mirror = shine ? ShineTable(s.iorTexture, *shine, s.ior) : Channel<float>();
                 std::vector<uint8_t> pixels(size_t(w) * h * 4, 255);
-                const std::array<uint8_t, 256> roughness = rough ? NumberTable(s.roughnessTexture, *rough) : std::array<uint8_t, 256>();
-                const std::array<uint8_t, 256> metallic = metal ? NumberTable(s.metallicTexture, *metal) : std::array<uint8_t, 256>();
-                const int roughChannel = std::max(0, s.roughnessTexture.channel), metalChannel = std::max(0, s.metallicTexture.channel);
+                const auto roughness = rough ? NumberTable(s.roughnessTexture, *rough) : Channel<uint8_t>();
+                const auto metallic = metal ? NumberTable(s.metallicTexture, *metal) : Channel<uint8_t>();
                 EachRow(h, [&](int y) {
                     for (int x = 0; x < w; ++x) {
                         uint8_t *to = &pixels[(size_t(y) * w + x) * 4];
                         if (rough) {
-                            to[1] = roughness[rough->At(x, y, w, h)[roughChannel]];
+                            to[1] = roughness[rough->At(x, y, w, h)];
                         }
                         if (metal) {
-                            to[2] = metallic[metal->At(x, y, w, h)[metalChannel]];
+                            to[2] = metallic[metal->At(x, y, w, h)];
                         }
                         if (shine) {
                             // The picture then holds all of the metal: the constant too, when no texture drives it.
                             const float m = metal ? float(to[2]) / 255.0f : s.metallic;
-                            to[2] = ToByte(1.0f - (1.0f - m) * (1.0f - mirror[shine->At(x, y, w, h)[shineChannel]]));
+                            to[2] = ToByte(1.0f - (1.0f - m) * (1.0f - mirror[shine->At(x, y, w, h)]));
                         }
                     }
                 });
@@ -783,26 +989,38 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
             }
         }
         if (s.normalTexture.Wired()) {
-            Loaded const &file = shelf.File(s.normalTexture.file);
+            Loaded const &file = shelf.File(s.normalTexture, true);
             const std::string key = "normal|" + s.normalTexture.file;
             auto known = shelf.made.find(key);
             if (known != shelf.made.end()) {
-                images.normal = known->second;
-            } else if (!file.Empty() && !give(key, file.width, file.height, file.rgba, &images.normal)) {
-                return false;
+                images.normal = known->second.id;
+            } else if (!file.Empty()) {
+                // A normal map is raw, even if the file contains HDR values.
+                std::vector<uint8_t> raw;
+                if (!file.fp.empty()) {
+                    raw.resize(size_t(file.width) * file.height * 4, 255);
+                    for (size_t i = 0; i < raw.size() / 4; ++i) {
+                        for (int c = 0; c < 3; ++c) {
+                            raw[i * 4 + c] = ToByte(file.Sample(i, c));
+                        }
+                    }
+                }
+                if (!give(key, file.width, file.height, raw.empty() ? file.rgba : raw, &images.normal)) {
+                    return false;
+                }
             }
         }
         // A file that could not be read leaves its input at the constant value.
         HdRetinaSurface used = s;
         if (images.metalRoughness != 0) {
-            if (s.roughnessTexture.Wired() && shelf.File(s.roughnessTexture.file).Empty()) {
+            if (s.roughnessTexture.Wired() && shelf.File(s.roughnessTexture).Empty()) {
                 used.roughnessTexture = HdRetinaTexture();
             }
-            if (s.metallicTexture.Wired() && shelf.File(s.metallicTexture.file).Empty()) {
+            if (s.metallicTexture.Wired() && shelf.File(s.metallicTexture).Empty()) {
                 used.metallicTexture = HdRetinaTexture();
             }
         }
-        if (s.diffuseTexture.Wired() && shelf.File(s.diffuseTexture.file).Empty()) {
+        if (s.diffuseTexture.Wired() && shelf.File(s.diffuseTexture).Empty()) {
             used.diffuseTexture = HdRetinaTexture();
         }
         float m[RETINA_MATERIAL_FLOATS];
@@ -834,9 +1052,23 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
         return true;
     };
 
+    const HdRprimCollection &collection = GetRprimCollection();
     size_t objects = 0;
     for (HdRetinaMesh *mesh : _param->meshes) {
         if (!mesh->visible || mesh->indices.empty()) {
+            continue;
+        }
+        // The delegate holds meshes from all render passes, including ones synced for other tags.
+        auto under = [&](SdfPathVector const &paths) {
+            return std::any_of(paths.begin(), paths.end(), [&](SdfPath const &path) { return mesh->GetId().HasPrefix(path); });
+        };
+        if (!under(collection.GetRootPaths()) || under(collection.GetExcludePaths()) ||
+            (!_renderTags.empty() && std::find(_renderTags.begin(), _renderTags.end(), mesh->GetRenderTag()) == _renderTags.end())) {
+            continue;
+        }
+        float t[12];
+        const int orientation = InstanceTransform(mesh->transform * _toEngine, t, mesh->GetId().GetText());
+        if (!orientation) {
             continue;
         }
         uint32_t material = 0;
@@ -861,19 +1093,11 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
                     mesh->GetId().GetText())) {
             return false;
         }
-        const GfMatrix4d m = mesh->transform * _toEngine;
-        float t[12];
-        for (int row = 0; row < 4; ++row) {
-            for (int c = 0; c < 3; ++c) {
-                t[row * 3 + c] = float(m[row][c]);
-            }
-        }
         uint64_t objectId = 0;
         if (!_Check(retina_add_object(_engine, meshId, material, t, 12, &objectId), "retina_add_object")) {
             return false;
         }
-        _objectPrimIds.push_back(mesh->GetPrimId());
-        _objectFaces.push_back(&mesh->triangleFaces);
+        _objects.push_back({mesh->GetPrimId(), mesh, double(orientation)});
         ++objects;
     }
     // Lamps. Rect, disk and sphere lights are the engine's own lamps: the camera does not see them, mirrors do.
@@ -915,6 +1139,10 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
         const GfMatrix4d m = placed * _toEngine;
         const char *name = light->GetId().GetText();
         if (light->type == HdPrimTypeTokens->cylinderLight) {
+            float t[12];
+            if (!InstanceTransform(m, t, name)) {
+                continue;
+            }
             const LampMesh lamp = MakeLamp(*light);
             GfVec3f glow = light->light;
             if (light->normalize) {
@@ -934,12 +1162,6 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
             values[RETINA_MATERIAL_OPACITY] = 1.0f;
             uint32_t material = 0;
             uint64_t meshId = 0, objectId = 0;
-            float t[12];
-            for (int row = 0; row < 4; ++row) {
-                for (int c = 0; c < 3; ++c) {
-                    t[row * 3 + c] = float(m[row][c]);
-                }
-            }
             // The tube still stops shadow rays: with them off it gave twice the light it should.
             if (!_Check(retina_add_material(_engine, values, RETINA_MATERIAL_FLOATS, &material), "retina_add_material") ||
                 !_Check(retina_add_mesh(_engine, lamp.points.data(), lamp.points.size(), lamp.normals.data(), lamp.normals.size(), nullptr, 0,
@@ -949,8 +1171,7 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
                 !_Check(retina_set_object_rays(_engine, objectId, 0, 1), "retina_set_object_rays")) {
                 return false;
             }
-            _objectPrimIds.push_back(-1);
-            _objectFaces.push_back(nullptr);
+            _objects.push_back({-1, nullptr, 1.0});
             continue;
         }
         // `light` is what each unit of the lamp's surface gives in each direction. The engine takes a rectangle's
@@ -963,6 +1184,10 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
                                   m.TransformDir(GfVec3d(0, 0, 1)).GetLength()) / 3.0;
             const double stage = scale / _metres;
             const double radius = double(light->size) * scale, own = double(light->size) * stage;
+            if (!(float(own * own) > 0.0f)) {
+                // An animated light may shrink all the way to zero. Do not divide by its vanished area.
+                continue;
+            }
             GfVec3f power = light->light * float(M_PI * radius * radius);
             if (light->normalize) {
                 power /= float(4.0 * M_PI * own * own);
@@ -991,16 +1216,18 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
         if (light->normalize) {
             power /= float(own);
         }
-        // UsdLux lamps shine along -Z, the far side of u cross v.
+        // A mirrored transform reverses the winding of the panel. Keep its emitting side on local -Z.
         GfVec3d along = -GfCross(u, v);
+        if (GfDot(along, m.TransformDir(GfVec3d(0, 0, -1))) < 0.0) {
+            along = -along;
+        }
         along.Normalize();
         if (!addLamp(disk ? RETINA_LAMP_ELLIPSE : RETINA_LAMP_RECTANGLE, at, along, power, 0.0, u, v, 0.0, 0.0, name)) {
             return false;
         }
     }
     if (objects == 0) {
-        // Nothing to draw: leave the buffers at their clear value.
-        _Close();
+        // _Execute clears the bound outputs when no mesh matches the pass.
         return false;
     }
 
@@ -1141,15 +1368,19 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
     return true;
 }
 
-void HdRetinaRenderPass::_WriteFirstHit(HdRetinaRenderBuffer *depth, HdRetinaRenderBuffer *primId,
-                                        HdRetinaRenderBuffer *instanceId, HdRetinaRenderBuffer *elementId)
+bool HdRetinaRenderPass::_WriteFirstHit(HdRetinaRenderBuffer *depth, HdRetinaRenderBuffer *primId,
+                                        HdRetinaRenderBuffer *instanceId, HdRetinaRenderBuffer *elementId,
+                                        HdRetinaRenderBuffer *normal)
 {
+    if (!depth && !primId && !instanceId && !elementId && !normal) {
+        return true;
+    }
     const size_t count = size_t(_width) * _height;
     std::vector<float> metres(count);
     std::vector<uint32_t> objects(count), triangles(count);
     if (!_Check(retina_read_first_hit(_engine, metres.data(), count, objects.data(), count, triangles.data(), count),
                 "retina_read_first_hit")) {
-        return;
+        return false;
     }
     if (depth) {
         // Hydra wants the depth a rasterizer would have written: 0 at the near plane, 1 at the far one.
@@ -1167,86 +1398,154 @@ void HdRetinaRenderPass::_WriteFirstHit(HdRetinaRenderBuffer *depth, HdRetinaRen
         depth->Write(ndc.data(), _width, _height, 1, 1.0f);
     }
     std::vector<int32_t> ids(count);
+    auto hit = [&](size_t i) -> const HdRetinaMesh * {
+        return objects[i] < _objects.size() ? _objects[objects[i]].mesh : nullptr;
+    };
     if (primId) {
         for (size_t i = 0; i < count; ++i) {
-            ids[i] = objects[i] < _objectPrimIds.size() ? _objectPrimIds[objects[i]] : -1;
+            ids[i] = hit(i) ? _objects[objects[i]].primId : -1;
         }
         primId->WriteInt(ids.data(), _width, _height);
     }
     if (instanceId) {
         for (size_t i = 0; i < count; ++i) {
-            ids[i] = objects[i] < _objectPrimIds.size() ? 0 : -1;
+            ids[i] = hit(i) ? 0 : -1;
         }
         instanceId->WriteInt(ids.data(), _width, _height);
     }
     if (elementId) {
         for (size_t i = 0; i < count; ++i) {
             ids[i] = -1;
-            if (objects[i] < _objectFaces.size()) {
-                if (std::vector<int> const *faces = _objectFaces[objects[i]]) {
-                    ids[i] = triangles[i] < faces->size() ? (*faces)[triangles[i]] : int32_t(triangles[i]);
-                }
+            if (const auto *mesh = hit(i)) {
+                const auto &faces = mesh->triangleFaces;
+                ids[i] = triangles[i] < faces.size() ? faces[triangles[i]] : int32_t(triangles[i]);
             }
         }
         elementId->WriteInt(ids.data(), _width, _height);
     }
+    if (normal) {
+        // The denoiser may follow a reflection. For picking we need the first triangle, even on mirrors.
+        std::vector<float> normals(count * 3);
+        EachRow(int(_height), [&](int y) {
+            const size_t end = size_t(y + 1) * _width;
+            for (size_t i = end - _width; i < end; ++i) {
+                const auto *mesh = hit(i);
+                if (!mesh || triangles[i] >= mesh->indices.size() / 3) {
+                    continue;
+                }
+                auto vertex = [&](size_t k) {
+                    const size_t v = mesh->indices[3 * size_t(triangles[i]) + k];
+                    return GfVec3d(GfVec3f(&mesh->points[3 * v]));
+                };
+                const GfVec3d p = vertex(0);
+                const GfVec3d a = mesh->transform.TransformDir(vertex(1) - p);
+                const GfVec3d b = mesh->transform.TransformDir(vertex(2) - p);
+                // Match the tracer's inverse-transpose normal even on a reflected instance.
+                const GfVec3d n = GfCross(a, b).GetNormalized() * _objects[objects[i]].orientation;
+                for (int c = 0; c < 3; ++c) {
+                    normals[3 * i + c] = float(n[c]);
+                }
+            }
+        });
+        normal->Write(normals.data(), _width, _height, 3, 1.0f);
+    }
+    return true;
 }
 
-void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassState, TfTokenVector const &)
+void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassState, TfTokenVector const &renderTags)
 {
     EnterThread();
-    HdRetinaRenderBuffer *color = nullptr, *normal = nullptr, *depth = nullptr;
-    HdRetinaRenderBuffer *primId = nullptr, *instanceId = nullptr, *elementId = nullptr;
+    static const std::array<TfToken, SlotCount> names = {
+        HdAovTokens->color, HdAovTokens->normal, HdAovTokens->depth,
+        HdAovTokens->primId, HdAovTokens->instanceId, HdAovTokens->elementId};
+    std::array<HdRetinaRenderBuffer *, SlotCount> bound{};
+    std::array<VtValue const *, SlotCount> clears{};
     HdRetinaRenderBuffer *any = nullptr;
-    for (HdRenderPassAovBinding const &binding : renderPassState->GetAovBindings()) {
+    auto const &bindings = renderPassState->GetAovBindings();
+    for (HdRenderPassAovBinding const &binding : bindings) {
+        const auto it = std::find(names.begin(), names.end(), binding.aovName);
+        if (it == names.end()) {
+            continue;
+        }
         auto *buffer = static_cast<HdRetinaRenderBuffer *>(binding.renderBuffer);
-        if (!buffer) {
+        if (!buffer && !binding.renderBufferId.IsEmpty()) {
+            buffer = static_cast<HdRetinaRenderBuffer *>(GetRenderIndex()->GetBprim(HdPrimTypeTokens->renderBuffer, binding.renderBufferId));
+        }
+        if (!buffer || !buffer->GetWidth() || !buffer->GetHeight()) {
             continue;
         }
-        if (binding.aovName == HdAovTokens->color) {
-            color = buffer;
-        } else if (binding.aovName == HdAovTokens->normal) {
-            normal = buffer;
-        } else if (binding.aovName == HdAovTokens->depth) {
-            depth = buffer;
-        } else if (binding.aovName == HdAovTokens->primId) {
-            primId = buffer;
-        } else if (binding.aovName == HdAovTokens->instanceId) {
-            instanceId = buffer;
-        } else if (binding.aovName == HdAovTokens->elementId) {
-            elementId = buffer;
-        } else {
-            continue;
-        }
+        const size_t slot = it - names.begin();
+        bound[slot] = buffer;
+        clears[slot] = &binding.clearValue;
         any = any ? any : buffer;
     }
-    if (!any || any->GetWidth() == 0 || any->GetHeight() == 0) {
+    if (!any) {
+        _writes.fill(0);
         _converged = true;
         return;
     }
-    HdRetinaRenderBuffer *const bound[] = {color, normal, depth, primId, instanceId, elementId};
     const unsigned int width = any->GetWidth();
     const unsigned int height = any->GetHeight();
 
+    auto clear = [&](size_t slot) {
+        if (bound[slot]) {
+            const VtValue fallback = _delegate->GetDefaultAovDescriptor(names[slot]).clearValue;
+            const VtValue &value = *clears[slot];
+            bound[slot]->Clear(!value.IsEmpty() && value.GetTypeid() == fallback.GetTypeid() ? value : fallback);
+        }
+    };
+    auto clearAndStop = [&]() {
+        _Close();
+        _broken = true;
+        for (size_t i = 0; i < SlotCount; ++i) {
+            if (bound[i]) {
+                clear(i);
+                bound[i]->SetConverged(true);
+            }
+        }
+        _converged = true;
+    };
+
+    // A non-square pixel changes the horizontal field of view. Returning a
+    // narrower picture here would also pick the wrong object under the cursor.
+    const auto &framing = renderPassState->GetFraming();
+    if (framing.IsValid() && framing.pixelAspectRatio != 1.0f) {
+        TF_RUNTIME_ERROR("hdRetina requires square pixels (pixel aspect ratio 1)");
+        clearAndStop();
+        _sceneVersion = -1;
+        return;
+    }
+    for (size_t i = 0; i < SlotCount; ++i) {
+        const auto *b = bound[i];
+        if (b && (b->GetWidth() != width || b->GetHeight() != height ||
+                  (b->GetFormat() == HdFormatInt32) != (i >= PrimId))) {
+            TF_RUNTIME_ERROR("hdRetina: incompatible size or format for %s", names[i].GetText());
+            clearAndStop();
+            _sceneVersion = -1;
+            return;
+        }
+    }
+
     const int sceneVersion = _param->version.load();
     const int settingsVersion = _param->settingsVersion.load();
+    // A prim moving out of the selected tags can be skipped by Sync, so its mesh need not have called Touch.
+    const unsigned int tagVersion = GetRenderIndex()->GetChangeTracker().GetRenderTagVersion();
+    const bool tagsChanged = !std::is_permutation(renderTags.begin(), renderTags.end(), _renderTags.begin(), _renderTags.end());
     bool restart = false;
-    if (sceneVersion != _sceneVersion || settingsVersion != _settingsVersion || width != _width || height != _height) {
+    if (sceneVersion != _sceneVersion || settingsVersion != _settingsVersion || width != _width || height != _height ||
+        tagVersion != _renderTagVersion || tagsChanged) {
         // The engine holds a fixed scene, so any change means opening a new one.
         _sceneVersion = sceneVersion;
         _settingsVersion = settingsVersion;
+        _renderTagVersion = tagVersion;
+        _renderTags = renderTags;
         _width = width;
         _height = height;
         _broken = !_Build(width, height);
         restart = true;
     }
     if (_broken || !_open) {
-        _converged = true;
-        for (HdRetinaRenderBuffer *b : bound) {
-            if (b) {
-                b->SetConverged(true);
-            }
-        }
+        clearAndStop();
         return;
     }
 
@@ -1257,19 +1556,25 @@ void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassSt
         _projection = projection;
         const GfMatrix4d toWorld = view.GetInverse() * _toEngine;
         const GfVec3d eye = toWorld.ExtractTranslation();
-        const GfVec3d front = toWorld.TransformDir(GfVec3d(0.0, 0.0, -1.0)).GetNormalized();
+        const GfVec3d direction = toWorld.TransformDir(GfVec3d(0.0, 0.0, -1.0)).GetNormalized();
+        // A unit step can disappear far from the origin. Compute roll from the same
+        // float direction as Retina so near-vertical views choose the same reference axis.
+        const GfVec3f e(eye), t(eye + direction * std::max(1.0, eye.GetLength()));
+        const GfVec3d front((t - e).GetNormalized());
         const GfVec3d upDir = toWorld.TransformDir(GfVec3d(0.0, 1.0, 0.0)).GetNormalized();
         // The engine builds its camera from the world's +Y and then rolls it by `giro`.
-        const GfVec3d side0 = GfCross(front, GfVec3d(0.0, 1.0, 0.0)).GetNormalized();
+        GfVec3d side0 = GfCross(front, GfVec3d(0.0, 1.0, 0.0));
+        if (GfDot(side0, side0) <= 1e-12) {
+            // Match lado_camara in escena.blood when looking straight up or down.
+            side0 = GfCross(front, GfVec3d(0.0, 0.0, 1.0));
+        }
+        side0.Normalize();
         const GfVec3d up0 = GfCross(side0, front);
         const double roll = std::atan2(-GfDot(upDir, side0), GfDot(upDir, up0));
         if (projection[3][3] != 0.0) {
             TF_WARN("hdRetina: orthographic cameras are not supported; drawing in perspective");
         }
         const double fov = projection[1][1] > 0.0 ? 2.0 * std::atan(1.0 / projection[1][1]) * 180.0 / M_PI : 40.0;
-        const GfVec3d target = eye + front;
-        const float e[3] = {float(eye[0]), float(eye[1]), float(eye[2])};
-        const float t[3] = {float(target[0]), float(target[1]), float(target[2])};
         // The near plane cuts, as it does in a rasterizer: cameras are often placed behind a wall with it.
         // The engine takes it in metres and up to a thousand kilometres.
         const double nearPlane = projection[3][3] == 0.0 && projection[2][2] != 1.0 ? projection[3][2] / (projection[2][2] - 1.0) : 0.0;
@@ -1284,10 +1589,11 @@ void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassSt
                 TF_WARN("hdRetina: aperture offset out of range; drawing with a lens shift of %g", shift[c]);
             }
         }
-        if (!_Check(retina_set_camera(_engine, e, 3, t, 3, float(roll), float(fov), 0.0f, 0.0f), "retina_set_camera") ||
+        if (!_Check(retina_set_camera(_engine, e.data(), 3, t.data(), 3, float(roll), float(fov), 0.0f, 0.0f), "retina_set_camera") ||
             !_Check(retina_set_near(_engine, float(nearMetres)), "retina_set_near") ||
             !_Check(retina_set_lens_shift(_engine, float(shift[0]), float(shift[1])), "retina_set_lens_shift")) {
-            _broken = true;
+            clearAndStop();
+            _sceneVersion = -1; // A corrected camera alone must be able to recover.
             return;
         }
         restart = true;
@@ -1297,12 +1603,26 @@ void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassSt
         _renders = 0;
         _spent[0] = _spent[1] = _spent[2] = 0.0;
         _converged = false;
-        _firstHitRead = false;
+        _writes.fill(0);
         _sum.assign(size_t(width) * height * 3, 0.0);
     }
 
+    // Changing an output does not invalidate the traced image. Refill only stale destinations.
+    auto pending = [&](size_t slot) -> HdRetinaRenderBuffer * {
+        auto *buffer = bound[slot];
+        return buffer && (!_writes[slot] || _writes[slot] != buffer->GetWriteId()) ? buffer : nullptr;
+    };
+    const size_t count = _sum.size();
+    auto writeColor = [&]() {
+        _average.resize(count);
+        const double scale = 1.0 / _passes;
+        for (size_t i = 0; i < count; ++i) {
+            _average[i] = float(_sum[i] * scale);
+        }
+        bound[Color]->Write(_average.data(), width, height, 3, 1.0f);
+    };
+
     if (_passes < _targetPasses) {
-        const size_t count = size_t(width) * height * 3;
         _plane.resize(count);
         // Reading the picture back costs more than tracing a pass, so each render traces as many passes as
         // all the renders before it together: 1, 1, 2, 4, 8... The first pictures still come at once, and a
@@ -1312,12 +1632,12 @@ void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassSt
         if (!_Check(retina_configure(_engine, width, height, uint32_t(batch), uint32_t(_samples), uint32_t(_bounces), 0),
                     "retina_configure")
             || !_Check(retina_render(_engine, uint32_t(_renders)), "retina_render")) {
-            _broken = true;
+            clearAndStop();
             return;
         }
         const auto t1 = std::chrono::steady_clock::now();
         if (!_Check(retina_read_plane(_engine, RETINA_PLANE_LIGHT, _plane.data(), count), "retina_read_plane")) {
-            _broken = true;
+            clearAndStop();
             return;
         }
         const auto t2 = std::chrono::steady_clock::now();
@@ -1326,13 +1646,8 @@ void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassSt
         }
         _passes += batch;
         ++_renders;
-        if (color) {
-            _average.resize(count);
-            const double scale = 1.0 / _passes;
-            for (size_t i = 0; i < count; ++i) {
-                _average[i] = float(_sum[i] * scale);
-            }
-            color->Write(_average.data(), width, height, 3, 1.0f);
+        if (bound[Color]) {
+            writeColor();
         }
         const auto t3 = std::chrono::steady_clock::now();
         _spent[0] += std::chrono::duration<double>(t1 - t0).count();
@@ -1342,21 +1657,22 @@ void HdRetinaRenderPass::_Execute(HdRenderPassStateSharedPtr const &renderPassSt
             std::fprintf(stderr, "hdRetina passes: %d in %d renders, tracing %.2f s, reading back %.2f s, averaging %.2f s\n",
                          _passes, _renders, _spent[0], _spent[1], _spent[2]);
         }
-        if (normal && _renders == 1) {
-            _normal.resize(count);
-            if (_Check(retina_read_plane(_engine, RETINA_PLANE_NORMAL, _normal.data(), count), "retina_read_plane")) {
-                normal->Write(_normal.data(), width, height, 3, 1.0f);
+    } else if (pending(Color)) {
+        writeColor();
+    }
+
+    if (!_WriteFirstHit(pending(Depth), pending(PrimId), pending(InstanceId), pending(ElementId), pending(Normal))) {
+        for (size_t i = Normal; i < SlotCount; ++i) {
+            if (pending(i)) {
+                clear(i);
             }
         }
     }
-    if (!_firstHitRead && _passes > 0 && (depth || primId || instanceId || elementId)) {
-        _WriteFirstHit(depth, primId, instanceId, elementId);
-        _firstHitRead = true;
-    }
     _converged = _passes >= _targetPasses;
-    for (HdRetinaRenderBuffer *b : bound) {
-        if (b) {
-            b->SetConverged(_converged);
+    for (size_t i = 0; i < SlotCount; ++i) {
+        _writes[i] = bound[i] ? bound[i]->GetWriteId() : 0;
+        if (bound[i]) {
+            bound[i]->SetConverged(_converged);
         }
     }
 }

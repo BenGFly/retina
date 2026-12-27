@@ -1,122 +1,151 @@
-# hdRetina: Retina as a Hydra render delegate
+# Render USD stages with hdRetina
 
-A C++ plugin that lets Hydra render USD stages with Retina, on top of the engine's C API
-(`src/motor/c_api.blood`, built as `libretina.so`).
-
-Status: early. So far it has only been driven by the test program in this folder (`render_usd`). usdview, usdrecord and `UsdImagingGL.Engine` have not been tried: they go
-through Hydra's task controller, which this delegate has not met yet.
+hdRetina is an experimental C++ plugin for Hydra. A host such as `usdrecord` loads the plugin, which
+sends the stage to Retina through [the C API](../src/motor/c_api.blood). The plugin is optional. Building
+Retina on its own does not require OpenUSD.
 
 ## Build
 
-Needs Blood (the version the main README names), a C compiler, `glslang`, CMake and an OpenUSD build with imaging (developed against 26.03).
+Use the Blood version in the [main README](../README.md), a C compiler, `glslang`, a C++17 compiler,
+CMake 3.20 or newer and OpenUSD with imaging. The build below uses OpenUSD 26.03.
+Start at the repository root. Set `USD` to your OpenUSD installation and `WHERE` to an empty install
+directory. Build the library, header and shaders together from the same revision.
+
+### Linux
 
 ```sh
-./c_api/build.sh                                   # libretina.so, retina.h, shaders -> salida/c_api
-cmake -S hydra -B build -Dpxr_DIR=$USD -DCMAKE_PREFIX_PATH=$USD   # add -DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON if
-                                                                 # system headers such as stdlib.h go missing
+./c_api/build.sh
+cmake -S hydra -B build -DCMAKE_BUILD_TYPE=Release -Dpxr_DIR="$USD" -DCMAKE_PREFIX_PATH="$USD"
 cmake --build build -j
-cmake --install build --prefix $WHERE
-export PXR_PLUGINPATH_NAME=$WHERE/plugin/usd       # the renderer is then listed as "Retina"
+cmake --install build --prefix "$WHERE"
+export PXR_PLUGINPATH_NAME="$WHERE/plugin/usd"
 ```
 
-`$WHERE/bin/render_usd <stage> <out.ppm> [width height] [camera path]` renders through Hydra without a
-window or OpenGL. It is the test for this folder: it fails on an empty image and on any pixel that does
-not match the `.expect` file next to the stage.
+If the compiler cannot find system headers such as `stdlib.h`, add `-DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON`
+to the configuration command. Use the same Python environment and libraries as your OpenUSD build.
 
-```sh
-$WHERE/bin/render_usd hydra/test/assets/cubes.usda cubes.ppm 480 270
-$WHERE/bin/render_usd hydra/test/assets/zup_cm.usda zup.ppm 480 270
-$WHERE/bin/render_usd hydra/test/assets/textured.usda textured.ppm 480 270
-$WHERE/bin/render_usd hydra/test/assets/triangles.usda triangles.ppm 480 270
-$WHERE/bin/render_usd hydra/test/assets/offset.usda offset.ppm 480 270
-$WHERE/bin/render_usd hydra/test/assets/lamps.usda lamps.ppm 480 360 /World/cam
-$WHERE/bin/render_usd hydra/test/assets/shaped.usda shaped.ppm 480 360 /World/cam
-```
+### Windows
 
-On Windows, with the tools where [`entorno.ps1`](../entorno.ps1) looks for them (`.tools\blood`, `.tools\llvm`,
-`glslang.exe` in `.tools\vksdk\Bin`) and from a Visual Studio developer prompt:
+Use a Visual Studio developer prompt with the tools where [`entorno.ps1`](../entorno.ps1) expects them
+(`.tools\blood`, `.tools\llvm` and `glslang.exe` in `.tools\vksdk\Bin`).
 
 ```bat
-powershell -File c_api\build.ps1                    &:: retina.dll, retina.lib, retina.h, shaders -> salida\c_api_win
-cmake -S hydra -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -Dpxr_DIR=%USD% -DCMAKE_PREFIX_PATH=%USD%
+powershell -File c_api\build.ps1
+cmake -S hydra -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -Dpxr_DIR="%USD%" -DCMAKE_PREFIX_PATH="%USD%"
 cmake --build build
-cmake --install build --prefix %WHERE%
-set PXR_PLUGINPATH_NAME=%WHERE%\plugin\usd
-set PATH=%USD%\bin;%USD%\lib;%PATH%
+cmake --install build --prefix "%WHERE%"
+set "PXR_PLUGINPATH_NAME=%WHERE%\plugin\usd"
+set "PATH=%USD%\bin;%USD%\lib;%PATH%"
 ```
 
-It was built there with MSVC 14.44 against OpenUSD 26.03 and run on an RTX 4070.
+## Check the delegate
 
-The engine needs Vulkan with ray queries. Without a GPU, Mesa's lavapipe (24.1 or newer) runs it on the CPU.
-Set `HDRETINA_TIMING=1` to see which GPU and tracer it runs on and where the build time goes.
+The `render_usd` test program uses Vulkan without opening a window. It takes a stage, a PPM output
+path and optionally a width, height and camera path. It reads the stage units and up axis. It uses
+the first camera by default and frames the stage if it has none.
+
+```sh
+"$WHERE/bin/render_usd" hydra/test/assets/cubes.usda cubes.ppm 480 270
+"$WHERE/bin/render_usd" hydra/test/assets/lamps.usda lamps.ppm 480 360 /World/cam
+python3 hydra/test/check.py "$WHERE/bin/render_usd" --tracer compute
+```
+
+On Windows use `python hydra\test\check.py "%WHERE%\bin\render_usd.exe" --tracer compute`.
+The script uses the Python 3 standard library. Repeat with `--tracer rays` or `--tracer ser` on
+devices that support them. Set `HDRETINA_TIMING=1` to see the device, tracer and timings.
+
+The script runs the seven [example stages](test/assets) and generates six more in a temporary
+directory. These cover a vertical camera, reflected lights, a masked emissive panel and texture
+filtering with even and odd dimensions. They check sRGB samples, identifiers, depth, normals and
+linear brightness, including an EXR with negative, zero and very bright values.
+It also reuses a single render pass while changing outputs, visibility, collections, UVs and settings.
+The error cases check that a rejected request clears the old picture and a valid one recovers.
+These tests run separately from the repository's Linux checks.
+
+For a host with a display and OpenGL, try the same camera in `usdrecord`.
+
+```sh
+usdrecord --renderer Retina --camera /World/Camera --disableCameraLight --imageWidth 480 \
+  --colorCorrectionMode sRGB hydra/test/assets/cubes.usda cubes.png
+```
+
+A Vulkan device with ray queries is required. The delegate declines a host's `--disableGpu` request
+because it cannot guarantee CPU-only execution. For a machine without a display use `render_usd`.
+The contributor also ran the original seven stages on Mesa's lavapipe CPU driver.
+
+On Linux with OpenUSD 26.03, PySide6 and Xvfb we saw an HgiGL `invalid framebuffer` message when
+closing `usdview`, with both Storm and Retina. If you see it, import PyOpenGL before starting the
+viewer in the same Python process. This let both renderers release the window cleanly in our test.
+
+```sh
+python3 -c 'from OpenGL import GL
+from OpenGL.GL.EXT.framebuffer_sRGB import GL_FRAMEBUFFER_SRGB_EXT
+from pxr import Usdviewq
+Usdviewq.Launcher().Run()' --renderer Retina --camera /World/Camera hydra/test/assets/cubes.usda
+```
 
 ## What works
 
-- Meshes: any polygons (triangulated), vertex or face-varying normals and texture coordinates, smooth normals
-  when there are none, left-handed orientation, geometry subsets with their own material, skinned meshes
-  (points that a computation produces). The coordinate set is the one the material's reader names (`st`, `st0`...).
-- UsdPreviewSurface: diffuseColor, emissiveColor, roughness, metallic, opacity and normal as values or as
-  UsdUVTexture files (channel, scale, bias, sourceColorSpace; 8-bit, 16-bit and float files), opacityThreshold,
-  ior, clearcoat. Meshes without a material use `displayColor`, or 0.8 grey as in hdCycles.
-  A texture with no `sourceColorSpace` on roughness, metallic or opacity is decoded as sRGB when its file is
-  8-bit RGB, as UsdUVTexture's `auto` says. A normal map is always read as raw 2 x - 1, whatever its scale, bias
-  and colour space say. That departs from UsdUVTexture for assets that leave them out (the default is scale 1,
-  bias 0): hdCycles follows the text there and tilts every normal.
-- Rect, disk and sphere lights (size, intensity, exposure, normalize, colour temperature, any transform) as the
-  engine's own lamps: the camera does not see them, mirrors do, they cast no shadow, and rect and disk lights
-  shine from their front only. A sphere light with a shaping cone below 90 degrees is a spot, with the cone's
-  softness as Cycles reads it. Within 1 to 4 % of hdCycles' brightness for each type.
-  A cylinder light is a glowing tube that the camera does not see. Unlike the others it casts a shadow in the
-  light of other lamps.
-  A sphere light's radius follows its transform's scale.
-  A shaping cone of 90 degrees or more is read as no cone.
-- Distant lights (intensity, exposure, angle and normalize). The brightest is the engine's sun, which the sky
-  shows; the others light the stage the same way and are not seen. Dome lights as a sky of
-  one colour or with a latitude-longitude picture (resampled to at most 2048 x 1024). With no lights the engine's
-  gradient sky lights the stage.
-- Perspective cameras, including roll, the near clipping plane and aperture offsets (lens shift). Nothing nearer
-  than the near plane is seen, so a camera can stand behind a wall; light, shadows and reflections still count the
-  whole stage. A camera that leaves `clippingRange` out cuts at USD's default of 1 stage unit. The far plane does not cut.
-- AOVs: `color` (linear float), `depth`, `primId`, `elementId` (the face) and `instanceId`. `normal` is written
-  but has no test yet. The picture refines until `retina:passes`
-  passes are traced. They are traced in growing batches (1, 1, 2, 4, 8...) because reading the picture back
-  from the GPU costs more than tracing a pass: 64 passes are read back 7 times. The last batch is half of
-  the whole render, so an interactive host waits that long for its final picture.
-- Z-up stages and stages not in metres, through the render settings below.
+- The delegate triangulates polygons, handles left-handed winding, and reads vertex or face-varying
+  normals and UVs. It generates smooth normals when they are missing and reads computed points from
+  skinned meshes. Subsets can have their own materials but share one UV set per mesh (such as `st`
+  or `st0`). A mesh without a material uses the first `displayColor` or a grey fallback.
+- UsdPreviewSurface supports diffuseColor, emissiveColor, roughness, metallic and opacity as values
+  or UsdUVTexture files, plus opacityThreshold, ior, clearcoat and normal maps.
+  Set `sourceColorSpace` to `raw` or `sRGB` for explicit control. In `auto` the delegate treats 8-bit
+  RGB and RGBA as sRGB and other inputs as linear. It does not interpret embedded colour profiles.
+  Alpha stays linear. Normal maps always use raw 2 x − 1 and ignore scale and bias.
+  The delegate keeps high-precision inputs in floating point through filtering, scale and bias.
+  It filters in linear light, accounting for the full area of odd-sized images. The final engine
+  textures are RGBA8 with a separate gain for bright emission. Very faint details can quantize to
+  zero when a channel also contains an intense highlight.
+- Rect, disk and sphere lights use Retina lamps. Mirrors see them and the camera does not.
+  These lamps cast no shadow. Rect and disk lamps emit from the front only. A sphere's radius
+  follows its scale. A shaping cone below 90 degrees makes the sphere a spotlight.
+  A cylinder light is a glowing tube hidden from the camera. It casts shadows from other lights.
+- Distant lights support intensity, exposure, angle and normalization. Only the brightest is visible
+  in the sky. A dome can be a single colour or a latitude-longitude image up to 2048 × 1024.
+  A stage without lights gets the engine's gradient sky.
+- Perspective cameras support roll, aperture offsets and near clipping. Light, shadows and reflections
+  still use the whole stage. If you omit `clippingRange`, USD defaults to a near plane of one stage unit.
+  Geometry beyond the far plane remains visible with depth clamped to 1.
+- The outputs are `color` (linear), `depth`, `primId`, `elementId` (the face), `instanceId` and `normal`
+  (the geometric normal of the first triangle in stage space). Use a common resolution and the
+  delegate's default formats. The delegate reads back batches of 1, 1, 2, 4, 8… passes to limit
+  transfers from the GPU. A 64-pass render updates the image seven times. The final update takes
+  32 passes.
+- In hosts other than `render_usd`, check `retina:upAxis` and `retina:metersPerUnit` against your stage.
 
 ## Render settings
 
-| Setting | Default | |
+| Setting | Default | Effect |
 |---|---|---|
 | `retina:samplesPerPass` | 4 | Paths per pixel in each pass |
 | `retina:passes` | 16 | Passes until the picture counts as converged |
-| `retina:bounces` | 6 | |
-| `retina:upAxis` | `Y` | Set to `Z` for Z-up stages: Hydra does not tell a delegate |
-| `retina:metersPerUnit` | 1.0 | The stage's value; the engine works in metres |
-| `retina:domePole` | `Y` | Axis of a dome light's poles in its own space. UsdLux says Y; `Z` matches hdCycles, Blender and Omniverse |
+| `retina:bounces` | 6 | Maximum path bounces, from 0 to 1024 |
+| `retina:upAxis` | `Y` | Set to `Z` for Z-up stages |
+| `retina:metersPerUnit` | 1.0 | Metres per stage unit |
+| `retina:domePole` | `Y` | Axis of a dome light's poles in its own space. `Z` matches hdCycles and Blender |
 | `retina:tracer` | `auto` | `compute` (ray queries in a compute shader), `rays` (ray tracing pipeline), `ser` (the pipeline with shader execution reordering), or `auto` for the best the GPU offers |
-| `retina:exact` | off | Turns every shortcut of the tracer off: slower, and the mode to compare with another renderer |
-| `retina:maxTextureSize` | 2048 | Larger pictures are halved until they fit (the engine's own limit is 4096) |
+| `retina:exact` | off | Disable tracer shortcuts for comparisons |
+| `retina:maxTextureSize` | 2048 | The delegate halves larger images until they fit. This setting ranges from 16 to 4096 |
 
 `HDRETINA_SHADER_DIR` overrides where the compiled shaders are read from.
 
-## Not there yet
+## Limitations
 
-- Any scene change rebuilds the whole engine scene. Only the camera changes cheaply.
-- Instancers, curves, points, volumes, subdivision surfaces.
-- Alpha. Depth and ids treat cut-out materials as solid.
-- More than one dome light picture. The focus and IES profile of a light, and a cone on a rect, disk or
-  cylinder light: it warns and shines evenly. Lights of no size (`treatAsPoint`, radius 0). The `diffuse` and
-  `specular` multipliers.
-- Textures on clearcoat, occlusion or specularColor. A texture on ior is folded into the metal and base colour
-  pictures as a share of white mirror (the engine has one ior for a material): exact at the material's own ior and
-  at 0, approximate between. The specular workflow; UsdTransform2d and wrap modes
-  other than repeat; MaterialX.
-- Depth of field, orthographic cameras, motion blur.
-- The denoiser (it needs OIDN with CUDA; the delegate keeps it off).
-- The engine's light cache. It is chosen when the engine opens, and the delegate opens it one pass at a time, which
-  leaves it off.
-- Light levels and materials were compared with Cycles (hdCycles, stock UsdLux units) on a chart of spheres and
-  a handful of assets: most agree within a few percent. Known differences: very rough metals come out 10 to 20 %
-  brighter here, and Cycles' Omniverse light mode has no equivalent.
-- The `normal` AOV is in the engine's space (after the up-axis turn), not the stage's or the camera's.
+- A scene edit rebuilds the engine scene. Camera-only edits reuse it.
+- Instancers, curves, points, volumes and subdivision surfaces are unsupported.
+- Backgrounds are opaque. Depth, identifiers and first-hit normals treat cut-out materials as solid.
+- Only one dome texture is used. Light focus, IES profiles, shaping cones on rect, disk or cylinder
+  lights, zero-radius point lights and separate `diffuse` and `specular` multipliers are unsupported.
+- Constant normal inputs, textures on clearcoat, occlusion or specularColor, the specular workflow,
+  UsdTransform2d, non-repeating wrap modes and MaterialX are unsupported. A textured index of
+  refraction is approximated by adjusting metallic and base colour.
+- The delegate requires square pixels. Orthographic cameras fall back to perspective. Depth of
+  field and motion blur are unsupported.
+- The delegate leaves denoising and the light cache off.
+- A mesh with per-face materials can glow but the engine skips it when sampling emitters directly.
+  Use a separate mesh for an area emitter.
+- The contributor observed differences from hdCycles for very rough metals. Cycles' Omniverse light
+  mode has no equivalent here.

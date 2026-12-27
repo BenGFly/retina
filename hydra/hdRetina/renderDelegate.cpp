@@ -38,7 +38,7 @@ void HdRetinaRenderDelegate::_Initialize()
         {"Passes until converged", HdRetinaRenderSettingsTokens->passes, VtValue(16)},
         {"Bounces", HdRetinaRenderSettingsTokens->bounces, VtValue(6)},
         {"Stage up axis (Y or Z)", HdRetinaRenderSettingsTokens->upAxis, VtValue(std::string("Y"))},
-        {"Stage metres per unit", HdRetinaRenderSettingsTokens->metersPerUnit, VtValue(1.0)},
+        {"Stage metres per unit", HdRetinaRenderSettingsTokens->metersPerUnit, VtValue(1.0f)},
         {"Longest side of a texture, in pixels", HdRetinaRenderSettingsTokens->maxTextureSize, VtValue(2048)},
         {"Axis of a dome light's poles in its own space (Y or Z)", HdRetinaRenderSettingsTokens->domePole, VtValue(std::string("Y"))},
         {"Tracer (auto, compute, rays or ser)", HdRetinaRenderSettingsTokens->tracer, VtValue(std::string("auto"))},
@@ -87,6 +87,9 @@ HdRenderSettingDescriptorList HdRetinaRenderDelegate::GetRenderSettingDescriptor
 
 void HdRetinaRenderDelegate::SetRenderSetting(TfToken const &key, VtValue const &value)
 {
+    if (GetRenderSetting(key) == value) {
+        return;
+    }
     HdRenderDelegate::SetRenderSetting(key, value);
     ++_param->settingsVersion;
 }

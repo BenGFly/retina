@@ -2,9 +2,11 @@
 #define HDRETINA_RENDER_BUFFER_H
 
 #include "pxr/pxr.h"
+#include "pxr/base/vt/value.h"
 #include "pxr/imaging/hd/renderBuffer.h"
 
 #include <atomic>
+#include <cstdint>
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -28,6 +30,10 @@ public:
     bool IsConverged() const override { return _converged.load(); }
     void SetConverged(bool converged) { _converged.store(converged); }
 
+    /// Identifies the last successful image write across all buffers. Zero after Allocate or Clear.
+    uint64_t GetWriteId() const { return _writeId; }
+    void Clear(VtValue const &value);
+
     /// Fills the buffer from `channels` floats per pixel whose first row is the top of the image,
     /// scaled by `scale`. A fourth component, where the format has one, is set to 1.
     void Write(const float *topDown, unsigned int width, unsigned int height, int channels, float scale);
@@ -41,6 +47,7 @@ private:
     unsigned int _height = 0;
     HdFormat _format = HdFormatInvalid;
     std::vector<uint8_t> _data;
+    uint64_t _writeId = 0;
     std::atomic<int> _mappers{0};
     std::atomic<bool> _converged{false};
 };

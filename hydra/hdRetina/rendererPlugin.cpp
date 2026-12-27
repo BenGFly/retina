@@ -1,6 +1,7 @@
 #include "rendererPlugin.h"
 #include "renderDelegate.h"
 
+#include "pxr/imaging/hd/rendererCreateArgs.h"
 #include "pxr/imaging/hd/rendererPluginRegistry.h"
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -25,8 +26,15 @@ void HdRetinaRendererPlugin::DeleteRenderDelegate(HdRenderDelegate *renderDelega
     delete renderDelegate;
 }
 
-bool HdRetinaRendererPlugin::IsSupported(HdRendererCreateArgs const &, std::string *) const
+bool HdRetinaRendererPlugin::IsSupported(HdRendererCreateArgs const &args, std::string *reasonWhyNot) const
 {
+    // The delegate opens Vulkan itself. It cannot guarantee a CPU-only device for this request.
+    if (!args.gpuEnabled) {
+        if (reasonWhyNot) {
+            *reasonWhyNot = "Retina needs permission to use a Vulkan device";
+        }
+        return false;
+    }
     // Whether the GPU can trace rays is only known when the engine opens it.
     return true;
 }

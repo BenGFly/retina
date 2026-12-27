@@ -45,8 +45,7 @@ def Xform "World"
 
     def Mesh "LeftHanded"
     {
-        # Wound clockwise seen from +Z and declared left-handed. The engine shades both windings alike
-        # here, so this only shows that such a mesh draws; it does not prove the winding is honoured.
+        # Wound clockwise seen from +Z and declared left-handed. The normal check tests the winding.
         int[] faceVertexCounts = [4]
         int[] faceVertexIndices = [0, 3, 2, 1]
         uniform token orientation = "leftHanded"
