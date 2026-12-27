@@ -125,13 +125,13 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
   // el intervalo restante, incluso si Vulkan propone los triángulos en otro orden.
   uint sem = mezcla(g_sem, 0x34c55c5bu);
   float u_alfa = CON_ALFA ? a01(owen(bitfieldReverse(owen(g_i, sem)), mezcla(sem, 1u))) : 0.;
-  // La última muestra directa ya ha cedido parte de su peso al sorteo del material.
+  // En exacto, la última muestra directa ha cedido parte de su peso al sorteo del material.
   // Se sigue esa dirección solo hasta el emisor, sin iluminar otra superficie.
   // También se reserva esa consulta al agotar los 40 pasos de seguridad.
   for (uint paso_n = 0u; paso_n < 41u; paso_n++) {
     if (paso_n == 40u && !conexion) break;
     bool fin = conexion || (CON_HUMO && motas > T_.rebotes_humo);
-    bool ultima = reb >= T_.rebotes || paso_n == 39u;
+    bool ultima = EXACTO && (reb >= T_.rebotes || paso_n == 39u);
     if (conexion && !g_otra_fuente && T_.n_luces == 0u) break;
     g_dim = 1024u * (paso_n + 1u);   // cada choque usa siempre las mismas dimensiones, haga lo que haga el camino en los demás
     float cobertura = 1.;
@@ -195,9 +195,10 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
         caustica = 0u;
         vec3 p = o + d * t; T *= h.color; if (!hecho) { alb = min(talb * h.color, vec3(1.)); nor = vec3(0.); hecho = true; }
         Capas c; if (CON_GUIA) g_luces = de_zona = luces1; vec3 dl = directa(p, vec3(0.), mat3(1.), -d, c, 2, 0., h.adelante) * T; if (CON_GUIA) g_luces = luces1 = false; dl = recorta(dl, reb); L += dl;
+        if (!EXACTO && reb >= T_.rebotes) break;
         solo_fuente = false; conexion = ultima; ++reb; ++motas;
         vec3 v = rebota_humo(d, h.adelante, azar2()); pdf = fase(dot(d, v), h.adelante); d = v; o = p; ori = p; difuso = true; primera = false; abre = 1.; if (CON_PUNTOS) rebote_ancho(L);
-        if (!sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
+        if (!conexion && !sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
         continue;
       }
     }
@@ -226,11 +227,12 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
         if (CON_GUIA) g_luces = luces1 = false;
         dl = recorta(dl, reb);
         L += dl;
+        if (!EXACTO && reb >= T_.rebotes) break;
         solo_fuente = false; conexion = ultima; ++reb;
         vec3 f = sigue_fibra(h, d, pdf);
         if (!(pdf > 0.)) break;
         T *= f / pdf; o = h.p; ori = o; difuso = false; primera = false; abre = 1.; if (CON_PUNTOS) rebote_ancho(L); if (CON_CACHE) huella = -1e9;
-        if (!sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
+        if (!conexion && !sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
         continue;
       }
     }
@@ -387,6 +389,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
       L += recorta(T * recoge_fotones(sitio, ng, B, wl, c, ps, reb, false), reb);
       caustica = 1u;
     }
+    if (!EXACTO && reb >= T_.rebotes) break;
     if (ultima && (solo_fuente || T_.n_luces == 0u) && !g_otra_fuente) break;
     conexion = ultima; ++reb;
     vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
@@ -584,7 +587,7 @@ void main() {
   }
   if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma + T_.desvio, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
   g_todas = cubre_mallas();
-  g_otra_fuente = (g_todas || T_.n_luces == 0u) && busca_otra_fuente();
+  g_otra_fuente = EXACTO && (g_todas || T_.n_luces == 0u) && busca_otra_fuente();
   for (uint j = 0u; j < cuantas; j++) {
     uint m = m0 + j;
     // las de más van detrás de las de todos los instantes: así ninguna repite números
