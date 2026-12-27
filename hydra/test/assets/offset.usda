@@ -1,0 +1,68 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    # A stage in centimetres whose camera looks down -Z through an off-centre frame (aperture offsets) and
+    # starts to see 2.5 m away. Four tiles meet on the camera's axis, so where they meet in the picture says
+    # which way the frame moved: a quarter of the way in from the left and three tenths down from the top.
+    # The wall stands nearer than the near plane and must not be seen.
+    def Camera "cam"
+    {
+        float2 clippingRange = (250, 100000)
+        float focalLength = 18
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float horizontalApertureOffset = 9
+        float verticalApertureOffset = -4.05
+    }
+
+    def Mesh "Wall"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-100, -130, -150), (250, -130, -150), (250, 60, -150), (-100, 60, -150)]
+        color3f[] primvars:displayColor = [(0.8, 0.1, 0.1)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "UpLeft"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2000, 0, -1000), (0, 0, -1000), (0, 2000, -1000), (-2000, 2000, -1000)]
+        color3f[] primvars:displayColor = [(0.1, 0.6, 0.1)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "UpRight"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, 0, -1000), (2000, 0, -1000), (2000, 2000, -1000), (0, 2000, -1000)]
+        color3f[] primvars:displayColor = [(0.1, 0.1, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "DownLeft"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2000, -2000, -1000), (0, -2000, -1000), (0, 0, -1000), (-2000, 0, -1000)]
+        color3f[] primvars:displayColor = [(0.7, 0.6, 0.1)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "DownRight"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, -2000, -1000), (2000, -2000, -1000), (2000, 0, -1000), (0, 0, -1000)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+}

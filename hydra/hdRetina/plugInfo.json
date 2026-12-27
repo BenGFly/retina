@@ -1,0 +1,20 @@
+{
+    "Plugins": [
+        {
+            "Info": {
+                "Types": {
+                    "HdRetinaRendererPlugin": {
+                        "bases": ["HdRendererPlugin"],
+                        "displayName": "Retina",
+                        "priority": 99
+                    }
+                }
+            },
+            "LibraryPath": "../@HDRETINA_LIBRARY_FILE@",
+            "Name": "hdRetina",
+            "ResourcePath": "resources",
+            "Root": "..",
+            "Type": "library"
+        }
+    ]
+}

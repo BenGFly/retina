@@ -26,6 +26,8 @@ Quality and compatibility come first. An improvement is less error **at the same
 
 The checks compile the GPU programs and the engine and run `blood test`, on Linux. You can run the same thing with `bash .github/checks.sh`. GitHub's machines have no graphics card, so nothing there looks at the picture: `./pruebas.ps1` and the measurements are still up to you. Say which card you used.
 
+The optional [Hydra delegate](hydra/README.md) has its own build and tests. If you change it, run [the USD stages](hydra/README.md#check-the-delegate) and report the OpenUSD version and tracers you tried.
+
 If someone will notice your change, add one line at the end of its list under `Unreleased` in the [changelog](CHANGELOG.md): one idea, 160 characters at most, ending in the pull request number and, if you are not a maintainer, "Thanks to @you". If it breaks scenes, films or files, say how to fix them in a `> [!WARNING]` block above the lists.
 
 We cut a version about once a week while there is something to tell, and right after a change that breaks things. Versions follow [Semantic Versioning](https://semver.org/). Until 0.1.0 any of them can break yours. After that, and while they start with 0, only a minor one can (0.1 to 0.2).
@@ -38,6 +40,7 @@ We cut a version about once a week while there is something to tell, and right a
 | `src/cortos` | Films and test scenes |
 | `shaders` | GPU programs |
 | `c_api` | The C library: how to build it, an example, and `check`, which tries it on a real card. The functions are in `src/motor/c_api.blood` |
+| `hydra` | The Hydra render delegate for USD, on top of the C library, and its test stages |
 | `benchmark` | Measurements |
 | `herramientas` | Tools: live session for agents, Blender export, Colab |
 
