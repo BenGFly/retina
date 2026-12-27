@@ -89,6 +89,35 @@ static int on_another_thread(Job *j) {
 }
 #endif
 
+// A 2 m square viewed head on from 3 m, with a vertical field of view of 60 degrees.
+// At that distance each axis spans ±sqrt(3) metres. On the shared diagonal either triangle can win.
+static void check_first_hit(const float *material) {
+    enum { N = SIDE * SIDE };
+    static float z[N];
+    static uint32_t object[N], triangle[N];
+    const float eye[3] = {0, 0, 3}, target[3] = {0};
+    uint64_t e = open_plate(material, 0);
+    if (!e) { report(0, "open for first hit"); return; }
+    report(retina_read_first_hit(e, z, N, object, N, triangle, N) == RETINA_BAD_STATE, "no first hit before rendering");
+    int ok = retina_set_camera(e, eye, 3, target, 3, 0, 60, 0, 0) == RETINA_OK && retina_render(e, 0) == RETINA_OK;
+    report(ok && retina_read_first_hit(e, z, N-1, object, N, triangle, N) == RETINA_BAD_ARGUMENT
+        && retina_read_first_hit(e, z, N, object, N-1, triangle, N) == RETINA_BAD_ARGUMENT
+        && retina_read_first_hit(e, z, N, object, N, triangle, N-1) == RETINA_BAD_ARGUMENT, "all first-hit arrays need one entry per pixel");
+    ok = ok && retina_read_first_hit(e, z, N, object, N, triangle, N) == RETINA_OK;
+    for (int i = 0; ok && i < N; i++) {
+        int x = 2 * (i % SIDE) + 1 - SIDE, y = SIDE - 2 * (i / SIDE) - 1;
+        if (3 * x * x < N && 3 * y * y < N) {
+            ok = object[i] == 0 && z[i] > 2.9999f && z[i] < 3.0001f && triangle[i] < 2
+                && (x == y || triangle[i] == (uint32_t)(y > x));
+        } else {
+            ok = object[i] == UINT32_MAX && triangle[i] == UINT32_MAX && z[i] == -1.0f;
+        }
+    }
+    report(ok, "first-hit depth, object, triangle and sky across the whole picture");
+    report(retina_free(e) == RETINA_OK && retina_read_first_hit(e, z, N, object, N, triangle, N) == RETINA_BAD_HANDLE,
+        "no first hit after closing");
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; uint64_t at; int count; uint32_t exact; } turns[] = {
         {"sheen turned on later", RETINA_MATERIAL_SHEEN_COLOR, 3, 0}, {"thin turned on later", RETINA_MATERIAL_THIN, 1, 0},
@@ -103,6 +132,7 @@ int main(int argc, char **argv) {
     blood_thread_enter();
     report(retina_api_version() == RETINA_API_VERSION, "the library and the header are the same version");
     red_with(plain, 0, 0, 0);
+    check_first_hit(plain);
     for (size_t i = 0; i < sizeof turns / sizeof *turns; i++) {
         red_with(changed, turns[i].at, turns[i].count, 1);
         uint64_t e = open_plate(plain, turns[i].exact);

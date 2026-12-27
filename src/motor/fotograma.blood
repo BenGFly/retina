@@ -11,12 +11,15 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         fail motor.gpu.Error { donde: "captura de solo lectura. Usa revela_crudo o vacia_crudos antes de volver a trazar", codigo: 0 }
     }
     r.limpio = NADIE
+    r.mostrado = NADIE
+    if r.a.trozos == 0 { fail motor.gpu.Error { donde: "hace falta al menos un instante por fotograma", codigo: 0 } }
     r.cuenta.envios = 0
     r.cuenta.envio_mayor = 0.0
     let _ = r.firma_viva()
     if r.estable.radio > 0 {
         let (t, v) = fotograma_estable(mut r, mut e, n, pose)?
         let revelado = revela(mut r, v, n)?
+        r.mostrado = n.to_u64()
         return Tiempos { revelado, total: ms_desde(t0), ..t }
     }
     let (trazado, luces) = traza(mut r, mut e, n, pose)?
@@ -25,6 +28,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let limpieza = ms_desde(t1)
     if r.claves is .Some(_) { r.limpio = n.to_u64() }
     let revelado = revela(mut r, e.revelado, n)?
+    r.mostrado = n.to_u64()
     Tiempos { trazado, limpieza, revelado, total: ms_desde(t0), luces }
 }
 
@@ -116,6 +120,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         if central { vecinas = m.enviados }
     }
     while m.retirados < m.enviados { retira(mut r, mut m)? }
+    // Un trozo puede conservar píxeles de otra postura fuera de su zona.
+    r.ancho_escena = r.a.ancho
+    r.alto_escena = r.a.alto
+    r.en_escena = if que is .Todo { n.to_u64() } else { NADIE }
     r.cuenta.envios += m.enviados
     r.cuenta.envio_mayor = std.num.max(r.cuenta.envio_mayor, m.mayor)
     r.subida = subidas[0]

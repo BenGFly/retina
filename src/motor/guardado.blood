@@ -238,6 +238,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if lectura != r.solo_lectura { r.vacia_crudos() }
     r.solo_lectura = lectura
     r.limpio = NADIE
+    r.mostrado = NADIE
+    // El archivo puede sustituir el mismo número de fotograma por otra postura, sin subirla a la gráfica.
+    if r.en_escena == j { r.en_escena = NADIE }
     let firma = r.firma_viva()
     r.crudos[c].n = NADIE
     if pasos { r.estable.tiene[h] = NADIE }
@@ -298,6 +301,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { E
 pub fn Render.revela_crudo(mut r: Render, n: u32, nuevo: Option<Revelado>) -> Tiempos
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { ErrorCrudo, motor.gpu.Error } {
     let t0 = std.perf.now_ns()
+    // Lo que se muestra sale de una captura: su cámara puede no ser la de la escena que quedó en la gráfica.
+    r.mostrado = NADIE
     let (c, f) = busca_crudo(r, n)?
     let v = nuevo ?? f.revelado
     let radio = r.estable.radio

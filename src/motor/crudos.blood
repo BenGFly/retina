@@ -90,6 +90,52 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 
 pub enum Plano { Luz, Albedo, Normal }
 
+/// Si la escena de la gráfica corresponde al fotograma mostrado. Al recuperar un crudo sin trazar, solo vale si su propia
+/// escena sigue en la gráfica. No vale al abrir una captura, tras rehacer solo una zona o si el estabilizador dejó un vecino.
+pub fn Render.hay_primero(r: Render) -> bool {
+    r.mostrado != NADIE && r.en_escena == r.mostrado && r.a.ancho == r.ancho_escena && r.a.alto == r.alto_escena
+}
+
+/// Rayo por el centro de cada píxel del último instante, sin desenfoque de lente. Los recortes de material cuentan como sólidos.
+/// Solo cuenta la geometría visible para la cámara. No se eligen las lámparas ni los faroles analíticos.
+/// Hay `r.a.ancho × r.a.alto` píxeles a resolución interna, con tres palabras por píxel desde la fila de arriba. Son la
+/// profundidad axial en metros (bits de f32), el objeto y la primitiva. Para pelo nativo la primitiva es el tramo. Con tubos
+/// es el triángulo del tubo generado. En el cielo son −1.0 y dos 0xFFFFFFFF. Requiere `hay_primero()` y `primero.spv`.
+pub fn Render.primero(mut r: Render) -> Vec<u32>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    if !r.hay_primero() { fail motor.gpu.Error { donde: "primero: la escena de la gráfica no es la del fotograma mostrado", codigo: 0 } }
+    if r.spv.primero.len() == 0 { fail motor.gpu.Error { donde: "falta primero.spv junto a los demás shaders", codigo: 0 } }
+    // Lleva las opciones del trazador, que deciden qué caras cuentan, y las curvas del pelo. Si han cambiado, se rehace.
+    if r.primero is .Some(vieja) && r.primero_de != r.r.opciones {
+        r.g.suelta_tuberia(vieja)
+        r.primero = .None
+    }
+    // La tubería se crea la primera vez que alguien lo pide: quien no lo usa no la paga.
+    let tuberia = match r.primero {
+        .Some(t) => t
+        .None => {
+            let t = r.g.tuberia_con_curvas(r.spv.primero, opciones_1(r.r.opciones), r.g.barridas, 0, opciones_2(r.r.opciones))?
+            r.primero = .Some(t)
+            r.primero_de = r.r.opciones
+            t
+        }
+    }
+    let n = r.a.ancho.to_u64() * r.a.alto.to_u64() * 12
+    let b = r.g.bufer(n, .Lectura)?
+    defer r.g.suelta(b)
+    let d: Vec<u32> = []
+    par(mut d, r.escena.dir)
+    par(mut d, b.dir)
+    r.g.empieza()?
+    r.g.despacha(tuberia, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
+    r.g.barrera_lectura()
+    r.g.lanza()?
+    let _ = r.g.espera()?
+    let v: Vec<u32> = Vec.filled(n / 4, 0)
+    let _ = motor.nativo.Win.trae_u32(mut v, b.mapa, n)
+    v
+}
+
 /// Un plano entero tal como se trazó: tres números por píxel, en luz lineal.
 pub fn Render.plano(mut r: Render, plano: Plano) -> Vec<f32>
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {

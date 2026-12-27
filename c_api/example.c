@@ -102,6 +102,13 @@ int main(int argc, char **argv) {
     double t0 = now();
     check(retina_open(engine, (const uint8_t *)argv[1], strlen(argv[1])), "open");
     double t1 = now();
+    // Nothing has been rendered yet, so there is no frame to ask about.
+    float no_depth = 0;
+    uint32_t no_object = 0, no_triangle = 0;
+    if (retina_read_first_hit(engine, &no_depth, 1, &no_object, 1, &no_triangle, 1) != RETINA_BAD_STATE) {
+        fprintf(stderr, "read_first_hit answered before the first render\n");
+        return 1;
+    }
     check(retina_render(engine, 0), "render");
     double t2 = now();
     char device[300] = {0};
@@ -113,6 +120,16 @@ int main(int argc, char **argv) {
     float *light = malloc(n * 3 * sizeof(float));
     check(retina_read_rgba8(engine, rgba, n * 4), "read_rgba8");
     check(retina_read_plane(engine, RETINA_PLANE_LIGHT, light, n * 3), "read_plane");
+    float *depth = malloc(n * sizeof(float));
+    uint32_t *object = malloc(n * sizeof(uint32_t)), *triangle = malloc(n * sizeof(uint32_t));
+    check(retina_read_first_hit(engine, depth, n, object, n, triangle, n), "read_first_hit");
+    // The framing depends on the dimensions chosen by the caller. check.c tests a fixed view pixel by pixel.
+    size_t mid = (size_t)(h / 2) * w + w / 2;
+    if (depth[mid] < 0) puts("centre: sky");
+    else printf("centre: object %u, triangle %u at %.3f m\n", object[mid], triangle[mid], depth[mid]);
+    free(depth);
+    free(object);
+    free(triangle);
     FILE *f = fopen(argv[2], "wb");
     if (!f) { perror(argv[2]); return 1; }
     fprintf(f, "P6\n%u %u\n255\n", w, h);
@@ -121,6 +138,8 @@ int main(int argc, char **argv) {
     double sum = 0;
     for (size_t i = 0; i < n * 3; i++) sum += light[i];
     printf("%ux%u, %u samples, mean linear light %.4f\n", w, h, samples, sum / (double)(n * 3));
+    free(rgba);
+    free(light);
 
     // Scene edits are refused once the GPU holds the scene.
     uint32_t id = 0;
