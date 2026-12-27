@@ -6,7 +6,16 @@ namespace motor.cpu
 struct Grupo { x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4> }
 
 @derive(Copy)
-struct Paquete { a: Grupo, u: Grupo, v: Grupo }
+struct Paquete { a: Grupo, u: Grupo, v: Grupo, caras: [u64; 4], camara: u32, sombra: u32 }
+
+priv fn mascara4(a: bool, b: bool, c: bool, d: bool) -> u32 {
+    let m = 0u32
+    if a { m += 1 }
+    if b { m += 2 }
+    if c { m += 4 }
+    if d { m += 8 }
+    m
+}
 
 @inline(always)
 fn junta(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3) -> Grupo {
@@ -18,11 +27,18 @@ fn junta(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3) -> Grupo {
 }
 
 fn empaqueta(caras: Vec<Triangulo>, i: u64, fin: u64) -> Paquete {
-    let a = caras[i]
-    let b = caras[std.num.min(i + 1, fin - 1)]
-    let c = caras[std.num.min(i + 2, fin - 1)]
-    let d = caras[std.num.min(i + 3, fin - 1)]
-    Paquete { a: junta(a.a, b.a, c.a, d.a), u: junta(a.u, b.u, c.u, d.u), v: junta(a.v, b.v, c.v, d.v) }
+    arma4(caras, [i, std.num.min(i+1,fin-1), std.num.min(i+2,fin-1), std.num.min(i+3,fin-1)])
+}
+
+// Las vías de relleno repiten una cara válida, incluidos su índice y sus máscaras.
+fn arma4(caras: Vec<Triangulo>, ids: [u64; 4]) -> Paquete {
+    let a = caras[ids[0]]
+    let b = caras[ids[1]]
+    let c = caras[ids[2]]
+    let d = caras[ids[3]]
+    Paquete { a: junta(a.a, b.a, c.a, d.a), u: junta(a.u, b.u, c.u, d.u), v: junta(a.v, b.v, c.v, d.v),
+        caras: ids, camara: mascara4(a.camara,b.camara,c.camara,d.camara),
+        sombra: mascara4(a.sombra,b.sombra,c.sombra,d.sombra) }
 }
 
 @inline(always)
@@ -36,7 +52,7 @@ fn producto(a: Grupo, b: Grupo) -> simd<f32, 4> {
 }
 
 @inline(always)
-fn cuatro(mut h: Choque, r: Rayo, n: Nodo, b: Arbol, c: Paquete, tope: f32) {
+fn cuatro(mut h: Choque, r: Rayo, c: Paquete, tope: f32) {
     let d = junta(r.d, r.d, r.d, r.d)
     let o = junta(r.o, r.o, r.o, r.o)
     let s = Grupo { x: o.x - c.a.x, y: o.y - c.a.y, z: o.z - c.a.z }
@@ -54,17 +70,16 @@ fn cuatro(mut h: Choque, r: Rayo, n: Nodo, b: Arbol, c: Paquete, tope: f32) {
         & std.simd.boolx4.bitmask(v >= cero) & std.simd.boolx4.bitmask(u + v <= uno)
         & std.simd.boolx4.bitmask(t > std.simd.f32x4.splat(EPS))
         & std.simd.boolx4.bitmask(t <= std.simd.f32x4.splat(h.t))
-    if dentro == 0 { return }
-    for k in 0..n.cantidad {
-        if (dentro & (1u32 << k.to_u32())) == 0 { continue }
-        let j = n.inicio+k
-        let i = if b.indices.len() == 0 { j } else { b.indices[j] }
+    if r.uso == .Camara { dentro = dentro & c.camara }
+    if r.uso == .Sombra { dentro = dentro & c.sombra }
+    while dentro != 0 {
+        let k = dentro.trailing_zeros().to_u64()
+        dentro = dentro & (dentro-1)
+        let i = c.caras[k]
         let z = std.simd.f32x4.lane(t,k)
         // El recorrido por distancia cambia el orden de visita. En un empate
         // gana la primera cara canónica, sin incluir el extremo del rayo.
         if z < h.t || (z == h.t && z < tope && i < h.cara) {
-            let cara = b.caras[i]
-            if (r.uso == .Camara && !cara.camara) || (r.uso == .Sombra && !cara.sombra) { continue }
             h = Choque { t: z, cara: i }
         }
     }

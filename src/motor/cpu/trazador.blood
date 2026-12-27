@@ -350,7 +350,10 @@ fn filas(b: Arbol, e: motor.Escena, a: motor.Ajustes, k: u64, hilos: u64, tabla:
     let dx = motor.desvio_seguro(c.desvio_x)
     let dy = motor.desvio_seguro(c.desvio_y)
     let cerca = motor.cerca_segura(c.cerca)
-    let rgb = Plano {}
+    let filas_locales = 1+(a.alto.to_u64()-1-k)/hilos
+    let pixeles = filas_locales*a.ancho.to_u64()
+    let rgb = Plano { color: Vec.with_capacity(pixeles), fines: Vec.with_capacity(filas_locales) }
+    if guardar { rgb.guias = Vec.with_capacity(pixeles) }
     let j = k
     while j < a.alto.to_u64() {
         for i in 0..a.ancho {
@@ -444,6 +447,7 @@ fn lineal(e: motor.Escena, a: motor.Ajustes, opciones: Opciones, veces: Vec<u32>
     let partes = std.tasks.run_workers(hilos, |k: u64| -> Plano { filas(b, e, a, k, hilos, tabla, veces, guardar, escuela, cache, opciones, fases, turno, mapa, trozo) })
     let w = a.ancho.to_u64()
     let rgb = Plano { color: Vec.with_capacity(w * a.alto.to_u64()) }
+    if guardar { rgb.guias = Vec.with_capacity(w*a.alto.to_u64()) }
     for y in 0..a.alto.to_u64() {
         let i = (y / hilos) * w
         for x in 0..w {

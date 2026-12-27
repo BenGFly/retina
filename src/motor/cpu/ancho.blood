@@ -13,7 +13,7 @@ struct Nodo4 {
 // Colapsa el mayor subárbol de la frontera hasta ocupar las cuatro vías.
 // La máscara descarta el relleno cuando quedan menos de cuatro hijos.
 fn agrupa(mut b: Arbol, raiz: u64) -> u64 {
-    if b.nodos[raiz].cantidad != 0 { return raiz*2+1 }
+    if b.nodos[raiz].cantidad != 0 { return b.nodos[raiz].paquete*2+1 }
     let indices = [raiz; 4]
     let n = 1u64
     while n < 4 {
@@ -92,8 +92,7 @@ fn recorre4(b: Arbol, r: Rayo, tope: f32, cualquiera: bool) -> Choque {
                 continue
             }
         } else {
-            let n = b.nodos[(i >> 1).to_u64()]
-            cuatro(mut h, r, n, b, b.paquetes[n.paquete], tope)
+            cuatro(mut h, r, b.paquetes[(i >> 1).to_u64()], tope)
             if cualquiera && h.t < tope { return h }
         }
         while usados > 0 && cerca[usados-1] > h.t { usados -= 1 }
@@ -140,7 +139,6 @@ fn prepara4(mut b: Arbol) {
     ordena_centros(mut centros,0,n)
     let caras: Vec<Triangulo> = Vec.with_capacity(n)
     let cajas: Vec<Limites> = Vec.with_capacity(n)
-    b.indices = Vec.with_capacity(n)
     for i in 0..n {
         let t = b.caras[centros[i].indice]
         caras.push(t)
@@ -176,12 +174,8 @@ fn parte4(mut b: Arbol, mut cajas: Vec<Limites>, inicio: u64, fin: u64, nivel: u
     b.nodos.push(Nodo { bajo: bajo.sub(margen), alto: alto.add(margen), salto: k+1,
         inicio, cantidad: if hoja { fin-inicio } else { 0 }, paquete: b.paquetes.len() })
     if hoja {
-        for i in inicio..fin { b.indices.push(cajas[i].indice) }
-        let a = b.caras[b.indices[inicio]]
-        let c = b.caras[b.indices[std.num.min(inicio+1,fin-1)]]
-        let d = b.caras[b.indices[std.num.min(inicio+2,fin-1)]]
-        let e = b.caras[b.indices[fin-1]]
-        b.paquetes.push(Paquete { a: junta(a.a,c.a,d.a,e.a), u: junta(a.u,c.u,d.u,e.u), v: junta(a.v,c.v,d.v,e.v) })
+        b.paquetes.push(arma4(b.caras, [cajas[inicio].indice, cajas[std.num.min(inicio+1,fin-1)].indice,
+            cajas[std.num.min(inicio+2,fin-1)].indice, cajas[fin-1].indice]))
         return
     }
     let d = maximo.sub(minimo)

@@ -7,15 +7,19 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.tasks.Tasks, std.s
     let m = if args.len() > 2 { std.num.parse_u32(args[2]) ?? 0 } else { 8u32 }
     let h = if args.len() > 3 { std.num.parse_u64(args[3]) ?? 0 } else { 4u64 }
     let vectorial = args.len() < 5 || args[4] == "simd"
-    let oidn = args.len() == 6 && args[5] == "oidn"
-    if args.len() == 0 || (args.len() > 5 && !oidn) || w < 2 || w > 8192 || m == 0 || h == 0 || h > 64 || (!vectorial && args[4] != "scalar") {
-        std.sys.Stdio.eprintln("Uso: --cpu imagen.png [ancho 2..8192] [muestras] [hilos 1..64] [simd|scalar] [oidn]")
+    let ruleta = args.len() >= 6 && args[args.len()-1] == "roulette"
+    let n = if ruleta { args.len()-1 } else { args.len() }
+    let oidn = n == 6 && args[5] == "oidn"
+    if args.len() == 0 || (n > 5 && !oidn) || w < 2 || w > 8192 || m == 0 || h == 0 || h > 64 || (!vectorial && args[4] != "scalar") {
+        std.sys.Stdio.eprintln("Uso: --cpu imagen.png [ancho 2..8192] [muestras] [hilos 1..64] [simd|scalar] [oidn] [roulette]")
         return 2
     }
     let a = motor.Ajustes { ancho: w, alto: w * 9 / 16, trozos: 1, muestras: m, rebotes: 5 }
     let hilos = std.num.min(h, a.alto.to_u64())
     let inicio = std.perf.now_ns()
-    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn, Escuela {}, CacheCPU {}, 1, 0, [], 0)
+    // Una pose sin entrenamiento usa directamente la energía del camino.
+    let escuela = Escuela { ruleta }
+    let plano = lineal(e, a, Opciones { hilos, vectorial }, [], oidn, escuela, CacheCPU {}, 1, 0, [], 0)
     if oidn && !limpia_plano(mut plano, a) { return 1 }
     let rgb = termina(plano.color, e.revelado, a, oidn)
     let us = (std.perf.now_ns() - inicio) / 1000

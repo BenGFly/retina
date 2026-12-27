@@ -104,3 +104,19 @@ test "CPU: a cuatro muestras se conservan los cinco primeros rebotes de baja ene
         assert nota.alza == 1.0 && peso.x == 0.02
     }
 }
+
+test "CPU: la ruleta de una pose conserva los resultados por píxel entre hilos" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let a = motor.Ajustes { ancho: 23, alto: 17, muestras: 12, trozos: 1, rebotes: 5 }
+        let escuela = Escuela { ruleta: true }
+        let uno = lineal(e, a, Opciones { hilos: 1, vectorial: false }, [], true, escuela, CacheCPU {}, 1, 0, [], 0)
+        let varios = lineal(e, a, Opciones { hilos: 4 }, [], true, escuela, CacheCPU {}, 1, 0, [], 0)
+        assert uno.color.len() == 23*17 && varios.color.len() == uno.color.len()
+        for i in 0..uno.color.len() {
+            assert uno.color[i] == varios.color[i]
+            assert uno.guias[i].albedo == varios.guias[i].albedo
+            assert uno.guias[i].normal == varios.guias[i].normal
+        }
+    }
+}
