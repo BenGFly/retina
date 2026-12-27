@@ -3,7 +3,7 @@ namespace motor
 
 priv const CAMPOS_MATERIAL: str = "base, base2, emision, alcance, tela, hoja_color, rugosidad, metal, translucido, hoja, cristal, opacidad, corte, ior, barniz, barniz_rugosidad, tela_rugosidad, relieve, escala, a_la_vista, escala_normal, escala_normal_barniz, fino, llama, sin_sombra"
 priv const CAMPOS_OBJETO: str = "visible, en_camara, da_sombra, material, mueve [x,y,z] en metros, gira [x,y,z] en grados, escala"
-priv const CAMPOS_CAMARA: str = "ojo, mira, giro, fov, lente, foco"
+priv const CAMPOS_CAMARA: str = "ojo, mira, giro, fov, lente, foco, cerca"
 priv const CAMPOS_REVELADO: str = "exposicion, contraste, saturacion, resplandor, vineta, grano, tinte, fundido"
 priv const CAMPOS_CIELO: str = "cenit, horizonte, suelo, curva, estrellas, sol, luz_sol, radio_sol, sol_en_cristal"
 priv const CAMPOS_BRUMA: str = "color, densidad"
@@ -145,5 +145,5 @@ priv fn mira(e: Escena, orden: std.json.Cursor) -> str fails { Queja, std.json.B
     }
     let c = e.camara
     let v = e.revelado
-    "{\"ok\":true,\"camara\":{\"ojo\":${tres(c.ojo)},\"mira\":${tres(c.mira)},\"giro\":${c.giro},\"fov\":${c.fov},\"lente\":${c.lente},\"foco\":${c.foco}},\"revelado\":{\"exposicion\":${v.exposicion},\"contraste\":${v.contraste},\"saturacion\":${v.saturacion},\"resplandor\":${v.resplandor},\"vineta\":${v.vineta},\"grano\":${v.grano},\"fundido\":${v.fundido}}}"
+    "{\"ok\":true,\"camara\":{\"ojo\":${tres(c.ojo)},\"mira\":${tres(c.mira)},\"giro\":${c.giro},\"fov\":${c.fov},\"lente\":${c.lente},\"foco\":${c.foco},\"cerca\":${c.cerca}},\"revelado\":{\"exposicion\":${v.exposicion},\"contraste\":${v.contraste},\"saturacion\":${v.saturacion},\"resplandor\":${v.resplandor},\"vineta\":${v.vineta},\"grano\":${v.grano},\"fundido\":${v.fundido}}}"
 }

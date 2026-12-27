@@ -81,12 +81,15 @@ vec3 recorta_sol(vec3 x, uint reb) {
 // Lo que llevaba el camino antes de su primer rebote ancho. Lo que suma después es la luz que puede dejar un punto suelto (puntos.glsl):
 // una lámpara o un brillo, vistos de frente o en un espejo, no entran.
 float g_mate;
+bool g_nada = false;   // el plano cercano queda más allá de todo: el rayo de la cámara no da en nada
 void rebote_ancho(vec3 L) { if (g_mate < 0.) g_mate = lum(L); }
 const float ANCHO = .1;   // rugosidad al cuadrado desde la que un reflejo ya reparte la luz por media habitación
 
 // Sigue un rayo desde la cámara hasta que se va al cielo o se queda sin fuerza
-vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
+vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
   vec3 L = vec3(0.), T = vec3(1.); float pdf = -1.; vec3 ori = o; bool hecho = false; vec3 talb = vec3(1.); alb = vec3(0.); nor = vec3(0.);
+  // La caída de las lámparas se mide desde la lente (ori). Solo el aire y los obstáculos empiezan en el plano.
+  if (t0 > 0.) o += d * t0;
   if (CON_PUNTOS) g_mate = -1.;
   g_alza = 1.; g_m = -1.; g_p = 1.; g_recta = 0.;
   uint reb = 0u, motas = 0u; bool difuso = false, recto = true, fin = false, primera = CON_GUIA;   // fin: ya solo cuenta la luz que vea este rayo; primera: aún no ha rebotado en nada mate
@@ -107,7 +110,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     g_dim = 1024u * (paso_n + 1u);   // cada choque usa siempre las mismas dimensiones, haga lo que haga el camino en los demás
     rayQueryEXT q; uint flags = CON_ALFA || CON_CORNEA_MIXTA ? 0u : gl_RayFlagsOpaqueEXT;
     // de los faroles ya se encarga luz_de_farol: aquí solo cuentan en los reflejos y a través de un cristal
-    uint ve = recto && reb == 0u ? MASCARA_CAMARA : CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso ? 0xFFu : TODO;
+    uint ve = recto && reb == 0u ? (g_nada ? 0u : MASCARA_CAMARA) : CON_CORNEA && difuso ? 1u : CON_FAROLES && !difuso ? 0xFFu : TODO;
     rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, ve, o, 0., d, 1e6);
     while (rayQueryProceedEXT(q)) {
       if (CON_ALFA || CON_CORNEA_MIXTA) {
@@ -145,7 +148,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
     if (CON_CACHE) huella += largo * abre;
     // Las lámparas que cruza el rayo, antes de que el humo o la superficie de detrás cambien su fuerza
 #ifdef LUCES_BLENDER
-    if (CON_LAMPARAS && (L_VISIBLES || !(recto && reb == 0u)) && caustica != 2u) {
+    if (CON_LAMPARAS && !g_nada && (L_VISIBLES || !(recto && reb == 0u)) && caustica != 2u) {
       vec3 luz = T * reflejo_lamparas(o, d, largo, pdf, dot(o - ori, d), L_VISIBLES && recto && reb == 0u, reb == 0u);
 #else
     if (CON_LAMPARAS && !(recto && reb == 0u) && caustica != 2u) {
@@ -154,7 +157,7 @@ vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
       luz = recorta(luz, reb);
       L += luz;
     }
-    if (CON_HUMO) {
+    if (CON_HUMO && !g_nada) {
       HumoG h; float t = -1.; if (CON_CAJAS) { if (fin) T *= cruza_humo(o, d, largo); else t = choca_humo(o, d, largo, h); }
       // la bruma lejana solo la ve la cámara y no tapa el cielo
       if (reb == 0u && T_.bruma_densidad > 0. && (t >= 0. || !al_cielo)) { float v = exp(-T_.bruma_densidad * (t >= 0. ? t : largo)); L += T * (1. - v) * T_.bruma; T *= v; }
@@ -401,7 +404,8 @@ bool ve_cristal(uvec2 px) {
     vec2 f = vec2(px) + .5 + (i == 0 ? vec2(0.) : (i == 1 ? 2. : -2.) * vec2(cos(g), sin(g)));
     vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
     float a = 2. * PI * u.y, r = sqrt(u.x) * T_.lente; vec3 w = r * (cos(a) * T_.cam_x + sin(a) * T_.cam_y), d = (T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z) * T_.foco - w;
-    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, 0., normalize(d), 1e6); while (rayQueryProceedEXT(q)) {}
+    float t0; d = normalize(d); if (!sale_del_plano(T_.cerca, d, T_.cam_z, t0)) continue;
+    rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, t0, d, t0 + LEJOS_CAMARA); while (rayQueryProceedEXT(q)) {}
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
     Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)];
     Mat m = Mats(T_.mats).d[I.mats != 0ul ? Uints(I.mats).d[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)] : I.material];
@@ -481,7 +485,19 @@ void main() {
   g_empeno = 1.; float fuerte = 0.;   // la muestra con más luz de rebotes
   float cuesta = 0.; if (mide && T_.trozo > 0u) { float y = lum(c.d[k]) + blanco_guia(); cuesta = blanco_guia() / (y * y); }   // cuánto se nota un cambio de luz ya revelado
   vec2 forma = vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov; uint n_f = 0u, resto = 0u, cuales[MAX_FAROLES_PIXEL];
-  if (CON_FAROLES) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
+  // Con cámara móvil la lista del centro puede descartar un farol que entra en otra muestra.
+  // Si solo cambia la distancia del plano, la lista sigue valiendo.
+  bool lente_movil = false;
+  if (CON_FAROLES && CON_MOV_CAM && T_.cam_mov != 0ul) {
+    CamMov cm = CamMovB(T_.cam_mov).d;
+    lente_movil = cm.ojo0 != cm.ojo1 || cm.q0 != cm.q1 || cm.lente0 != cm.lente1 || cm.foco0 != cm.foco1 || cm.tan_fov0 != cm.tan_fov1;
+    // El filtro estándar no llega a tres píxeles. Un filtro personalizado puede cubrir más.
+    if (lente_movil && !CON_FILTRO_PIXEL) {
+      vec2 uv = (2. * vec2(px) + 1. - vec2(T_.res)) / float(T_.res.y);
+      n_f = faroles_en_movimiento(vec2(uv.x, -uv.y), cm, cuales, resto);
+    }
+  }
+  if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
   for (uint j = 0u; j < cuantas; j++) {
     uint m = m0 + j;
     // las de más van detrás de las de todos los instantes: así ninguna repite números
@@ -493,10 +509,11 @@ void main() {
     vec2 s = (2. * f / vec2(T_.res) - 1.) * forma;
     vec3 d = T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z, o = T_.cam;
     if (T_.lente > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * T_.lente; vec3 w = q * (cos(a) * T_.cam_x + sin(a) * T_.cam_y); o += w; d = d * T_.foco - w; }
-    vec3 dir = normalize(d);
+    vec3 dir = normalize(d), eje = T_.cam_z; float cerca = T_.cerca;
+    float t_ray = 0.;
     if (CON_MOV_CAM && T_.cam_mov != 0ul) {
       uint sem_t = mezcla(g_sem, 0x9e3779b1u);
-      float t_ray = a01(owen(bitfieldReverse(owen(g_i, sem_t)), mezcla(sem_t, 1u)));
+      t_ray = a01(owen(bitfieldReverse(owen(g_i, sem_t)), mezcla(sem_t, 1u)));
       CamMov cm = CamMovB(T_.cam_mov).d;
       vec3 cx, cy, cz; ejes_quat(slerp_q(cm.q0, cm.q1, t_ray), cx, cy, cz);
       float tf = mix(cm.tan_fov0, cm.tan_fov1, t_ray);
@@ -505,8 +522,11 @@ void main() {
       s = (2. * f / vec2(T_.res) - 1.) * forma * (tf / T_.tan_fov);
       vec3 dm = cx * s.x + cy * s.y + cz; o = mix(cm.ojo0, cm.ojo1, t_ray);
       if (len > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * len; vec3 w = q * (cos(a) * cx + sin(a) * cy); o += w; dm = dm * foc - w; }
-      dir = normalize(dm);
+      dir = normalize(dm); eje = cz;
+      cerca = cm.cerca0 == cm.cerca1 ? cm.cerca0 : mix(cm.cerca0, cm.cerca1, t_ray);
     }
+    // El plano cercano: el rayo sale de donde lo cruza. Va medido sobre el eje de la cámara, como en un visor.
+    float t0; g_nada = !sale_del_plano(cerca, dir, eje, t0);
     g_subpixel = f - (vec2(px) + .5);
     // La ruleta y la guía aprenden por zonas. Cada muestra usa la suya o la de al lado, al azar según lo cerca que esté: con un borde
     // seco el ruido cambia de golpe entre una zona y otra, y el limpiador deja cuadrados.
@@ -523,8 +543,23 @@ void main() {
       float y = T_.trozo > 0u ? lum(c.d[k]) + blanco_guia() : blanco_guia(); notas = blanco_guia() / (y * y);
     }
     if (CON_GUIA) g_nota = notas;
-    vec3 al, no, col = camino(o, dir, al, no); float rebotada = 0.; if (CON_PUNTOS && g_mate >= 0.) rebotada = lum(col) - g_mate;
-    if (CON_FAROLES) for (uint i = 0u; i < n_f + T_.n_faroles - resto; i++) { g_dim = 65536u + i; col += luz_de_farol(Faroles(T_.faroles).d[i < n_f ? cuales[i] : resto + i - n_f], s, azar2()); }
+    vec3 al, no, col = camino(o, dir, t0, al, no); float rebotada = 0.; if (CON_PUNTOS && g_mate >= 0.) rebotada = lum(col) - g_mate;
+    if (CON_FAROLES && n_f + T_.n_faroles > resto) {
+      // Solo con óptica en movimiento. No hace falta conservar los ejes durante todos los rebotes.
+      Optica lente = optica_central();
+      if (lente_movil) {
+        CamMov cm = CamMovB(T_.cam_mov).d;
+        ejes_quat(slerp_q(cm.q0, cm.q1, t_ray), lente.x, lente.y, lente.z);
+        lente.ojo = mix(cm.ojo0, cm.ojo1, t_ray);
+        lente.radio = mix(cm.lente0, cm.lente1, t_ray);
+        lente.foco = mix(cm.foco0, cm.foco1, t_ray);
+      }
+      for (uint i = 0u; i < n_f + T_.n_faroles - resto; i++) {
+        uint indice = i < n_f ? cuales[i] : resto + i - n_f;
+        g_dim = 65536u + (lente_movil ? indice : i);
+        col += luz_de_farol(Faroles(T_.faroles).d[indice], s, azar2(), lente, cerca, lente_movil);
+      }
+    }
     if (any(isnan(col)) || any(isinf(col))) { col = vec3(0.); rebotada = 0.; }
     if (CON_PUNTOS) fuerte = max(fuerte, rebotada); C += col; A += al; N += no;
     if (CON_GUIA && g_antes >= 0. && notas > 0.) {

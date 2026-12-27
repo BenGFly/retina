@@ -8,7 +8,7 @@ const CLAVES = {
   steps: 'instantes', samples: 'muestras', glass_samples: 'cristal', stabilize: 'estabiliza', camera: 'camara', grade: 'revelado', sky: 'cielo', fog: 'bruma',
   color: 'base', color2: 'base2', emission: 'emision', reach: 'alcance', cloth: 'tela', roughness: 'rugosidad', translucency: 'translucido', glass: 'cristal', opacity: 'opacidad', cutoff: 'corte', coat: 'barniz', coat_roughness: 'barniz_rugosidad',
   cloth_roughness: 'tela_rugosidad', bump: 'relieve', scale: 'escala', in_view: 'a_la_vista', normal_scale: 'escala_normal', thin: 'fino', flame: 'llama', no_shadow: 'sin_sombra', pattern: 'patron',
-  on_camera: 'en_camara', casts_shadow: 'da_sombra', move: 'mueve', rotate: 'gira', eye: 'ojo', target: 'mira', roll: 'giro', lens: 'lente', focus: 'foco', exposure: 'exposicion', contrast: 'contraste', saturation: 'saturacion', bloom: 'resplandor', vignette: 'vineta', grain: 'grano', tint: 'tinte', fade: 'fundido',
+  on_camera: 'en_camara', casts_shadow: 'da_sombra', move: 'mueve', rotate: 'gira', eye: 'ojo', target: 'mira', roll: 'giro', lens: 'lente', focus: 'foco', near: 'cerca', exposure: 'exposicion', contrast: 'contraste', saturation: 'saturacion', bloom: 'resplandor', vignette: 'vineta', grain: 'grano', tint: 'tinte', fade: 'fundido',
   zenith: 'cenit', horizon: 'horizonte', ground: 'suelo', curve: 'curva', stars: 'estrellas', sun: 'sol', sun_light: 'luz_sol', sun_radius: 'radio_sol', sun_in_glass: 'sol_en_cristal', density: 'densidad',
 }
 const NOMBRES = {
