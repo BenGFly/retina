@@ -54,6 +54,28 @@ def compara(base, cambio, shaders):
                 raise RuntimeError((programa, "No se verificó el inicio con Vulkan", b))
 
 
+def comprueba_orden_cpu(cambio):
+    """Una lista explícita conserva los PNG aunque cambie el orden de render."""
+    escena = Path("benchmark/datos/shots/spheres/scene.glb").resolve(strict=True)
+    with TemporaryDirectory() as carpeta:
+        raiz = Path(carpeta)
+        (raiz / "prueba.pan").write_bytes(struct.pack("<II", 8, 4) + struct.pack("<I", 0xc0040201) * 32)
+        (raiz / "prueba.txt").write_text("0 Camera 0 1\n1 Camera 0 1\n2 Camera 0 1\n")
+        env = dict(os.environ, VK_DRIVER_FILES=str(raiz / "sin-vulkan.json"))
+        for orden, salida in [("0,2", "ordenado"), ("2,0", "invertido")]:
+            r = subprocess.run(
+                [cambio / "camaleon", "--cpu", escena, "prueba.pan", "prueba.txt",
+                 orden, "0", "48", "1", "2", salida, "crudo"],
+                cwd=raiz, env=env, capture_output=True, text=True, timeout=120, check=True,
+            )
+            if [linea.split()[1] for linea in r.stdout.splitlines()] != [f"F{n}" for n in orden.split(",")]:
+                raise RuntimeError(r.stdout)
+        for n in [10000, 10002]:
+            if (raiz / "ordenado" / f"{n}.png").read_bytes() != (raiz / "invertido" / f"{n}.png").read_bytes():
+                raise RuntimeError(f"Cambió el PNG al invertir la lista: {n}")
+        print("camaleon CPU: dos fotogramas idénticos en ambos órdenes", flush=True)
+
+
 def fotogramas(programa, ruta, escena, cpu):
     import numpy as np
     from PIL import Image
@@ -102,5 +124,6 @@ if __name__ == "__main__":
     a = parser.parse_args()
     base, cambio, shaders = [p.resolve(strict=True) for p in (a.base, a.cambio, a.shaders)]
     compara(base, cambio, shaders)
+    comprueba_orden_cpu(cambio)
     if a.gpu:
         compara_imagenes(base, cambio)
