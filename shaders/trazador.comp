@@ -128,7 +128,8 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
   // La última muestra directa ya ha cedido parte de su peso al sorteo del material.
   // Se sigue esa dirección solo hasta el emisor, sin iluminar otra superficie.
   // También se reserva esa consulta al agotar los 40 pasos de seguridad.
-  for (uint paso_n = 0u; paso_n < 40u || (paso_n == 40u && conexion); paso_n++) {
+  for (uint paso_n = 0u; paso_n < 41u; paso_n++) {
+    if (paso_n == 40u && !conexion) break;
     bool fin = conexion || (CON_HUMO && motas > T_.rebotes_humo);
     bool ultima = reb >= T_.rebotes || paso_n == 39u;
     if (conexion && !g_otra_fuente && T_.n_luces == 0u) break;
