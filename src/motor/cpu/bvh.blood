@@ -35,7 +35,6 @@ struct Nodo {
 struct Emisor { cara: u64, acumulada: f32 }
 
 struct Arbol {
-    indices: Vec<u64> = []
     anchos: Vec<Nodo4> = []
     instancias_pelo: Vec<InstanciaPelo> = []
     sombras_opacas: bool = true
@@ -228,7 +227,7 @@ fn binario(b: Arbol, r: Rayo, tope: f32, cualquiera: bool) -> Choque {
         i += 1
         if n.cantidad == 0 { continue }
         if n.paquete < b.paquetes.len() {
-            cuatro(mut h, r, n, b, b.paquetes[n.paquete], tope)
+            cuatro(mut h, r, b.paquetes[n.paquete], tope)
         } else {
             for j in n.inicio..(n.inicio + n.cantidad) { primitiva(mut h, r, j, b) }
         }

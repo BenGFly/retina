@@ -66,6 +66,9 @@ fn ilumina_capas(b: Arbol, e: motor.Escena, punto: VerticeCPU, escuela: Escuela,
         let distancia = delta.length()
         if distancia <= EPS { continue }
         let d = delta.scale(1.0/distancia)
+        // Una superficie opaca no recibe luz por detrás. Las tres
+        // dimensiones ya se consumieron, incluso si descartamos la muestra.
+        if !punto.c.vidrio && punto.c.pasa.x == 0.0 && punto.c.pasa.y == 0.0 && punto.c.pasa.z == 0.0 && punto.n.dot(d) <= 0.0 { continue }
         // Las luces uniformes no dependen de la posición ni de las UV.
         let m = e.materiales[t.material]
         if m.patron != .Liso || m.pelo is .Some(_) || m.mapa_emision.imagen != 0 || m.usa_alfa() {
@@ -80,13 +83,17 @@ fn ilumina_capas(b: Arbol, e: motor.Escena, punto: VerticeCPU, escuela: Escuela,
         let luz = m.emision.mul(f).scale(factor*cobertura(m))
         let peso = motor.luminancia(luz)
         if peso <= 0.0 { continue }
+        // Una sola candidata no requiere remuestreo ni normalización.
+        if !aprende_aqui {
+            return l.add(visible_cpu(b, e, punto, d, luz, distancia-EPS, mut s))
+        }
         suma += peso
-        if !aprende_aqui || azar(mut reserva)*suma < peso {
+        if azar(mut reserva)*suma < peso {
             suya = peso
             mejor = luz
             direccion = d
             lejos = distancia
-            if aprende_aqui { nota.tramo = tramo }
+            nota.tramo = tramo
         }
     }
     if suya <= 0.0 { return l }

@@ -76,7 +76,7 @@ priv fn lee_nivel(d: Vec<u32>, base: u64, i: u64, color: bool) -> math.Vec4 {
 // Los texeles de la pirámide son enteros normalizados. En [0,1] no hay
 // infinitos ni desbordamiento. Conserva los intermedios f64 de std.f32.lerp.
 @inline(always)
-priv fn canal_nivel(x: f32, y: f32, t: f64) -> f32 {
+fn canal_nivel(x: f32, y: f32, t: f64) -> f32 {
     if t == 1.0 { return y }
     let a = x.to_f64()
     let b = y.to_f64()

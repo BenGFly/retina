@@ -38,7 +38,11 @@ fn microcara_par(n: math.Vec3, wo: math.Vec3, a: f32, u: math.Vec2) -> math.Vec3
 
 priv fn schlick_cpu(f0: math.Vec3, c: f32) -> math.Vec3 {
     let k = 1.0-c
-    f0.lerp(math.Vec3.splat(1.0), k*k*k*k*k)
+    let t = k*k*k*k*k
+    if f0.x == f0.y && f0.y == f0.z && f0.x >= 0.0 && f0.x <= 1.0 {
+        return math.Vec3.splat(canal_nivel(f0.x, 1.0, t.to_f64()))
+    }
+    f0.lerp(math.Vec3.splat(1.0), t)
 }
 
 fn barniz_cpu(c: f32) -> f32 {
