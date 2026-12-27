@@ -5,6 +5,7 @@ What changes for someone who uses Retina, newest first.
 | Version | Date | In one line |
 |---|---|---|
 | [Unreleased](#unreleased) | | Already on `main`, not in a version yet |
+| [0.0.5](#005---2026-12-27) | 27 Dec 2026 | A C API for rendering and picking, camera clipping and cleaner reflections |
 | [0.0.4](#004---2026-12-25) | 25 Dec 2026 | Closer to Blender and Cycles: lamps, glass, metal |
 | [0.0.3](#003---2026-12-24) | 24 Dec 2026 | Scenes open faster and movement is cleaner |
 | [0.0.2](#002---2026-12-24) | 24 Dec 2026 | Much less noise, finer fur |
@@ -16,21 +17,34 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-27
+
+Applications can now render a scene from C, clip the view at a near plane and read depth and IDs for each pixel. Moving objects leave shorter trails in reflections.
+
+> [!WARNING]
+> **Before you update**
+> - C API version 3 keeps the existing function signatures. To use the new calls, build with the matching header, library and shaders. ([#45])
+> - Raw frames saved with different tracing shaders will not open. Use the original build and shaders, or render those frames again. ([#47])
+
 ### Added
 
-- A C library, still experimental, to render from programs not written in Blood: see [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
+- An experimental C library lets other programs render scenes. See [`c_api/example.c`](c_api/example.c). Thanks to @alex-hughes-miris. ([#32])
 - `Camara.cerca` (`retina_set_near` in C) clips what lies in front of the camera's near plane. Thanks to @alex-hughes-miris. ([#47])
-- `Render.primero` and `retina_read_first_hit` return depth, object and triangle per pixel. Thanks to @alex-hughes-miris. ([#45])
-- Set `auxiliares_nitidos: true` for sharper edges on opaque stills. It saves one denoising pass but can add noise and shimmer. Off by default. ([#54])
+- `Render.primero` and `retina_read_first_hit` return depth, object ID and primitive ID per pixel. Thanks to @alex-hughes-miris. ([#45])
+- [`auxiliares_nitidos`](README.md#sharper-edges-on-stills) sharpens opaque stills with zero `lente` and `obturador`. May add noise. Off by default. ([#54])
+- The [Bloodshot comparison kit](benchmark/vs-bloodshot/README.md) includes scenes and scripts for repeating the published tests. ([#52])
 
 ### Changed
 
-- In normal mode, a coat or light inside a material only costs time in scenes that use it. Frames trace 2.6 % faster on average. ([#46])
-- A material can get its first coat or inner light in the middle of a film, also with `exacto`. That frame waits 4 to 6 seconds, once. ([#46])
+- Normal mode only pays for coating and subsurface scattering in scenes that use them. Frames trace 2.6 % faster on average. ([#46])
+- Materials can gain a coat or subsurface scattering during a film, even in `exacto`. The first such frame takes 4 to 6 seconds longer. ([#46])
 - Builds now select Blood 0.0.23, the same compiler used by the tests and the locked dependencies. ([#55])
+- The project icon now shows the Retina iris and works without a system font. ([#56])
 
 ### Fixed
 
+- A C engine handle now works across threads, one call at a time. Changing supported materials after opening a scene no longer breaks rendering. ([#43])
+- Defocused lights now follow the camera while the shutter is open. Shots with moving cameras can change even at `cerca: 0.0`. ([#47])
 - Partly metal materials (`metal` between 0 and 1) came out up to 29 % too dark. Thanks to @alex-hughes-miris. ([#34])
 - With exposure at 0, the default, the light cache added noise to bounced light. Pictures are a little cleaner now, in the same time. ([#44])
 - With `estabiliza`, something that moves leaves far less of a trail in the reflections of still mirrors, polished floors and glass. ([#48])
@@ -179,20 +193,24 @@ The first upload: a path tracer for animated films that runs on the graphics car
 
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/): until 0.1.0, any of them can break your scenes. The [longer notes](https://github.com/BenGFly/retina/blob/8aee76a/CHANGELOG.md) up to 0.0.4 have every measurement.
 
-[Unreleased]: https://github.com/BenGFly/retina/compare/v0.0.4...main
+[Unreleased]: https://github.com/BenGFly/retina/compare/v0.0.5...main
+[0.0.5]: https://github.com/BenGFly/retina/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/BenGFly/retina/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/BenGFly/retina/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#56]: https://github.com/BenGFly/retina/pull/56
 [#55]: https://github.com/BenGFly/retina/pull/55
 [#54]: https://github.com/BenGFly/retina/pull/54
-[#45]: https://github.com/BenGFly/retina/pull/45
+[#52]: https://github.com/BenGFly/retina/pull/52
 [#50]: https://github.com/BenGFly/retina/pull/50
 [#48]: https://github.com/BenGFly/retina/pull/48
 [#47]: https://github.com/BenGFly/retina/pull/47
 [#46]: https://github.com/BenGFly/retina/pull/46
+[#45]: https://github.com/BenGFly/retina/pull/45
 [#44]: https://github.com/BenGFly/retina/pull/44
+[#43]: https://github.com/BenGFly/retina/pull/43
 [#41]: https://github.com/BenGFly/retina/pull/41
 [#40]: https://github.com/BenGFly/retina/pull/40
 [#39]: https://github.com/BenGFly/retina/pull/39
