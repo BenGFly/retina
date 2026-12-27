@@ -51,6 +51,36 @@ uint faroles_del_pixel(vec2 s, float ancho, out uint cuales[MAX_FAROLES_PIXEL], 
   return n;
 }
 
+// Luces que pueden cruzar el píxel mientras el obturador está abierto.
+// En la pose media, la distancia entre cuaterniones extremos ya acota
+// el desplazamiento de cada dirección unitaria. No hace falta medir el ángulo.
+uint faroles_en_movimiento(vec2 pantalla, CamMov m, out uint cuales[MAX_FAROLES_PIXEL], out uint resto) {
+  uint n = 0u; resto = 0u;
+  float foco = min(m.foco0, m.foco1);
+  float fondo = max(m.foco0, m.foco1), abertura = min(m.lente0, m.lente1);
+  if (!(foco > 0. && abertura > 0. && abs(T_.tan_fov) > 1e-20 && abs(T_.tan_fov) < 1e20)) return 0u;
+  vec4 fin = dot(m.q0, m.q1) < 0. ? -m.q1 : m.q1;
+  float giro = length(fin - m.q0) + .0001;
+  if (!(giro < 1.)) return 0u;
+  vec3 x, y, z; ejes_quat(normalize(m.q0 + fin), x, y, z);
+  vec3 delta = m.ojo1 - m.ojo0, ojo = m.ojo0 + .5 * delta;
+  float paso = .5 * length(delta) + 2e-6 * (length(m.ojo0) + length(m.ojo1));
+  float radio = max(m.lente0, m.lente1), cambio = m.tan_fov1 - m.tan_fov0;
+  vec2 s = pantalla * (m.tan_fov0 + .5 * cambio), ancho = sqrt(1. + s * s);
+  vec2 zoom = .5 * abs(pantalla * cambio) + (6. + 2e-6 * vec2(T_.res)) * (max(abs(m.tan_fov0), abs(m.tan_fov1)) / float(T_.res.y));
+  for (; resto < T_.n_faroles && n < MAX_FAROLES_PIXEL; resto++) {
+    FarolG f = Faroles(T_.faroles).d[resto];
+    vec3 v = f.p - ojo; float h = 1.01 * (f.r + paso + giro * length(v)) + .00001;
+    float prof = dot(v, z), lejos = abs(prof) + h;
+    vec2 margen = ancho * h + zoom * lejos + 1.01 * radio * ((lejos - foco) / foco);
+    // Si puede cambiar de método, conservar la prueba por muestra.
+    float sep = prof - h - fondo;
+    bool segura = sep > max(2. * f.r, .01 * lejos) && f.r * fondo <= .49 * abertura * sep;
+    if (!segura || !any(greaterThan(abs(vec2(dot(v, x), dot(v, y)) - s * prof), margen))) cuales[n++] = resto;
+  }
+  return n;
+}
+
 vec3 luz_de_farol(FarolG f, vec2 s, vec2 u, Optica cam, float cerca, bool movil) {
   vec3 q = en_camara(f.p, cam), o, d;
   float separacion = q.z - cam.foco, peso = 1.;

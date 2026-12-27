@@ -491,6 +491,11 @@ void main() {
   if (CON_FAROLES && CON_MOV_CAM && T_.cam_mov != 0ul) {
     CamMov cm = CamMovB(T_.cam_mov).d;
     lente_movil = cm.ojo0 != cm.ojo1 || cm.q0 != cm.q1 || cm.lente0 != cm.lente1 || cm.foco0 != cm.foco1 || cm.tan_fov0 != cm.tan_fov1;
+    // El filtro estándar no llega a tres píxeles. Un filtro personalizado puede cubrir más.
+    if (lente_movil && !CON_FILTRO_PIXEL) {
+      vec2 uv = (2. * vec2(px) + 1. - vec2(T_.res)) / float(T_.res.y);
+      n_f = faroles_en_movimiento(vec2(uv.x, -uv.y), cm, cuales, resto);
+    }
   }
   if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
   for (uint j = 0u; j < cuantas; j++) {
@@ -550,8 +555,9 @@ void main() {
         lente.foco = mix(cm.foco0, cm.foco1, t_ray);
       }
       for (uint i = 0u; i < n_f + T_.n_faroles - resto; i++) {
-        g_dim = 65536u + i;
-        col += luz_de_farol(Faroles(T_.faroles).d[i < n_f ? cuales[i] : resto + i - n_f], s, azar2(), lente, cerca, lente_movil);
+        uint indice = i < n_f ? cuales[i] : resto + i - n_f;
+        g_dim = 65536u + (lente_movil ? indice : i);
+        col += luz_de_farol(Faroles(T_.faroles).d[indice], s, azar2(), lente, cerca, lente_movil);
       }
     }
     if (any(isnan(col)) || any(isinf(col))) { col = vec3(0.); rebotada = 0.; }
