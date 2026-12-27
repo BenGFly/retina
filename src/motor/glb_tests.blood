@@ -437,6 +437,31 @@ test "GLB rechaza índices sparse repetidos, fuera de orden o de rango, y vistas
     }
 }
 
+test "retinaHair conserva el índice al saltar materiales y al añadirlos a otra escena" {
+    let ficha = "{'extras':{'retinaHair':{'color':[0.25,0.5,1],'melanin':0.3,'redness':0.2,'roughness':0.4,'azimuthalRoughness':0.5,'cuticleTiltDegrees':2,'ior':1.55,'variation':0.1}}}"
+    let texto = "{'materials':[$ficha,{}, {'extras':{'otro':42}},$ficha]}"
+    let e = motor.Escena.nueva()
+    let _ = e.material(motor.Material {})
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(glb(std.text.replace(texto, "'", "\""), []), mut e, false)? }
+    assert g.primer_material == 1 && e.materiales.len() == 6
+    for i in [0u64, 2, 3, 5] { assert e.materiales[i].pelo is .None }
+    for i in [1u64, 4] {
+        let .Some(p) = e.materiales[i].pelo else { assert false; return }
+        assert cerca(p.color.x, 0.25) && cerca(p.melanina, 0.3) && cerca(p.rugosidad_transversal, 0.5)
+    }
+}
+
+test "una ficha retinaHair dañada indica el índice del archivo aunque la escena ya tenga materiales" {
+    let texto = "{'materials':[{}, {'extras':[]}, {'extras':{'retinaHair':{}}}]}"
+    let e = motor.Escena.nueva()
+    let _ = e.material(motor.Material {})
+    let b = glb(std.text.replace(texto, "'", "\""), [])
+    let fallo = provide { std.tasks.PoolTasks } { try { let _ = motor.glb.Glb.abre(b, mut e)?; false } catch {
+        motor.glb.Error { que } => que == "retinaHair inválido en el material 2"
+    } }
+    assert fallo
+}
+
 test "lee LINES con _RADIO y conserva las puntas de dos hebras" {
     let texto = "{\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"mode\":1,\"attributes\":{\"POSITION\":0,\"_RADIO\":1},\"indices\":2}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":0,\"byteOffset\":48,\"componentType\":5126,\"count\":4,\"type\":\"SCALAR\"},{\"bufferView\":0,\"byteOffset\":64,\"componentType\":5125,\"count\":4,\"type\":\"SCALAR\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":80}]}"
     let b: Vec<u8> = []
