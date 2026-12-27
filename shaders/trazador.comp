@@ -440,8 +440,9 @@ float blanco_guia() { return .18 / max(log2(.18 / T_.blanco), 1e-4); }
 vec3 normal_centro(uvec2 px, vec2 forma) {
   vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma;
   vec3 dir = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
+  float t0; if (!sale_del_plano(T_.cerca, dir, T_.cam_z, t0)) return vec3(0.);
   rayQueryEXT q;
-  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT | CARAS, MASCARA_CAMARA, T_.cam, 0., dir, 1e6);
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT | CARAS, MASCARA_CAMARA, T_.cam, t0, dir, t0 + LEJOS_CAMARA);
   while (rayQueryProceedEXT(q)) {}
   if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return vec3(0.);
   Golpe g = detalle(q);

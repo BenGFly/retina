@@ -54,6 +54,39 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     (if bien_losas { 0u8 } else { 1u8 }) + (if bien_pasadas { 0u8 } else { 1u8 })
 }
 
+/// En el píxel (32, 32) el centro cae fuera del cuadro, pero algunas muestras sí lo alcanzan.
+/// La normal de ese píxel debe ser media cobertura incluso al dividir el trabajo en varios instantes.
+priv fn borde() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 3.0), mira: math.Vec3.ZERO, fov: 30.0 }
+    let cara = motor.Malla.vacia()
+    for i in 0..4 {
+        let u = (i % 2).to_f32()
+        let v = (i / 2).to_f32()
+        motor.formas.vertice(mut cara, v3(u - 0.991, v - 0.5, 0.0), math.Vec3.Z, u, v)
+    }
+    cara.indices = [0, 1, 2, 2, 1, 3]
+    let id = e.malla(cara)
+    let mate = e.material(motor.Material { base: math.Vec3.ONE })
+    let _ = e.objeto(id, mate, math.Transform.IDENTITY)
+    let a = motor.Ajustes { ancho: 64, alto: 64, trozos: 4, muestras: 8, rebotes: 0, obturador: 0.0,
+        filtro_pixel: .Caja, auxiliares_nitidos: true, validar: true }
+    let (cruda, _) = traza(motor.Ajustes { limpiar: false, ..a }, mut e)?
+    let z = numero(cruda, (2 * 64 * 64 + 32 * 64 + 32) * 3 + 2)
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    let borde = r.plano_en(.Normal, 32, 32, 1)?.z
+    let interior = r.plano_en(.Normal, 26, 32, 1)?.z
+    e.camara.cerca = 3.1
+    let _ = r.fotograma(mut e, 1, { _, mut _x => () })?
+    let recortada = r.plano_en(.Normal, 26, 32, 1)?.z
+    let bien = z > 0.0 && z < 1.0 && std.f32.abs(2.0 * borde - z) < 0.0001 && interior == 1.0 && recortada == 0.0
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} normal central en cuatro instantes: media $z, mezcla $borde, interior $interior, recortada $recortada\n")?
+    if bien { 0 } else { 1 }
+}
+
 priv fn prueba(camino: motor.gpu.Camino, nombre: str, exacto: bool) -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let e = bola_de_cristal()
@@ -101,7 +134,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 if std.os.args().len() > 0 { return prueba(.Ser, "ser", true)? }
-                prueba(.Automatico, "automatico", true)? + prueba(.Calculo, "calculo", true)? + prueba(.Automatico, "modo normal", false)?
+                borde()? + prueba(.Automatico, "automatico", true)? + prueba(.Calculo, "calculo", true)? + prueba(.Automatico, "modo normal", false)?
             } catch {
                 motor.gpu.Error { donde, codigo } => {
                     std.sys.Stdio.eprintln("$donde ($codigo)")
