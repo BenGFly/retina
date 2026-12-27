@@ -650,7 +650,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
 /// What each pixel sees first through its centre, as of the last render: the distance from the camera along
 /// its viewing axis in metres (negative where it sees nothing), the object id and the triangle within its mesh
 /// (both 0xFFFFFFFF where it sees nothing). Each array holds `ancho` × `alto` values, first row on top.
-/// Cut-out materials count as solid. Needs primero.spv among the shaders. RETINA_BAD_STATE before the first render
+/// Cut-out materials count as solid. Analytic lamps and defocused point lights are not selectable.
+/// Needs primero.spv among the shaders. RETINA_BAD_STATE before the first render
 /// and after one that failed.
 @export("retina_read_first_hit")
 pub fn c_read_first_hit(h: u64, mut lejos: [f32], mut objetos: [u32], mut triangulos: [u32]) -> i32 {

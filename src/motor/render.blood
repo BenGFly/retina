@@ -203,6 +203,9 @@ pub struct Render {
     /// Fotograma cuyo último instante está entero en la gráfica, con su escena subida y su estructura de rayos construida.
     /// NADIE desde que se empieza a subir otro hasta que termina, y si falla a medias.
     en_escena: u64 = NADIE
+    /// Resolución de la última Toma subida. La consulta debe reservar espacio para esa imagen exacta.
+    ancho_escena: u32 = 0
+    alto_escena: u32 = 0
     /// Fotograma que `fotograma` ha dejado en la imagen y en los planos. NADIE si falló o si lo mostrado sale de una captura.
     mostrado: u64 = NADIE
     /// Trozo que hay que rehacer en los fotogramas que ya están en `crudos`.

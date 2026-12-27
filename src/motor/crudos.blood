@@ -92,9 +92,12 @@ pub enum Plano { Luz, Albedo, Normal }
 
 /// Si la escena de la gráfica corresponde al fotograma mostrado. Al recuperar un crudo sin trazar, solo vale si su propia
 /// escena sigue en la gráfica. No vale al abrir una captura, tras rehacer solo una zona o si el estabilizador dejó un vecino.
-pub fn Render.hay_primero(r: Render) -> bool { r.mostrado != NADIE && r.en_escena == r.mostrado }
+pub fn Render.hay_primero(r: Render) -> bool {
+    r.mostrado != NADIE && r.en_escena == r.mostrado && r.a.ancho == r.ancho_escena && r.a.alto == r.alto_escena
+}
 
 /// Rayo por el centro de cada píxel del último instante, sin desenfoque de lente. Los recortes de material cuentan como sólidos.
+/// Solo cuenta la geometría visible para la cámara. No se eligen las lámparas ni los faroles analíticos.
 /// Hay `r.a.ancho × r.a.alto` píxeles a resolución interna, con tres palabras por píxel desde la fila de arriba. Son la
 /// profundidad axial en metros (bits de f32), el objeto y la primitiva. Para pelo nativo la primitiva es el tramo. Con tubos
 /// es el triángulo del tubo generado. En el cielo son −1.0 y dos 0xFFFFFFFF. Requiere `hay_primero()` y `primero.spv`.

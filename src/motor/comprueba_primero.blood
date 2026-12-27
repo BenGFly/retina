@@ -81,6 +81,13 @@ fails { std.sys.IoError, motor.gpu.Error } {
     mal += dice("tras un fotograma ve la pared a su distancia", r.hay_primero() && pared_de(v, 0))?
     let (_, cielo) = en(v, 0, 0)
     mal += dice("la pared llena la imagen", cielo == 0)?
+    r.a.ancho = LADO - 1
+    mal += dice("rechaza un ancho distinto del que conoce el shader", se_niega(mut r))?
+    r.a.ancho = LADO
+    r.a.alto = LADO - 1
+    mal += dice("rechaza un alto distinto del que conoce el shader", se_niega(mut r))?
+    r.a.alto = LADO
+    mal += dice("se puede consultar de nuevo con la resolución original", r.hay_primero() && pared_de(r.primero()?, 0))?
     // Un material con barniz cambia las opciones del trazador, y con ellas el programa de `primero`. La escena de la gráfica es la misma.
     e.materiales[0].barniz = 1.0
     r.adapta(e)?

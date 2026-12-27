@@ -121,6 +121,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     while m.retirados < m.enviados { retira(mut r, mut m)? }
     // Un trozo puede conservar píxeles de otra postura fuera de su zona.
+    r.ancho_escena = r.a.ancho
+    r.alto_escena = r.a.alto
     r.en_escena = if que is .Todo { n.to_u64() } else { NADIE }
     r.cuenta.envios += m.enviados
     r.cuenta.envio_mayor = std.num.max(r.cuenta.envio_mayor, m.mayor)
