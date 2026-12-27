@@ -57,6 +57,7 @@ struct CamMov {
   vec4 q0;
   vec4 q1;
   float tan_fov0, tan_fov1, foco0, foco1;
+  float cerca0, cerca1;
 };
 
 layout(buffer_reference, scalar) readonly buffer Verts { Vert d[]; };
@@ -90,8 +91,24 @@ layout(buffer_reference, scalar) readonly buffer Toma {
   vec3 suelo; uint pan_alto;
   uint64_t humos; uint n_humos; vec3 bruma; float bruma_densidad; uint rebotes_humo;
   uint64_t faroles; uint n_faroles; float sol_cos_cristal; uint cristal; uint reparto; float blanco, fallo;
-  uint64_t cam_mov; uint mov_flags; uint tandas_mas;   // cuántas tandas lleva cada instante, sin contar la primera (losas.blood)
+  uint64_t cam_mov; float cerca; uint tandas_mas;   // cerca: la cámara no ve lo que queda antes, medido sobre su eje; tandas_mas: cuántas tandas lleva cada instante, sin contar la primera (losas.blood)
 };
+// Por dónde empieza lo que ve la cámara en un rayo suyo: `d` es su dirección, de largo 1, y `eje` hacia donde mira la cámara. El plano
+// cercano va medido sobre el eje, y todos los rayos de la cámara (trazador, movimiento, cristal, faroles) cortan aquí, por el mismo
+// sitio: desde `t0` ven LEJOS_CAMARA más. Falso si el plano queda más allá de lo que alcanza un rayo: entonces no se ve nada.
+const float LEJOS_CAMARA = 1e6;
+bool sale_del_plano(float cerca, vec3 d, vec3 eje, out float t0) {
+  t0 = 0.;
+  if (cerca == 0.) return true;
+  // Con la lente muy abierta, incluso un rayo casi paralelo tiene que llegar al plano.
+  // Se comprueba antes de dividir y se descarta también un cociente redondeado al límite.
+  float avance = min(dot(d, eje), 1.);
+  if (!(cerca < LEJOS_CAMARA * avance)) return false;
+  float t = cerca / avance;
+  if (!(t < LEJOS_CAMARA)) return false;
+  t0 = t;
+  return true;
+}
 
 vec4 slerp_q(vec4 a, vec4 b, float t) {
   float d = clamp(dot(a, b), -1., 1.);

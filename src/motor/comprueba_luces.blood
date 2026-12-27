@@ -385,6 +385,48 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     aparta(zonas(mut r)?, esperado)
 }
 
+/// Acortar el tramo de aire no acerca la lámpara a la lente. La caída sigue contando diez metros.
+priv fn recorte_luz() -> f32
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let negro = math.Vec3.ZERO
+    let _ = cuadro(mut e, math.Vec3.new(0.0, 0.0, -2.0), math.Vec3.X.scale(8.0), math.Vec3.Y.scale(8.0), mate(negro))
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro, luz_sol: negro }
+    e.camara = motor.Camara { ojo: math.Vec3.new(0.0, 0.0, 10.0), mira: negro, fov: 3.0 }
+    let a = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 4, rebotes: 0, obturador: 0.0, exacto: true, limpiar: false, validar: true }
+    let valores: Vec<f32> = []
+    let espera: Vec<f32> = []
+    for tipo in ["lineal", "constante", "disco"] {
+        let l = lampara(tipo)
+        l.posicion = negro
+        l.visible_camara = true
+        if tipo != "disco" {
+            l.tipo = .Rectangulo
+            panel(mut l, math.Vec3.Z, 2.0, 2.0, 4.0)
+        } else { l.caida = .Lineal }
+        e.lamparas = [l]
+        e.camara.cerca = 0.0
+        e.bruma = motor.Bruma { color: negro, densidad: 0.2 }
+        let r = motor.Render.nuevo(a, e, motor.Shaders.lee_para("shaders", true)?)?
+        defer r.cierra()
+        let referencia = 0.0f32
+        for (corte, aire) in [(0.0f32, 0.0f32), (8.0, 0.0), (8.0, 0.2), (11.0, 0.0)] {
+            e.camara.cerca = corte
+            e.bruma.densidad = aire
+            let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+            let valor = r.luz_en(28, 28, 8)?.x
+            if corte == 0.0 {
+                if !(valor > 0.0) { return 1.0 }
+                referencia = valor
+            } else {
+                valores.push(valor / referencia)
+                espera.push(if corte > 10.0 { 0.0f32 } else { std.f32.exp(-2.0 * aire) })
+            }
+        }
+    }
+    aparta(valores, espera)
+}
+
 priv fn di(caso: str, peor: f32, contra: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     let bien = peor < MARGEN
     std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $caso: a ${peor * 100.0} % $contra\n")?
@@ -397,6 +439,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     for c in CASOS { hay.push(c.clone()) }
     hay.push("cache")
     hay.push("bruma")
+    hay.push("recorte")
     hay.push("humo")
     hay.push("ventana")
     hay.push("cristal")
@@ -426,6 +469,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     mal += di(CASOS[i], aparta(zonas(mut r)?, cycles), "de Cycles en la peor zona")?
                 }
                 if pedidos.contains("cache") { mal += di("cache", con_cache()?, "en la peor zona, con la caché de luz y sin ella")? }
+                if pedidos.contains("recorte") { mal += di("recorte", recorte_luz()?, "de la caída desde el ojo y la bruma desde el plano")? }
                 if pedidos.contains("bruma") { mal += di("bruma", con_bruma()?, "de lo que deja pasar la bruma hasta la lámpara")? }
                 if pedidos.contains("humo") {
                     for blender in [true, false] {

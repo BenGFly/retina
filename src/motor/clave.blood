@@ -117,7 +117,7 @@ priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, 
     h.dato(motor.nativo.lee_u32(p + 328).to_u64())
     if motor.nativo.lee_u64(p + 320) != 0 && r.cam_mov != 0 {
         h.dato(1)
-        h.tramo(p + r.cam_mov, 80)
+        h.tramo(p + r.cam_mov, TAM_CAM_MOV)
     } else {
         h.dato(0)
     }

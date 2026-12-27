@@ -207,8 +207,9 @@ priv fn camara_tramo(a: Ajustes, mut e: Escena, n: u32, k: u32, prev: Option<Cam
             e.camara
         }
     }
-    if camara_igual(c0, c1) { return (.None, .Some(c1)) }
-    if c0.toma == c1.toma { return (.Some((c0, c1)), .Some(c1)) }
+    if c0.toma == c1.toma {
+        return (if camara_igual(c0, c1) { .None } else { .Some((c0, c1)) }, .Some(c1))
+    }
     pose(segundo_de(a, n, k), mut e)
     let (d0, d1) = sin_corte(c0, e.camara, c1)
     (if camara_igual(d0, d1) { .None } else { .Some((d0, d1)) }, .Some(c1))
@@ -250,6 +251,18 @@ test "un tramo del obturador no va de un plano a otro" {
     let dos = Camara { ojo: math.Vec3.new(8.0, 0.0, 4.0), mira: math.Vec3.ZERO, toma: 2 }
     let (d0, d1) = sin_corte(uno, Camara { ojo: math.Vec3.new(7.5, 0.0, 4.0), ..dos }, dos)
     assert d0.toma == 2 && d0.ojo.x == 7.0 && d1.ojo.x == 8.0
+    // El plano cercano sigue avanzando hasta el corte, en los dos sentidos.
+    let medio = Camara { cerca: 3.0, ..uno }
+    let (_, fin) = sin_corte(Camara { cerca: 2.0, ..uno }, medio, dos)
+    assert fin.cerca == 4.0
+    let (inicio, _) = sin_corte(dos, medio, Camara { cerca: 4.0, ..uno })
+    assert inicio.cerca == 2.0
+    // El siguiente plano puede empezar exactamente donde arrancó este, con el recorte de nuevo a cero.
+    let (cruce, _) = camara_tramo(Ajustes { fps: 1.0, trozos: 1, ..a }, mut e, 0, 0, .None, { t, mut x =>
+        x.camara = if t < 1.0 { Camara { cerca: t * 2.0, ..uno } } else { Camara { toma: 2, ..uno } }
+    })
+    let (a0, a1) = cruce ?? (nada, nada)
+    assert a0.toma == 1 && a1.toma == 1 && a0.cerca == 0.0 && a1.cerca == 2.0
     // Y una cámara quieta sigue sin moverse
     let (q0, q1) = sin_corte(uno, uno, dos)
     assert camara_igual(q0, uno) && camara_igual(q1, uno)

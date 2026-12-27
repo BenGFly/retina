@@ -148,11 +148,11 @@ vec3 golpe_lampara(LamparaG l, vec3 p, vec3 d, float limite, float pdf, float ya
 
 // Cuánto deja pasar el aire hasta una lámpara que está en el camino del rayo. El humo que tenga detrás no la apaga.
 // `bruma`: si cuenta la lejana, que solo la ve la cámara. Como al cielo, al sol no lo tapa.
-float aire(LamparaG l, vec3 p, vec3 d, bool bruma) {
+float aire(LamparaG l, vec3 p, vec3 d, bool bruma, float ya) {
   vec3 q = l.p - p; float t; uint tipo = l.tipo;
 #ifdef LUCES_BLENDER
   tipo &= L_TIPO;
-  if (tipo < 2u && es_disco(l.tipo, l.radio)) t = dot(q, q) / dot(q, d); else
+  if (tipo < 2u && es_disco(l.tipo, l.radio)) { q += ya * d; t = max(0., dot(q, q) / dot(q, d) - ya); } else
 #endif
   t = tipo == 2u ? 1e6 : CON_PANELES && tipo >= 3u ? dot(l.eje, q) / dot(l.eje, d) : distancia_bola(q, d, l.radio);
   float v = bruma && tipo != 2u && T_.bruma_densidad > 0. ? exp(-T_.bruma_densidad * t) : 1.;
@@ -166,7 +166,7 @@ vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, float ya, bool ca
     LamparaG l = lampara(i);
     if (L_VISIBLES && camara ? (l.tipo & L_CAMARA) == 0u : L_DIRECTAS && (l.tipo & L_SIN_MIS) != 0u) continue;
     vec3 luz = golpe_lampara(l, p, d, limite, pdf, ya);
-    suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma) : luz;
+    suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma, ya) : luz;
   }
   return suma;
 }
@@ -176,7 +176,7 @@ vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, float ya, bool br
   for (uint i = 0u; i < T_.n_lamparas; ++i) {
     LamparaG l = lampara(i);
     vec3 luz = golpe_lampara(l, p, d, limite, pdf, ya);
-    suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma) : luz;
+    suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma, ya) : luz;
   }
   return suma;
 }

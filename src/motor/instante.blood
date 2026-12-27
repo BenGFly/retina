@@ -264,17 +264,22 @@ priv fn ejes_de(c: Camara) -> (math.Vec3, math.Vec3) {
     (lado.scale(cg).add(alto.scale(sg)), alto.scale(cg).sub(lado.scale(sg)))
 }
 
-priv fn camara_igual(a: Camara, b: Camara) -> bool {
+priv fn optica_igual(a: Camara, b: Camara) -> bool {
     a.ojo.x == b.ojo.x && a.ojo.y == b.ojo.y && a.ojo.z == b.ojo.z
         && a.mira.x == b.mira.x && a.mira.y == b.mira.y && a.mira.z == b.mira.z
         && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco
+}
+
+priv fn camara_igual(a: Camara, b: Camara) -> bool {
+    optica_igual(a, b) && cerca_segura(a.cerca) == cerca_segura(b.cerca)
 }
 
 /// Donde estaría la cámara si pasara de largo por `c` viniendo de `d`: igual de lejos, al otro lado. Si es la misma, sale `c` tal cual.
 priv fn camara_al_otro_lado(c: Camara, d: Camara) -> Camara {
     Camara {
         ojo: c.ojo.scale(2.0).sub(d.ojo), mira: c.mira.scale(2.0).sub(d.mira), giro: 2.0 * c.giro - d.giro
-        fov: std.f32.max(2.0 * c.fov - d.fov, 0.0), lente: std.f32.max(2.0 * c.lente - d.lente, 0.0), foco: std.f32.max(2.0 * c.foco - d.foco, 0.0), ..c
+        fov: std.f32.max(2.0 * c.fov - d.fov, 0.0), lente: std.f32.max(2.0 * c.lente - d.lente, 0.0), foco: std.f32.max(2.0 * c.foco - d.foco, 0.0)
+        cerca: cerca_segura(2.0 * cerca_segura(c.cerca) - cerca_segura(d.cerca)), ..c
     }
 }
 
@@ -296,7 +301,9 @@ priv fn escribe_cam_mov(mut z: motor.nativo.Zona, c0: Camara, c1: Camara) needs 
     z.f32(std.f32.tan(c1.fov * 0.5 * 0.017453292))
     z.f32(if c0.foco > 0.0 { c0.foco } else { c0.mira.distance(c0.ojo) })
     z.f32(if c1.foco > 0.0 { c1.foco } else { c1.mira.distance(c1.ojo) })
-    assert z.uso == ini + 80
+    z.f32(cerca_segura(c0.cerca))
+    z.f32(cerca_segura(c1.cerca))
+    assert z.uso == ini + TAM_CAM_MOV
 }
 
 /// Deja en el búfer de subida todo lo que cambia en un instante.
@@ -473,17 +480,26 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let dir_cam_mov: u64 = 0
     if cam_mov is .Some((c0, c1)) {
         if !camara_igual(c0, c1) {
-            let zc = motor.nativo.Zona { base: base + r.r.cam_mov, uso: 0, tam: 80 }
-            escribe_cam_mov(mut zc, c0, c1)
+            let zc = motor.nativo.Zona { base: base + r.r.cam_mov, uso: 0, tam: TAM_CAM_MOV }
+            // Si el ojo vuelve al punto de partida usamos la pose central, igual que con un plano fijo.
+            if optica_igual(c0, c1) {
+                escribe_cam_mov(mut zc, Camara { cerca: c0.cerca, ..c }, Camara { cerca: c1.cerca, ..c })
+            } else if cerca_segura(c0.cerca) == cerca_segura(c1.cerca) {
+                // A la inversa, el zoom no debe borrar el recorte de la pose central.
+                escribe_cam_mov(mut zc, Camara { cerca: c.cerca, ..c0 }, Camara { cerca: c.cerca, ..c1 })
+            } else {
+                escribe_cam_mov(mut zc, c0, c1)
+            }
             dir_cam_mov = dir + r.r.cam_mov
         }
     }
     z.u64(dir_cam_mov)
-    z.u32(0)
+    z.f32(cerca_segura(c.cerca))
     z.u32(partes - 1)
-    assert z.uso == 336
+    assert z.uso == TAM_TOMA
     if r.a.causticas > 0 {
-        let cristales = motor.nativo.Zona { base: base + r.r.cam_mov + 80, uso: 0, tam: r.r.luces - r.r.cam_mov - 80 }
+        let desde = inicio_cristales(r.r.cam_mov)
+        let cristales = motor.nativo.Zona { base: base + desde, uso: 0, tam: r.r.luces - desde }
         r.n_cristales = escribe_cristales(mut cristales, e)
     }
     n_luces
