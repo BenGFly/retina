@@ -1,0 +1,40 @@
+name: Blood scan
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report all findings for this revision
+        uses: hashgraph-online/blood-scanner@872c4889d8c635a76a62d405a00218dc2bce4620 # action-v0.6.1
+        with:
+          plugin_dir: .
+          format: json
+          agent_check: 'off'
+          listing_link: 'false'
+          output: ${{ runner.temp }}/blood-scan.json
+      - name: Check coverage and print the catalog decision
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          report="$RUNNER_TEMP/blood-scan.json"
+          jq --arg revision "$GITHUB_SHA" '{revision: $revision, tool, integrity, decision, coverage, severityCounts}' "$report"
+          jq -e '.coverage.complete == true and (.decision.gate == "clear" or .decision.gate == "review")' "$report"
+          if jq -e '.decision.gate == "review"' "$report" >/dev/null; then
+            echo "::warning::Manual review required. See the findings in the Blood scan report."
+          fi
+      - name: Keep the full report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blood-scan-${{ github.sha }}
+          path: ${{ runner.temp }}/blood-scan.json
+          if-no-files-found: error
