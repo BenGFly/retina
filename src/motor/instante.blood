@@ -484,6 +484,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             // Si el ojo vuelve al punto de partida usamos la pose central, igual que con un plano fijo.
             if optica_igual(c0, c1) {
                 escribe_cam_mov(mut zc, Camara { cerca: c0.cerca, ..c }, Camara { cerca: c1.cerca, ..c })
+            } else if cerca_segura(c0.cerca) == cerca_segura(c1.cerca) {
+                // A la inversa, el zoom no debe borrar el recorte de la pose central.
+                escribe_cam_mov(mut zc, Camara { cerca: c.cerca, ..c0 }, Camara { cerca: c.cerca, ..c1 })
             } else {
                 escribe_cam_mov(mut zc, c0, c1)
             }

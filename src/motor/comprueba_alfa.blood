@@ -293,8 +293,13 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
         x.camara = motor.Camara { ojo: v3(p, 0.0, 0.0), mira: v3(p, 0.0, -1.0), cerca: 0.1 + 0.1 * u, ..quieta }
     })?
     mal += mira("mover solo el plano no aparta la cámara de la pared", r.luz_en(24, 24, 16)?.x, 0.0, 0.0001)?
-    e.objetos[muro].visible = false
     e.objetos[muro].t = sitio(0.0, -1.0, 2.0)
+    let _ = r.fotograma(mut e, 0, { t, mut x =>
+        let u = t * 48.0
+        x.camara = motor.Camara { fov: 40.0 + u, cerca: 8.0 * u * (1.0 - u), ..quieta }
+    })?
+    mal += mira("el zoom conserva el plano central cuando ambos extremos coinciden", r.luz_en(24, 24, 16)?.x, 1.0, 0.0001)?
+    e.objetos[muro].visible = false
     // Un farol a 10 m, desenfocado, detrás de un muro que está a 1 m.
     e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
     e.objetos[bola].visible = false
