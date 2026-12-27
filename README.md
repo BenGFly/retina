@@ -177,6 +177,8 @@ python benchmark/feria.py compara before after
 python benchmark/carga.py 5 ../before . scene.glb --imagen
 ```
 
+The first run warms up each build. The table shows median load time and peak GPU memory for the remaining runs. A change of GPU, mesh count, object count or image count stops the comparison. With `--imagen`, each run must write a fresh PNG and every PNG for the same scene must match byte for byte.
+
 ## Run it
 
 You need [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang 16 or newer, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), [Open Image Denoise](https://www.openimagedenoise.org/) 2.5, [FFmpeg](https://ffmpeg.org/) for the videos and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.

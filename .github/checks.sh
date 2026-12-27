@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What GitHub checks on every pull request. It needs no graphics card, so it runs on any x86-64 Linux with
-# clang, lld, curl, git and xz:
+# clang, lld, curl, git, Python 3.9+ and xz:
 #
 #   bash .github/checks.sh                    everything
 #   bash .github/checks.sh shaders            one part: shaders, tests or programs
@@ -71,6 +71,7 @@ tests() {
   # Reads all of src in seconds, also what no test uses.
   blood --all-errors --color never check
   blood --color never test
+  python3 -B pruebas/test_carga.py
 }
 
 # Everything with a main: the films, the benchmark and the programs that check the picture on a real card. They go one
