@@ -205,3 +205,38 @@ test "CPU: el plano cercano y el desvío cambian el primer objeto visible" {
         assert desviada[centro] < desviada[centro + 1] + 25
     }
 }
+
+test "CPU: el BVH ancho conserva el orden de emisores, empates y visibilidad" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let gris = e.material(motor.Material { emision: math.Vec3.splat(0.25) })
+        let m = e.malla(motor.formas.suelo(2.0, 2.0))
+        for i in 0..40 {
+            let x = (i%7).to_f32()-3.0
+            let p = math.Vec3.new(x, (i%2).to_f32(), 0.0)
+            let k = e.objeto(m, gris, math.Transform.from_translation(p))
+            e.objetos[k].da_sombra = i%3 != 0
+            e.objetos[k].en_camara = i%4 != 0
+        }
+        let b = prepara(e, false)
+        let v = prepara(e, true)
+        assert v.anchos.len() > 0 && b.anchos.len() == 0
+        assert v.emisores.len() == b.emisores.len() && v.area == b.area
+        for i in 0..b.caras.len() {
+            assert b.caras[i].objeto == v.caras[i].objeto
+            assert b.caras[i].cara_local == v.caras[i].cara_local
+        }
+        let usos: [Uso; 3] = [.Camara, .Sombra, .Rebote]
+        for uso in usos {
+            for d in [math.Vec3.Y.neg(), math.Vec3.new(0.125,-1.0,0.125)] {
+                let r = Rayo { o: math.Vec3.new(0.0,3.0,0.0), d, uso }
+                for fin in [1.0f32, 2.0, 2.01, LEJOS] {
+                    let x = busca(b,r,fin)
+                    let y = busca(v,r,fin)
+                    assert x.t == y.t && x.cara == y.cara
+                    assert bloqueada(b,r,fin) == bloqueada(v,r,fin)
+                }
+            }
+        }
+    }
+}

@@ -177,9 +177,19 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
         let t = b.caras[h.cara]
         let p = r.o.add(r.d.scale(h.t))
         let (suave, uv) = superficie(b, h, p)
-        let huella = huella_cpu(b, t, r.d, p.distance(e.camara.ojo), e.camara.fov, a.alto)
-        let pixel = p.distance(e.camara.ojo)*2.0*std.f32.tan(e.camara.fov*0.008726646)/a.alto.to_f32()
-        let (m, f0) = superficie_cpu(b, e, t, p, uv, r.d, huella, pixel, a.exacto || paso == 0 || !desde_difusa, mut suave)
+        let m = e.materiales[t.material]
+        let f0 = math.Vec3.splat(-1.0)
+        let huella = math.Vec2.ZERO
+        // Sin texturas ni patrón no hay que proyectar derivadas, evaluar el
+        // relieve o copiar el material por cada etapa del sombreado.
+        if m.patron != .Liso || m.relieve > 0.0 || m.pelo is .Some(_) || m.con_texturas() || m.usa_alfa() {
+            let distancia_ojo = p.distance(e.camara.ojo)
+            huella = huella_cpu(b, t, r.d, distancia_ojo, e.camara.fov, a.alto)
+            let pixel = distancia_ojo*2.0*std.f32.tan(e.camara.fov*0.008726646)/a.alto.to_f32()
+            let (mat, especial) = superficie_cpu(b, e, t, p, uv, r.d, huella, pixel, a.exacto || paso == 0 || !desde_difusa, mut suave)
+            m = mat
+            f0 = especial
+        }
         if (desde_difusa && m.sin_sombra) || (m.usa_alfa() && azar(mut s) >= cobertura(m)) {
             r.o = p.add(r.d.scale(EPS))
             capas += 1
@@ -188,7 +198,7 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
         if t.barrida { t.normal = suave }
         let entra = r.d.dot(t.normal) < 0.0
         let g = if entra { t.normal } else { t.normal.neg() }
-        suave = normal_nivel(b, e, t, m, uv, suave, huella)
+        if m.mapa_normal.imagen != 0 { suave = normal_nivel(b, e, t, m, uv, suave, huella) }
         let n = if entra { suave } else { suave.neg() }
         if n.dot(r.d) >= 0.0 { n = g }
         if paso == 0 { guia = Guia { p, rastro: if a.estabiliza > 0 { ancla(b, t, p) } else { Rastro {} }, normal: n, albedo: m.base, vidrio: m.cristal > 0.0 && !m.fino } }
@@ -253,13 +263,17 @@ fn camino(b: Arbol, e: motor.Escena, inicial: Rayo, a: motor.Ajustes, mut guia: 
             let co = std.num.clamp(wo.dot(n), 0.0001, 1.0)
             let c = capas_reflejo(m, co, a.exacto, f0)
             let faltan = rebotes.to_u64()-paso
-            let cp = c.dif.add(c.f0).add(math.Vec3.splat(0.04*c.bz)).add(c.pasa).max(c.tela)
-                .clamp(math.Vec3.splat(0.02), math.Vec3.splat(1.0))
-            if c.pd+c.ph+c.pt > 0.9 && usa_cache(cache, mut cadena, e.camara, p, g, m, peso.mul(cp), mut luz, mut s) { break }
-            let suave = std.num.clamp((c.a-0.04)/0.21, 0.0, 1.0)
-            let escala = c.pd+c.ph+c.ps*suave*suave*(3.0-2.0*suave)
-            let guiar = escuela.parte.len() > 0 && nota.antes < 0.0 && escala > 0.1
-            let mezcla = if guiar { escala*escuela.parte[nota.zona] } else { 0.0f32 }
+            if cache.tabla.len() > 0 && c.pd+c.ph+c.pt > 0.9 {
+                let cp = c.dif.add(c.f0).add(math.Vec3.splat(0.04*c.bz)).add(c.pasa).max(c.tela)
+                    .clamp(math.Vec3.splat(0.02), math.Vec3.splat(1.0))
+                if usa_cache(cache, mut cadena, e.camara, p, g, m, peso.mul(cp), mut luz, mut s) { break }
+            }
+            let mezcla = 0.0f32
+            if escuela.parte.len() > 0 && nota.antes < 0.0 {
+                let suave = std.num.clamp((c.a-0.04)/0.21, 0.0, 1.0)
+                let escala = c.pd+c.ph+c.ps*suave*suave*(3.0-2.0*suave)
+                if escala > 0.1 { mezcla = escala*escuela.parte[nota.zona] }
+            }
             let v = VerticeCPU { p, g, n, wo, c, guia: mezcla, fin: faltan == 0 }
             let local = ilumina_capas(b, e, v, escuela, mut nota, a.busca_cielo, mut s)
             recoge = b.fotones.sol && c.pd > 0.05 && c.a > 0.01 && c.ph == 0.0 && faltan > 0

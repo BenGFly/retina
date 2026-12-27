@@ -36,7 +36,7 @@ fn producto(a: Grupo, b: Grupo) -> simd<f32, 4> {
 }
 
 @inline(always)
-fn cuatro(mut h: Choque, r: Rayo, n: Nodo, caras: Vec<Triangulo>, c: Paquete) {
+fn cuatro(mut h: Choque, r: Rayo, n: Nodo, b: Arbol, c: Paquete, tope: f32) {
     let d = junta(r.d, r.d, r.d, r.d)
     let o = junta(r.o, r.o, r.o, r.o)
     let s = Grupo { x: o.x - c.a.x, y: o.y - c.a.y, z: o.z - c.a.z }
@@ -45,7 +45,7 @@ fn cuatro(mut h: Choque, r: Rayo, n: Nodo, caras: Vec<Triangulo>, c: Paquete) {
     let det = producto(c.u, p)
     let cero = std.simd.f32x4.splat(0.0)
     let uno = std.simd.f32x4.splat(1.0)
-    let valido = std.simd.f32x4.abs(det) >= std.simd.f32x4.splat(1.0e-10)
+    let valido = std.simd.f32x4.max(det,cero-det) >= std.simd.f32x4.splat(1.0e-10)
     let divisor = std.simd.f32x4.select(valido, det, uno)
     let u = producto(s, p) / divisor
     let v = producto(d, q) / divisor
@@ -53,11 +53,19 @@ fn cuatro(mut h: Choque, r: Rayo, n: Nodo, caras: Vec<Triangulo>, c: Paquete) {
     let dentro = std.simd.boolx4.bitmask(valido) & std.simd.boolx4.bitmask(u >= cero)
         & std.simd.boolx4.bitmask(v >= cero) & std.simd.boolx4.bitmask(u + v <= uno)
         & std.simd.boolx4.bitmask(t > std.simd.f32x4.splat(EPS))
-        & std.simd.boolx4.bitmask(t < std.simd.f32x4.splat(h.t))
+        & std.simd.boolx4.bitmask(t <= std.simd.f32x4.splat(h.t))
     if dentro == 0 { return }
     for k in 0..n.cantidad {
         if (dentro & (1u32 << k.to_u32())) == 0 { continue }
-        let i = n.inicio + k
-        registra(mut h, r.uso, i, caras[i], std.simd.f32x4.lane(t, k))
+        let j = n.inicio+k
+        let i = if b.indices.len() == 0 { j } else { b.indices[j] }
+        let z = std.simd.f32x4.lane(t,k)
+        // El recorrido por distancia cambia el orden de visita. En un empate
+        // gana la primera cara canónica, sin incluir el extremo del rayo.
+        if z < h.t || (z == h.t && z < tope && i < h.cara) {
+            let cara = b.caras[i]
+            if (r.uso == .Camara && !cara.camara) || (r.uso == .Sombra && !cara.sombra) { continue }
+            h = Choque { t: z, cara: i }
+        }
     }
 }
