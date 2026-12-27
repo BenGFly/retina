@@ -135,8 +135,10 @@ HdRetinaTexture Wired(HdMaterialNetwork2 const &network, HdMaterialNode2 const &
 
 std::string HdRetinaTexture::Key() const
 {
-    return TfStringPrintf("%s|%d|%g,%g,%g,%g|%g,%g,%g,%g|%d", file.c_str(), channel, scale[0], scale[1], scale[2], scale[3], bias[0],
-                          bias[1], bias[2], bias[3], int(raw) + 2 * int(srgb));
+    // A six-digit key can merge distinct float biases on a bright texture.
+    return TfStringPrintf("%s|%d|%.9g,%.9g,%.9g,%.9g|%.9g,%.9g,%.9g,%.9g|%d", file.c_str(), channel,
+                          scale[0], scale[1], scale[2], scale[3], bias[0], bias[1], bias[2], bias[3],
+                          int(raw) + 2 * int(srgb));
 }
 
 void HdRetinaMaterial::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam, HdDirtyBits *dirtyBits)

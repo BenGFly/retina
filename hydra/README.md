@@ -7,7 +7,7 @@ Retina on its own does not require OpenUSD.
 ## Build
 
 Use the Blood version in the [main README](../README.md), a C compiler, `glslang`, a C++17 compiler,
-CMake 3.20 or newer and OpenUSD with imaging. The build below uses OpenUSD 26.03.
+CMake 3.20 or newer and OpenUSD with imaging and EXR support. The build below uses OpenUSD 26.03.
 Start at the repository root. Set `USD` to your OpenUSD installation and `WHERE` to an empty install
 directory. Build the library, header and shaders together from the same revision.
 
@@ -22,7 +22,9 @@ export PXR_PLUGINPATH_NAME="$WHERE/plugin/usd"
 ```
 
 If the compiler cannot find system headers such as `stdlib.h`, add `-DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON`
-to the configuration command. Use the same Python environment and libraries as your OpenUSD build.
+to the configuration command. Match the compiler, C++ standard library and Python environment of
+your OpenUSD build. For example, use GCC with a GCC build of OpenUSD on Linux. Mixing it with
+Clang can lead to undefined references involving `TfHashMap` when linking `render_usd`.
 
 ### Windows
 
@@ -54,10 +56,11 @@ On Windows use `python hydra\test\check.py "%WHERE%\bin\render_usd.exe" --tracer
 The script uses the Python 3 standard library. Repeat with `--tracer rays` or `--tracer ser` on
 devices that support them. Set `HDRETINA_TIMING=1` to see the device, tracer and timings.
 
-The script runs the seven [example stages](test/assets) and generates six more in a temporary
-directory. These cover a vertical camera, reflected lights, a masked emissive panel and texture
-filtering with even and odd dimensions. They check sRGB samples, identifiers, depth, normals and
-linear brightness, including an EXR with negative, zero and very bright values.
+The script runs the seven [example stages](test/assets) and generates eight more in a temporary
+directory. They cover portrait framing, an overhead camera, reflected lights, emissive panels and
+texture filtering with even and odd dimensions. The checks include sRGB samples, identifiers,
+depth, normals and linear brightness. Two materials reuse the same EXR with slightly different
+settings to catch accidental sharing of the final image.
 It also reuses a single render pass while changing outputs, visibility, collections, UVs and settings.
 The error cases check that a rejected request clears the old picture and a valid one recovers.
 These tests run separately from the repository's Linux checks.

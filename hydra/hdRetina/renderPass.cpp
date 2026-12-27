@@ -866,7 +866,7 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
         if (colour || alpha || shine) {
             std::string key = "base|" + s.diffuseTexture.Key() + "|" + s.opacityTexture.Key();
             if (shine) {
-                key += TfStringPrintf("|ior|%s|%s|%g,%g", s.iorTexture.Key().c_str(), s.metallicTexture.Key().c_str(), s.metallic, s.ior);
+                key += TfStringPrintf("|ior|%s|%s|%.9g,%.9g", s.iorTexture.Key().c_str(), s.metallicTexture.Key().c_str(), s.metallic, s.ior);
                 if (!colour) {
                     key += TfStringPrintf("|rgb|%.9g,%.9g,%.9g", s.diffuseColor[0], s.diffuseColor[1], s.diffuseColor[2]);
                 }
@@ -954,7 +954,7 @@ bool HdRetinaRenderPass::_Build(unsigned int width, unsigned int height)
         // Roughness in green and metal in blue, as the engine reads them; an input without a texture stays 1 there.
         if (s.roughnessTexture.Wired() || s.metallicTexture.Wired() || s.iorTexture.Wired()) {
             const std::string key = "mr|" + s.roughnessTexture.Key() + "|" + s.metallicTexture.Key() +
-                (shine ? TfStringPrintf("|ior|%s|%g,%g", s.iorTexture.Key().c_str(), s.metallic, s.ior) : std::string());
+                (shine ? TfStringPrintf("|ior|%s|%.9g,%.9g", s.iorTexture.Key().c_str(), s.metallic, s.ior) : std::string());
             Loaded const *rough = shelf.Texture(s.roughnessTexture);
             auto known = shelf.made.find(key);
             images.shine = shine != nullptr;

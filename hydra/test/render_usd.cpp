@@ -85,7 +85,10 @@ SdfPath FrameStage(UsdStageRefPtr const &stage, double aspect)
     const double radius = box.IsEmpty() ? 1.0 : std::max(box.GetSize().GetLength() * 0.5, 1e-6);
     GfCamera camera;
     camera.SetPerspectiveFromAspectRatioAndFieldOfView(float(aspect), 35.0f, GfCamera::FOVVertical);
-    const double distance = radius / std::sin(35.0 * 0.5 * M_PI / 180.0) * 1.1;
+    // Fit the bounding sphere on the shorter axis, even for a portrait frame.
+    const double vertical = 35.0 * 0.5 * M_PI / 180.0;
+    const double halfAngle = aspect < 1.0 ? std::atan(aspect * std::tan(vertical)) : vertical;
+    const double distance = radius / std::sin(halfAngle) * 1.1;
     const GfVec3d direction = (zUp ? GfVec3d(0.6, -0.7, 0.4) : GfVec3d(0.6, 0.4, 0.7)).GetNormalized();
     GfMatrix4d view;
     view.SetLookAt(centre + direction * distance, centre, zUp ? GfVec3d(0.0, 0.0, 1.0) : GfVec3d(0.0, 1.0, 0.0));

@@ -227,6 +227,41 @@ over "Mat" {
 ''', encoding="utf-8")
     shutil.copyfile(folder / "panel.usda.expect", folder / "signed.usda.expect")
 
+    # A cached texture must distinguish two biases even if the first six
+    # significant digits round to the same value. Both panels sample 500.
+    (folder / "paired.usda").write_text('''#usda 1.0
+(
+    subLayers = [@signed.usda@]
+    metersPerUnit = 1
+)
+over "Panel" {
+    point3f[] points = [(0,-2.25,-4),(4,-2.25,-4),(4,2.25,-4),(0,2.25,-4)]
+    texCoord2f[] primvars:st = [(0.8,0),(0.9,0),(0.9,1),(0.8,1)]
+}
+over "Mat" {
+    over "Light" {
+        float4 inputs:scale = (2048,2048,2048,1)
+        float4 inputs:bias = (-1024000,-1024000,-1024000,0)
+    }
+}
+def Mesh "Other" (prepend references = </Panel>) {
+    double3 xformOp:translate = (4,0,0)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    rel material:binding = </Bright>
+}
+def Material "Bright" (prepend references = </Mat>) {
+    over "Light" {
+        float4 inputs:bias = (-1023999,-1023999,-1023999,0)
+    }
+}
+''', encoding="utf-8")
+    (folder / "paired.usda.expect").write_text("prim 0.25 0.5 /Panel\nprim 0.75 0.5 /Other\n", encoding="utf-8")
+
+    # The automatic camera must fit the floor across the narrower axis, too.
+    shutil.copyfile(folder / "zup_cm.usda", folder / "portrait.usda")
+    (folder / "portrait.usda.expect").write_text(
+        "prim 0.5 0.5 /World/Pillar\nprim 0.01 0.55 -\nprim 0.99 0.55 -\n", encoding="utf-8")
+
 
 def check_panel(path):
     # Read linear light. Both 1 and 4 would appear white in the PPM.
@@ -236,7 +271,9 @@ def check_panel(path):
         data = f.read()
     if len(data) != 480 * 270 * 12:
         raise ValueError(f"{path.name} has an unexpected length")
-    if path.stem == "signed":
+    if path.stem == "paired":
+        samples = [(120, (0, 0, 0)), (360, (1, 1, 1))]
+    elif path.stem == "signed":
         samples = [(80, (0, 0, 0)), (240, (0, 0, 0)), (400, (500, 500, 500))]
     else:
         samples = [(x, (4, 2, 1.5) if x < 240 else (0, 0, 0)) for x in (120, 210, 270, 360)]
@@ -258,9 +295,9 @@ def main():
         folder = Path(tmp) / "assets"
         shutil.copytree(Path(__file__).parent / "assets", folder)
         stages(folder)
-        panels = ("panel", "filtered", "odd", "signed")
+        panels = ("panel", "filtered", "odd", "signed", "paired")
         names = ("cubes", "zup_cm", "textured", "triangles", "offset", "lamps", "shaped",
-                 "reflected", "overhead") + panels
+                 "reflected", "overhead", "portrait") + panels
         for name in names:
             print(f"Testing {name} with {args.tracer}", flush=True)
             opts = env.copy()
@@ -270,10 +307,12 @@ def main():
                 opts.update(HDRETINA_TEST_PFM=name + ".pfm")
             if name == "panel":
                 opts.update(HDRETINA_TEST_UV="1")
-            camera = ["360", "/World/cam"] if name in ("lamps", "shaped", "reflected") else ["270"]
+            camera = ["480", "360", "/World/cam"] if name in ("lamps", "shaped", "reflected") else ["480", "270"]
+            if name == "portrait":
+                camera = ["270", "480"]
             if not (folder / (name + ".usda.expect")).is_file():
                 raise FileNotFoundError(name + ".usda.expect")
-            subprocess.run([binary, name + ".usda", name + ".ppm", "480", *camera], cwd=folder, env=opts, check=True)
+            subprocess.run([binary, name + ".usda", name + ".ppm", *camera], cwd=folder, env=opts, check=True)
             if name in panels:
                 check_panel(folder / (name + ".pfm"))
     print(f"All {len(names)} stages passed.")
