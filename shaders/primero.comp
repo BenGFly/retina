@@ -17,11 +17,16 @@ void main() {
   T_ = Toma(pc.toma); Toma t = T_; uvec2 px = gl_GlobalInvocationID.xy; if (any(greaterThanEqual(px, t.res))) return;
   vec2 s = (2. * (vec2(px) + .5) / vec2(t.res) - 1.) * vec2(float(t.res.x) / float(t.res.y), -1.) * t.tan_fov;
   vec3 d = t.cam_x * s.x + t.cam_y * s.y + t.cam_z; float largo = length(d);
-  rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(t.acel), gl_RayFlagsOpaqueEXT | CARAS, MASCARA_CAMARA, t.cam, 0., d / largo, 1e6); while (rayQueryProceedEXT(q)) {}
+  vec3 dir = d / largo; float t0;
   Primero p = Primero(-1., 0xFFFFFFFFu, 0xFFFFFFFFu);
-  if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-    // los ejes de la cámara son perpendiculares y de largo uno: lo que avanza sobre el eje es el recorrido entre el largo de d
-    p = Primero(rayQueryGetIntersectionTEXT(q, true) / largo, uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)));
+  if (sale_del_plano(t.cerca, dir, t.cam_z, t0)) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(t.acel), gl_RayFlagsOpaqueEXT | CARAS, MASCARA_CAMARA, t.cam, t0, dir, t0 + LEJOS_CAMARA);
+    while (rayQueryProceedEXT(q)) {}
+    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+      // La profundidad se mide desde la cámara, aunque la consulta empiece en el plano cercano.
+      p = Primero(rayQueryGetIntersectionTEXT(q, true) / largo, uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)));
+    }
   }
   Primeros(pc.sale).d[px.y * t.res.x + px.x] = p;
 }

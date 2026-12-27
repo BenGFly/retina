@@ -170,6 +170,44 @@ fails { std.sys.IoError, motor.gpu.Error } {
     dice("con el estabilizador no contesta con la escena de un vecino", se_niega(mut r))?
 }
 
+/// Dos paredes que llenan el encuadre. El recorte es axial también en las esquinas y la profundidad se mide desde el ojo.
+priv fn plano_cercano(spv: motor.Shaders) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
+fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena(false)
+    let negro = math.Vec3.ZERO
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    e.materiales[0] = motor.Material { base: negro, emision: math.Vec3.Y, adorno: true, ior: 1.0 }
+    let rojo = e.material(motor.Material { base: negro, emision: math.Vec3.X, adorno: true, ior: 1.0 })
+    let pared = e.objetos[0].malla
+    let delante = e.objetos[0].t
+    delante.translation.z = 1.0
+    let _ = e.objeto(pared, rojo, delante)
+    let r = motor.Render.nuevo(motor.Ajustes { rebotes: 0, ..ajustes() }, e, spv)?
+    defer r.cierra()
+    let mal = 0u8
+    for corte in [0.0f32, 4.001, 6.001, motor.CERCA_MAX, 0.0] {
+        e.camara.cerca = corte
+        let _ = r.fotograma(mut e, 0, quieta)?
+        let luz = r.plano(.Luz)?
+        let v = r.primero()?
+        let objeto = if corte < 4.0 { 1u32 } else if corte < 6.0 { 0u32 } else { 0xFFFF_FFFF }
+        let z = if corte < 4.0 { 4.0f32 } else if corte < 6.0 { 6.0 } else { -1.0 }
+        let color = if corte < 4.0 { math.Vec3.X } else if corte < 6.0 { math.Vec3.Y } else { negro }
+        let errores = 0u32
+        for i in 0..LADO.to_u64() * LADO.to_u64() {
+            let k = 3 * i
+            let rgb = v3(luz[k], luz[k + 1], luz[k + 2])
+            let triangulo = if z < 0.0 { v[k + 2] == 0xFFFF_FFFF } else { v[k + 2] < 2 }
+            if !(rgb.distance(color) < 0.0001 && v[k + 1] == objeto && triangulo && (std.f32.from_bits(v[k]) - z).abs() < 0.0001) {
+                errores += 1
+            }
+        }
+        mal += dice("plano a $corte m, imagen e impactos a $z m, $errores discrepancias", errores == 0)?
+    }
+    mal
+}
+
 /// La hebra tapa el centro y la pared se ve en la esquina, con la geometría de pelo que se pida.
 priv fn pelo(spv: motor.Shaders, geometria: motor.GeometriaPelo) -> (u8, bool)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
@@ -194,6 +232,7 @@ fails { std.sys.IoError, motor.gpu.Error, motor.ErrorCrudo } {
     let mal = estados(spv)?
     mal += guardado(spv)?
     mal += estable(spv)?
+    mal += plano_cercano(spv)?
     let (con_pelo, barridas) = pelo(spv, .Automatico)?
     mal += con_pelo
     if barridas {
