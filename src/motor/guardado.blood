@@ -239,6 +239,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.solo_lectura = lectura
     r.limpio = NADIE
     r.mostrado = NADIE
+    // El archivo puede sustituir el mismo número de fotograma por otra postura, sin subirla a la gráfica.
+    if r.en_escena == j { r.en_escena = NADIE }
     let firma = r.firma_viva()
     r.crudos[c].n = NADIE
     if pasos { r.estable.tiene[h] = NADIE }

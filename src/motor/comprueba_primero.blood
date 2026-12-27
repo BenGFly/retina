@@ -67,6 +67,15 @@ fails { std.sys.IoError, motor.gpu.Error } {
     defer r.cierra()
     let mal: u8 = 0
     mal += dice("antes del primer fotograma no contesta", se_niega(mut r))?
+    // Una subida que falla y una espera que falla dejan la imagen y la selección sin publicar.
+    e.bruma.densidad = 0.1
+    let fallo = try { let _ = r.fotograma(mut e, 0, se_aleja)?; false } catch { motor.gpu.Error { donde, .. } => donde.contains("bruma") }
+    e.bruma.densidad = 0.0
+    mal += dice("primer intento fallido antes del envío", fallo && !r.hay_fotograma() && se_niega(mut r))?
+    let espera = r.g.finge_espera()
+    let tarde = try { let _ = r.fotograma(mut e, 0, se_aleja)?; false } catch { motor.gpu.Error { donde, .. } => donde == "vkWaitForFences" }
+    r.g.repara_espera(espera)
+    mal += dice("fallo al retirar el primer envío", tarde && !r.hay_fotograma() && se_niega(mut r))?
     let _ = r.fotograma(mut e, 0, se_aleja)?
     let v = r.primero()?
     mal += dice("tras un fotograma ve la pared a su distancia", r.hay_primero() && pared_de(v, 0))?
@@ -79,6 +88,16 @@ fails { std.sys.IoError, motor.gpu.Error } {
     let igual = otra.len() == v.len()
     for i in 0..v.len() { if otra[i] != v[i] { igual = false } }
     mal += dice("al cambiar las opciones del trazador contesta lo mismo", r.cuenta.adapta_ms > 0.0 && igual)?
+    let reserva = r.g.reservado
+    let anterior = r.g.finge_espera()
+    let lectura = try { let _ = r.primero()?; false } catch { motor.gpu.Error { donde, .. } => donde == "vkWaitForFences" }
+    r.g.repara_espera(anterior)
+    mal += dice("una lectura fallida libera su búfer y permite repetir", lectura && r.g.reservado == reserva && pared_de(r.primero()?, 0))?
+    // El cero no puede saltarse la subida y dar por buena una escena que no se ha construido.
+    r.a.trozos = 0
+    let cero = try { let _ = r.fotograma(mut e, 1, se_aleja)?; false } catch { motor.gpu.Error { donde, .. } => donde.contains("instante") }
+    r.a.trozos = 1
+    mal += dice("sin instantes no se publica ningún fotograma", cero && !r.hay_fotograma() && !r.hay_primero())?
     // Con sitio para dos fotogramas, el que ya está trazado se recupera sin subir su escena.
     r.guarda_crudos(2)?
     let _ = r.fotograma(mut e, 0, se_aleja)?
@@ -95,8 +114,9 @@ fails { std.sys.IoError, motor.gpu.Error } {
 /// Lo que se revela otra vez desde lo guardado no es un fotograma trazado ahora, y su cámara puede ser la de un archivo.
 priv fn guardado(spv: motor.Shaders) -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
-fails { std.sys.IoError, motor.gpu.Error } {
+fails { std.sys.IoError, motor.gpu.Error, motor.ErrorCrudo } {
     let e = escena(false)
+    e.materiales[0].emision = v3(1.0, 0.0, 0.0)
     let r = motor.Render.nuevo(motor.Ajustes { archivar: true, ..ajustes() }, e, spv)?
     defer r.cierra()
     let _ = r.fotograma(mut e, 0, se_aleja)?
@@ -113,6 +133,28 @@ fails { std.sys.IoError, motor.gpu.Error } {
     let antes = r.cuenta.rescatados
     let _ = r.fotograma(mut e, 0, se_aleja)?
     mal += dice("al pedir otra vez ese fotograma, sin trazarlo, vuelve a contestar", r.cuenta.rescatados == antes + 1 && pared_de(r.primero()?, 0))?
+    // Dos posturas del mismo número de fotograma. Reabrir A solo cambia los planos, no la escena de B.
+    std.sys.Fs.make_dir_all("salida/registros")?
+    let ruta = "salida/registros/primero.crudo"
+    let imagen = r.imagen.clone()
+    let _ = r.guarda_crudo(0, ruta, .Directo)?
+    r.vacia_crudos()
+    e.objetos[0].en_camara = false
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    let (z, id) = en(r.primero()?, LADO / 2, LADO / 2)
+    mal += dice("otra postura del 0 deja ver el cielo", r.imagen != imagen && z < 0.0 && id == 0xFFFF_FFFF)?
+    e.objetos[0].en_camara = true
+    r.abre_crudo_vivo(mut e, 0, ruta, se_aleja)?
+    let previos = r.cuenta.rescatados
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    mal += dice("al recuperar el 0 del archivo no se elige con la otra postura del 0", r.imagen == imagen && r.cuenta.rescatados == previos + 1 && se_niega(mut r))?
+    r.vacia_crudos()
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    mal += dice("al volver a trazar el 0 se recupera la selección", r.imagen == imagen && pared_de(r.primero()?, 0))?
+    r.solo_trozo(8, 8, 24, 24)
+    e.objetos[0].en_camara = false
+    let _ = r.fotograma(mut e, 0, se_aleja)?
+    mal += dice("una zona actualizada no basta para elegir en toda la imagen", r.cuenta.trozos == 1 && se_niega(mut r))?
     mal
 }
 
@@ -147,7 +189,7 @@ fails { std.sys.IoError, motor.gpu.Error } {
 
 priv fn prueba() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks }
-fails { std.sys.IoError, motor.gpu.Error } {
+fails { std.sys.IoError, motor.gpu.Error, motor.ErrorCrudo } {
     let spv = motor.Shaders.lee("shaders")?
     let mal = estados(spv)?
     mal += guardado(spv)?
@@ -169,6 +211,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     std.sys.Stdio.eprintln("$donde ($codigo)")
                     99
                 }
+                motor.ErrorCrudo { que } => { std.sys.Stdio.eprintln(que); 1 }
                 _ => ?
             }
         }

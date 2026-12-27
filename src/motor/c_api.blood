@@ -575,6 +575,8 @@ priv fn traza_c(mut m: Motor, n: u32) -> i32 needs { std.Unsafe, motor.nativo.Wi
         }
         let _ = m.r[0].fotograma(mut m.e, n, { s, mut x => {} })?
     } catch { motor.gpu.Error { donde, codigo } => {
+        // Adapting the tracer can fail before fotograma has invalidated the previous picture.
+        m.r[0].mostrado = NADIE
         m.fallo = donde.clone()
         m.codigo = codigo
         return C_GPU

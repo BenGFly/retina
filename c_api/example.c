@@ -123,12 +123,13 @@ int main(int argc, char **argv) {
     float *depth = malloc(n * sizeof(float));
     uint32_t *object = malloc(n * sizeof(uint32_t)), *triangle = malloc(n * sizeof(uint32_t));
     check(retina_read_first_hit(engine, depth, n, object, n, triangle, n), "read_first_hit");
-    // The middle of the picture looks at the red cube (the second object), about 4.5 m away; a top corner, at the sky.
+    // The framing depends on the dimensions chosen by the caller. check.c tests a fixed view pixel by pixel.
     size_t mid = (size_t)(h / 2) * w + w / 2;
-    if (object[mid] != 1 || depth[mid] < 3.5f || depth[mid] > 5.5f || object[0] != 0xFFFFFFFFu || depth[0] >= 0) {
-        fprintf(stderr, "first hit is off: centre object %u at %.2f m, corner object %u at %.2f m\n", object[mid], depth[mid], object[0], depth[0]);
-        return 1;
-    }
+    if (depth[mid] < 0) puts("centre: sky");
+    else printf("centre: object %u, triangle %u at %.3f m\n", object[mid], triangle[mid], depth[mid]);
+    free(depth);
+    free(object);
+    free(triangle);
     FILE *f = fopen(argv[2], "wb");
     if (!f) { perror(argv[2]); return 1; }
     fprintf(f, "P6\n%u %u\n255\n", w, h);
@@ -137,6 +138,8 @@ int main(int argc, char **argv) {
     double sum = 0;
     for (size_t i = 0; i < n * 3; i++) sum += light[i];
     printf("%ux%u, %u samples, mean linear light %.4f\n", w, h, samples, sum / (double)(n * 3));
+    free(rgba);
+    free(light);
 
     // Scene edits are refused once the GPU holds the scene.
     uint32_t id = 0;

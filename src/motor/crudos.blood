@@ -90,14 +90,14 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 
 pub enum Plano { Luz, Albedo, Normal }
 
-/// Si `primero` puede contestar: la escena que hay en la gráfica es la del fotograma que se muestra. No lo es antes del primer
-/// fotograma, si el último falló, si lo mostrado sale de una captura o se ha recuperado sin trazar, ni con `estabiliza` cuando
-/// el último que se trazó fue un vecino.
+/// Si la escena de la gráfica corresponde al fotograma mostrado. Al recuperar un crudo sin trazar, solo vale si su propia
+/// escena sigue en la gráfica. No vale al abrir una captura, tras rehacer solo una zona o si el estabilizador dejó un vecino.
 pub fn Render.hay_primero(r: Render) -> bool { r.mostrado != NADIE && r.en_escena == r.mostrado }
 
-/// Lo primero que ve cada píxel por su centro en el último instante del fotograma mostrado: tres números por píxel, que son la
-/// distancia a la cámara sobre el eje al que mira (en bits de f32; negativa si no ve nada), el objeto y el triángulo, o el tramo
-/// si es un pelo. Falla si `hay_primero` dice que no.
+/// Rayo por el centro de cada píxel del último instante, sin desenfoque de lente. Los recortes de material cuentan como sólidos.
+/// Hay `r.a.ancho × r.a.alto` píxeles a resolución interna, con tres palabras por píxel desde la fila de arriba. Son la
+/// profundidad axial en metros (bits de f32), el objeto y la primitiva. Para pelo nativo la primitiva es el tramo. Con tubos
+/// es el triángulo del tubo generado. En el cielo son −1.0 y dos 0xFFFFFFFF. Requiere `hay_primero()` y `primero.spv`.
 pub fn Render.primero(mut r: Render) -> Vec<u32>
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     if !r.hay_primero() { fail motor.gpu.Error { donde: "primero: la escena de la gráfica no es la del fotograma mostrado", codigo: 0 } }

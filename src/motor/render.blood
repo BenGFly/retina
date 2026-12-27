@@ -219,10 +219,10 @@ pub struct Render {
     pub imagen: Vec<u8>
 }
 
-/// Ancho y alto de la imagen terminada. Dentro se trabaja a `detalle` veces ese tamaño, que es lo que dice `r.a`.
-/// Si la imagen y los planos son los de un fotograma trazado entero. Antes del primero, o si el último falló, no hay nada que leer.
+/// Si `fotograma` ha terminado de revelar la imagen y se pueden leer sus planos.
 pub fn Render.hay_fotograma(r: Render) -> bool { r.mostrado != NADIE }
 
+/// Ancho y alto de la imagen terminada. Dentro se trabaja a `detalle` veces ese tamaño, que es lo que dice `r.a`.
 pub fn Render.mide(r: Render) -> (u32, u32) { (r.a.ancho / r.a.detalle, r.a.alto / r.a.detalle) }
 
 /// Cierra la escena y devuelve a la gráfica toda su memoria. Lo más cómodo es escribir `defer r.cierra()` justo después de
