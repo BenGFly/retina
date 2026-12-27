@@ -1,0 +1,63 @@
+namespace motor.cpu
+
+test "CPU: degradado, disco solar, giro y costura de una foto RGB9E5" {
+    let e = motor.Escena.nueva()
+    assert ambiente(e, math.Vec3.Y.neg()).distance(e.cielo.suelo) < 0.00001
+    e.cielo.sol = math.Vec3.Y
+    e.cielo.luz_sol = math.Vec3.X
+    assert disco_sol(e.cielo, math.Vec3.Y, false).x > 1.0
+    assert disco_sol(e.cielo, math.Vec3.X, false).x == 0.0
+    e.panorama = motor.Panorama { ancho: 2, alto: 1, pixeles: [(24u32 << 27) + 1, (24u32 << 27) + 512] }
+    assert ambiente(e, math.Vec3.Z).distance(math.Vec3.new(0.5, 0.5, 0.0)) < 0.00001
+    assert ambiente(e, math.Vec3.X).distance(math.Vec3.Y) < 0.00001
+    e.panorama.desplazamiento = 0.5
+    assert ambiente(e, math.Vec3.X).distance(math.Vec3.X) < 0.00001
+}
+
+test "CPU: caída de foco y orientación de las lámparas de área" {
+    provide { std.tasks.PoolTasks } {
+        let f = motor.Lampara { tipo: .Foco, direccion: math.Vec3.Y.neg(), luz: math.Vec3.X, alcance: 2.0, borde: 0.5, transicion: 0.5 }
+        assert apertura(f, math.Vec3.Y, 1.0) == 0.9375
+        assert apertura(f, math.Vec3.Y, 4.0) == 0.0
+        assert apertura(f, math.Vec3.X, 1.0) == 0.0
+        let e = motor.Escena.nueva()
+        let b = prepara(e, true)
+        let s = 27u32
+        for tipo in [motor.ClaseLampara.Rectangulo, motor.ClaseLampara.Elipse] {
+            f.tipo = tipo
+            f.u = math.Vec3.X
+            f.v = math.Vec3.Z
+            f.posicion = math.Vec3.Y
+            e.lamparas = [f]
+            assert lamparas(b, e, math.Vec3.ZERO, math.Vec3.Y, mut s).x > 0.0
+            e.lamparas[0].direccion = math.Vec3.Y
+            assert lamparas(b, e, math.Vec3.ZERO, math.Vec3.Y, mut s).x == 0.0
+        }
+    }
+}
+
+test "CPU: intersección especular con rectángulo, elipse, esfera y sol" {
+    let e = motor.Escena.nueva()
+    let r = Rayo { o: math.Vec3.ZERO, d: math.Vec3.Y, uso: .Rebote }
+    let f = motor.Lampara { tipo: .Rectangulo, direccion: math.Vec3.Y.neg(), posicion: math.Vec3.Y.scale(2.0),
+        luz: math.Vec3.X.scale(3.14159265), u: math.Vec3.X, v: math.Vec3.Z }
+    e.lamparas = [f]
+    assert reflejo_lamparas(e, r, 1.9).x == 0.0
+    assert (reflejo_lamparas(e, r, 2.1).x - 1.0).abs() < 0.00001
+    r.o = math.Vec3.new(0.4, 0.0, 0.4)
+    assert reflejo_lamparas(e, r, LEJOS).x > 0.0
+    e.lamparas[0].tipo = .Elipse
+    assert reflejo_lamparas(e, r, LEJOS).x == 0.0
+    r.o = math.Vec3.ZERO
+    assert (reflejo_lamparas(e, r, LEJOS).x - 1.2732395).abs() < 0.00001
+    e.lamparas[0].tipo = .Punto
+    assert reflejo_lamparas(e, r, LEJOS).x == 0.0
+    e.lamparas[0].radio = 0.5
+    assert reflejo_lamparas(e, r, 1.4).x == 0.0
+    assert (reflejo_lamparas(e, r, 1.6).x - 4.0).abs() < 0.00001
+    e.lamparas[0].tipo = .Sol
+    assert reflejo_lamparas(e, r, 2.1).x == 0.0
+    assert reflejo_lamparas(e, r, LEJOS).x > 0.0
+    r.d = math.Vec3.X
+    assert reflejo_lamparas(e, r, LEJOS).x == 0.0
+}

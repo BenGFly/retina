@@ -1,0 +1,152 @@
+// Materiales del camaleón, según materiales/suelo.glsl y bichos.glsl.
+// Las pendientes se miden en reposo y se aplican en la postura actual.
+namespace motor.cpu
+
+priv fn vecino_plano(i: math.Vec2, o: math.Vec2, f: math.Vec2) -> math.Vec2 {
+    let v = tres_cpu(math.Vec3.new(i.x+o.x, i.y+o.y, 0.0))
+    o.add(math.Vec2.new(v.x, v.y)).sub(f)
+}
+
+priv fn borde_plano(p: math.Vec2, escala: f32) -> math.Vec4 {
+    let q = p.scale(escala)
+    let i = q.floor()
+    let f = q.sub(i)
+    let mr = math.Vec2.ZERO
+    let mj = math.Vec2.ZERO
+    let d = 1.0e9f32
+    let b = math.Vec4.new(0.0, 0.0, 0.0, 1.0)
+    for k in 0u32..9 {
+        let o = math.Vec2.new((k%3).to_f32()-1.0, (k/3).to_f32()-1.0)
+        let r = vecino_plano(i, o, f)
+        if r.length_sq() < d { d = r.length_sq(); mr = r; mj = o }
+    }
+    for k in 0u32..25 {
+        if k == 12 { continue }
+        let o = mj.add(math.Vec2.new((k%5).to_f32()-2.0, (k/5).to_f32()-2.0))
+        let e = vecino_plano(i, o, f).sub(mr)
+        let l = e.length()
+        if l < 0.0001 { continue }
+        e = e.scale(1.0/l)
+        let t = mr.dot(e)+0.5*l
+        if t < b.w { b = math.Vec4.new(-e.x*escala, -e.y*escala, 0.0, t) }
+    }
+    b
+}
+
+priv fn tierra_cpu(mut m: motor.Material, local: math.Vec3, px: f32) -> math.Vec3 {
+    let q = math.Vec3.new(local.x, -local.z, local.y)
+    let fino = px >= 0.0
+    let n1 = nube_cpu(q.scale(0.35), if fino { 6 } else { 3 }, 0.6)
+    let n2 = if fino { nube_g_cpu(q, 2.6, 7, 0.62, px).w } else { nube_cpu(q.scale(2.6), 3, 0.62) }
+    let n3 = if fino { nube_g_cpu(q, 17.0, 7, 0.68, px) }
+        else { math.Vec4.new(0.0, 0.0, 0.0, nube_cpu(q.scale(17.0), 2, 0.68)) }
+    let calle = sm_cpu((q.x+(n1-0.5)*2.6).abs(), 4.4, 1.3)*sm_cpu((q.y-2.0+(n1-0.5)*9.0).abs(), 25.0, 12.5)
+    let tierra = sm_cpu(calle+(n2-0.5)*1.1, 0.34, 0.72)
+    let costra = 1.0-tierra
+    let sal = math.Vec3.new(0.6939, 0.6445, 0.5395).lerp(math.Vec3.new(0.8796, 0.8469, 0.7682), sm_cpu(n2, 0.32, 0.68))
+    sal = sal.lerp(math.Vec3.new(0.4851, 0.4072, 0.2831), 0.35*sm_cpu(n3.w, 0.55, 0.72))
+    let polvo = math.Vec3.new(0.2664, 0.2051, 0.1384).lerp(math.Vec3.new(0.4508, 0.3613, 0.2542), sm_cpu(n2, 0.33, 0.67))
+    polvo = polvo.lerp(math.Vec3.new(0.6867, 0.6038, 0.4678), 0.65*sm_cpu(n3.w, 0.52, 0.70))
+    polvo = polvo.lerp(math.Vec3.new(0.1248, 0.0887, 0.0497), 0.6*sm_cpu(n3.w, 0.46, 0.32))
+    if !fino { m.base = sal.lerp(polvo, tierra); return math.Vec3.ZERO }
+    let tx = nube_g_cpu(q, 1.1, 5, 0.55, px)
+    let ty = nube_g_cpu(q.add(math.Vec3.X.scale(31.7)), 1.1, 5, 0.55, px)
+    let w = math.Vec2.new(q.x+0.75*(tx.w-0.5), q.y+0.75*(ty.w-0.5))
+    let b1 = borde_plano(w, 0.85)
+    let b2 = borde_plano(w, 4.2)
+    let n4 = nube_g_cpu(q, 120.0, 5, 0.7, px)
+    let uno = math.Vec4.new(0.0, 0.0, 0.0, 1.0)
+    let placa = uno.sub(sm_g_cpu(b1, 0.0, 0.075)).scale(costra)
+    let menuda = uno.sub(sm_g_cpu(b2, 0.0, 0.05)).scale(0.6*costra)
+    let t = sm_g_cpu(b2, 0.004, 0.018)
+    let grieta = (1.0-t.w)*tierra*0.7
+    sal = sal.lerp(math.Vec3.new(0.9647, 0.9473, 0.9047), 0.8*placa.w)
+    polvo = polvo.lerp(math.Vec3.new(0.0887, 0.063, 0.0356), 0.5*sm_cpu(n4.w, 0.56, 0.70))
+    m.base = sal.lerp(polvo, tierra).lerp(math.Vec3.new(0.0685, 0.0467, 0.0262), 0.55*grieta)
+    let v = placa.scale(0.030).add(menuda.scale(0.009)).add(t.scale(0.0042*tierra))
+    let alto = n3.scale(0.011).add(n4.scale(0.0034)).add(v).add(tx.scale(v.x).add(ty.scale(v.y)).scale(0.75))
+    math.Vec3.new(alto.x, alto.z, -alto.y)
+}
+
+priv fn iris_cpu(mut m: motor.Material, p: math.Vec3) -> math.Vec3 {
+    let r = std.num.max(1.0e-6, std.f32.sqrt(p.x*p.x+p.y*p.y))
+    let pupila = 0.0056+(m.escala-0.5)*0.0072
+    let a = math.Vec3.new(p.x/r, p.y/r, 0.0)
+    let q = math.Vec3.new(a.x*6.0, a.y*6.0, r*90.0).scale(2.2)
+    q = q.add(math.Vec3.new(perlin_cpu(q.add(math.Vec3.splat(13.5))),
+        perlin_cpu(q.add(math.Vec3.splat(47.2))), perlin_cpu(q.add(math.Vec3.splat(91.8)))).scale(0.5))
+    let f = nube_g_cpu(q, 1.0, 6, 0.68, 0.0)
+    let f2 = nube_cpu(math.Vec3.new(a.x*17.0, a.y*17.0, r*60.0).scale(2.0), 4, 0.6)
+    let c = math.Vec3.new(0.8879, 0.3763, 0.0232).lerp(math.Vec3.new(0.3916, 0.0529, 0.0037), sm_cpu(r, 0.0055, 0.0135))
+    c = c.lerp(math.Vec3.new(1.0, 0.6867, 0.1912), 0.85*sm_cpu(f.w, 0.46, 0.62))
+    c = c.lerp(math.Vec3.new(0.1022, 0.0144, 0.0024), 0.65*sm_cpu(f2, 0.50, 0.64))
+    c = c.lerp(math.Vec3.new(0.1559, 0.0232, 0.0030), 0.6*sm_cpu(f.w, 0.44, 0.34))
+    c = c.lerp(math.Vec3.new(0.0103, 0.0033, 0.0015), sm_cpu(r, 0.0128, 0.0152))
+    c = c.lerp(math.Vec3.new(1.0, 0.5776, 0.0762), 0.8*sm_cpu(r-pupila, 0.0014, 0.0002))
+    c = c.lerp(math.Vec3.splat(0.0015), sm_cpu(r+(f.w-0.5)*0.0009-pupila, 0.0004, -0.0004))
+    m.base = c.lerp(math.Vec3.new(0.0232, 0.0086, 0.0052), sm_cpu(r, 0.0151, 0.0158))
+    m.emision = m.base.scale(0.06)
+    m.rugosidad = 0.45
+    let xy = math.Vec3.new(f.x, f.y, 0.0)
+    xy.sub(a.scale(a.dot(xy))).scale(13.2/r).add(a.scale(198.0*f.z)).scale(0.00042)
+}
+
+priv fn pelicula(base: f32, fase: f32) -> f32 {
+    let m = 0.4*std.f32.sqrt(std.num.max(0.0, base))*0.83*std.f32.cos(fase)
+    (0.04+base+m)/(1.0+0.04*base+m)
+}
+
+fn suelo_cpu(mut m: motor.Material, mut n: math.Vec3, local: math.Vec3, col: math.Vec3, uv: math.Vec2,
+             t: Triangulo, r1: math.Vec3, r2: math.Vec3, d: math.Vec3, huella: f32) -> math.Vec3 {
+    let co = std.f32.clamp(n.dot(d).abs(), 0.0, 1.0)
+    if m.patron == .Suelo {
+        let gr = tierra_cpu(mut m, local, huella)
+        if huella >= 0.0 { n = inclina_cpu(n, t, r1, r2, gr) }
+    } else if m.patron == .Iris {
+        let gr = iris_cpu(mut m, local)
+        n = inclina_cpu(n, t, r1, r2, gr)
+    } else if m.patron == .OjoMosca {
+        m.rugosidad = 0.2
+        m.base = col.add(math.Vec3.new(0.3309, 0.0594, 0.0146).scale((1.0-std.f32.pow(co, 0.7))*sm_cpu(col.x, 0.02, 0.15)))
+    } else if m.patron == .Mosca {
+        let y = -local.z
+        let cabeza = sm_cpu(local.y, 0.0093, 0.0089)
+        let vientre = sm_cpu(y, 0.0105, 0.0150)
+        let raya = sm_cpu((local.x.abs()-0.0032).abs(), 0.0011, 0.0006)*sm_cpu(y, 0.0135, 0.0105)*sm_cpu(y, -0.015, -0.013)
+        let v = 1.0-cabeza
+        let peso = (1.0-std.f32.pow(co, 0.8))*v*(1.0-0.85*raya)*(1.0-0.6*vientre)
+        m.base = m.base.add(math.Vec3.new(0.0326, 0.0224, 0.1605).scale(peso))
+        m.barniz = 0.5-0.38*cabeza
+        m.barniz_rugosidad = 0.12
+        let fase = 6.283185307*3.0*380.0*std.f32.sqrt(1.0-(1.0-co*co)/2.25)
+        let r = math.Vec3.new(pelicula(m.base.x, fase/620.0), pelicula(m.base.y, fase/540.0), pelicula(m.base.z, fase/450.0))
+        return math.Vec3.splat(0.04).lerp(m.base.lerp(r, v), m.metal)
+    }
+    math.Vec3.splat(-1.0)
+}
+
+test "CPU: pupila, tierra y sal, facetas de canto y película metálica" {
+    let m = motor.Material { patron: .Iris, escala: 0.0 }
+    let p = math.Vec3.X.scale(0.005)
+    let _ = iris_cpu(mut m, p)
+    assert m.base.x > 0.1 && m.rugosidad == 0.45
+    m.escala = 1.0
+    let _ = iris_cpu(mut m, p)
+    assert (m.base.x - 0.0015).abs() < 1.0e-6 && (m.emision.x-0.00009).abs() < 1.0e-6
+    m.patron = .Suelo
+    let gr = tierra_cpu(mut m, math.Vec3.ZERO, 0.01)
+    let suelo = m.base
+    let _ = tierra_cpu(mut m, math.Vec3.X.scale(20.0), 0.01)
+    assert m.base.x > suelo.x && gr.is_finite()
+    let t = Triangulo { a: math.Vec3.ZERO, u: math.Vec3.X, v: math.Vec3.Y, normal: math.Vec3.Z,
+        ia: 0, ib: 1, ic: 2, material: 0, camara: true, sombra: true }
+    let n = math.Vec3.Z
+    m.patron = .OjoMosca
+    let col = math.Vec3.new(0.2086, 0.0091, 0.0048)
+    let _ = suelo_cpu(mut m, mut n, p, col, math.Vec2.ZERO, t, t.u, t.v, t.u, 0.0)
+    assert m.base.distance(math.Vec3.new(0.5395, 0.0685, 0.0194)) < 1.0e-6
+    m.patron = .Mosca
+    m.metal = 1.0
+    let f0 = suelo_cpu(mut m, mut n, math.Vec3.Y, col, math.Vec2.ZERO, t, t.u, t.v, n.neg(), 0.0)
+    assert f0.distance(m.base) > 0.01 && m.barniz == 0.5
+}

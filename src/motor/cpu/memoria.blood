@@ -1,0 +1,58 @@
+// Una entrada por número de fotograma. El plano guardado está en luz lineal,
+// con el filtro aplicado, para que el revelado no dependa de volver a trazar.
+namespace motor
+
+priv struct EntradaCPU {
+    n: u32
+    clave: u64
+    calidad: u64
+    parcial: bool
+    color: Vec<math.Vec3>
+}
+
+priv struct MemoriaCPU {
+    claves: Claves
+    planos: Vec<EntradaCPU> = []
+    recuerdos: Vec<Recuerdo> = []
+    medidos: Vec<Medido> = []
+}
+
+priv fn instala_cpu(mut memoria: MemoriaCPU, n: u32, calidad: u64, clave: u64, parcial: bool, move color: Vec<math.Vec3>) {
+    memoria.planos.retain({ p => p.n != n })
+    // Entre uno y doce cuadros. Un cuadro grande se conserva aunque agote el presupuesto.
+    let limite = std.num.clamp(268435456u64 / std.num.max(1u64, 12*color.len()), 1u64, RECUERDA)
+    if memoria.planos.len() >= limite {
+        let viejo = memoria.planos[0].n
+        memoria.planos.retain({ p => p.n != viejo })
+    }
+    memoria.planos.push(EntradaCPU { n, calidad, clave, parcial, color: move color })
+}
+
+priv fn resolucion_cpu(a: Ajustes) -> Ajustes {
+    let d = std.num.clamp(a.detalle, 1u32, 4u32)
+    Ajustes { ancho: a.ancho*d, alto: a.alto*d, detalle: d, ..a }
+}
+
+priv fn archivo_cpu(mut memoria: MemoriaCPU, orden: std.json.Cursor, serie: Ajustes, ultimo: u32, cambios: Vec<Retoque>, guarda: bool) -> str
+needs { std.sys.Fs } fails { ErrorCrudo, std.json.Bad, Queja, std.sys.IoError } {
+    let n = cifra(orden, "n", 0, ultimo)?
+    let ruta = orden.str_or(if guarda { "sale" } else { "de" }, "")?
+    if ruta.len() == 0 { fail Queja { que: "falta la ruta del archivo" } }
+    let firma = firma_de(cambios)
+    if guarda {
+        for p in memoria.planos {
+            if p.n == n && !p.parcial && p.clave == (p.calidad ^ firma) {
+                let bytes = guarda_cpu(ruta, n, resolucion_cpu(serie), p.clave, p.color, orden.bool_or("comprime", true)?)?
+                return "{\"ok\":true,\"n\":$n,\"sale\":${cita(ruta)},\"bytes\":$bytes}"
+            }
+        }
+        fail Queja { que: "hace falta una imagen entera y actual para guardar" }
+    }
+    let (trozos, muestras, cristal, estabiliza) = calidad_pedida(orden, serie, "prueba", serie)?
+    let a = Ajustes { trozos, muestras, cristal, estabiliza, ..serie }
+    let calidad = calidad_cpu(memoria.claves, a, n)
+    let clave = calidad ^ firma
+    let color = lee_cpu(ruta, n, resolucion_cpu(a), clave)?
+    instala_cpu(mut memoria, n, calidad, clave, false, move color)
+    "{\"ok\":true,\"n\":$n,\"de\":${cita(ruta)}}"
+}

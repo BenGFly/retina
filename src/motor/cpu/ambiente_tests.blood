@@ -1,0 +1,30 @@
+namespace motor.cpu
+
+test "CPU: el muestreo del panorama recupera la densidad por dirección y compensa los rebotes" {
+    let e = motor.Escena.nueva()
+    e.panorama = motor.Panorama { ancho: 16, alto: 8, desplazamiento: 0.375, pixeles: Vec.filled(128, 0u32) }
+    let s = 42u32
+    let plano = provide { std.tasks.PoolTasks } { prepara(e, false) }
+    assert peso_ambiente(plano, e, math.Vec3.Y, 0.25) == 1.0
+    assert muestra_ambiente(plano, e, math.Vec3.ZERO, math.Vec3.Y, mut s).length_sq() == 0.0
+    assert s == 42
+    e.panorama.pixeles[2 * 16 + 7] = (24u32 << 27) | 128
+    let b = provide { std.tasks.PoolTasks } { prepara(e, true) }
+    assert b.tabla.len() > 0
+    let luz = 0.0f32
+    for i in 0..32 {
+        for j in 0..32 {
+            let u = (i.to_f32() + 0.5) / 32.0
+            let v = (j.to_f32() + 0.5) / 32.0
+            let (d, pl) = toma_foto(b.tabla, e.panorama.desplazamiento, u, v)
+            assert pl > 0.0 && d.y > 0.0
+            assert std.f32.abs(d.length() - 1.0) < 1.0e-5
+            assert densidad_foto(b.tabla, e.panorama.desplazamiento, d) == pl
+            let pb = d.y / 3.14159265
+            let suma = peso_ambiente(b, e, d, pb) + pl * pl / (pb * pb + pl * pl)
+            assert std.f32.abs(suma - 1.0) < 1.0e-5
+            luz += muestra_ambiente(b, e, math.Vec3.ZERO, math.Vec3.Y, mut s).x
+        }
+    }
+    assert luz > 0.0
+}

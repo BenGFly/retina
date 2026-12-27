@@ -1,0 +1,106 @@
+namespace motor.cpu
+
+test "CPU: la tabla aprende una ventana y el estimador guiado conserva el blanco" {
+    let a = motor.Ajustes { ancho: 1, alto: 1, guia: true, trozos: 4, muestras: 1 }
+    let e = aprende(a)
+    for i in 0..256u64 {
+        let d = direccion_cpu(i, 0.5, 0.5)
+        assert casilla_cpu(d) == i && (d.length_sq()-1.0).abs() < 0.00001
+    }
+    let ventana = casilla_cpu(math.Vec3.Y)
+    let notas: Vec<Nota> = [Nota { valida: true, antes: 0.0, color: 1.0, densidad: 0.3, celda: ventana }]
+    let color: Vec<math.Vec3> = [math.Vec3.splat(1.0)]
+    actualiza(mut e, a, notas, color, 1.0)
+    assert e.parte[0] == 0.0 && e.tabla[ventana+1]-e.tabla[ventana] > 0.97
+    notas[0].material = 0.3
+    notas[0].tabla = 20.0
+    actualiza(mut e, a, notas, color, 1.0)
+    assert e.parte[0] > 0.0
+    // Fijamos la mezcla solo para medir la frecuencia y la compensación.
+    e.parte[0] = 0.5
+    let s = 123u32
+    let cuenta = 0u32
+    let media = 0.0f32
+    for _ in 0..16384u32 {
+        let nota = inicia_nota(e, 0, 0, mut s)
+        let peso = math.Vec3.splat(1.0)
+        let (d, p) = rebote_guiado(e, mut nota, math.Vec3.Y, math.Vec3.ZERO, mut peso, mut s)
+        if casilla_cpu(d) == ventana { cuenta += 1 }
+        assert (peso.x*p - std.num.max(d.y, 0.0)/3.14159265).abs() < 0.00001
+        media += peso.x/16384.0
+    }
+    assert cuenta > 7000 && cuenta < 9000
+    assert (media-1.0).abs() < 0.035
+}
+
+test "CPU: la ruleta ajusta su coste y compensa los caminos que sobreviven" {
+    let a = motor.Ajustes { ancho: 1, alto: 1, ruleta: true, trozos: 4, muestras: 32 }
+    let e = aprende(a)
+    assert !aprende(motor.Ajustes { trozos: 3, ..a }).activa
+    assert !aprende(motor.Ajustes { exacto: true, ..a }).activa
+    let notas: Vec<Nota> = [Nota { valida: true, fuerza: 0.25, directa: 1.0, color: 1.0 }]
+    actualiza(mut e, a, notas, [math.Vec3.ZERO], 1.0)
+    actualiza(mut e, a, notas, [math.Vec3.X], 1.0)
+    assert e.empeno[0] == 0.15
+    let s = 31u32
+    let media = 0.0f32
+    for _ in 0..16384u32 {
+        let nota = inicia_nota(e, 0, 0, mut s)
+        let peso = math.Vec3.splat(0.25)
+        if continua(mut peso, math.Vec3.ZERO, 1, mut nota, mut s) {
+            assert nota.paso == 1 && nota.prob == 0.1 && nota.alza == 10.0
+            media += peso.x/16384.0
+        }
+    }
+    assert (media-0.25).abs() < 0.03
+}
+
+test "CPU: el aprendizaje da el mismo PNG con uno y cuatro hilos" {
+    provide { std.tasks.PoolTasks } {
+        let e = muestra()
+        let a = motor.Ajustes { ancho: 23, alto: 17, muestras: 3, trozos: 6,
+            guia: true, ruleta: true, cache: 0, limpiar: false, rebotes: 4 }
+        let uno = animado(mut e, a, Opciones { hilos: 1, vectorial: false }, 0, { _, mut x => {} })
+        let varios = animado(mut e, a, Opciones { hilos: 4 }, 0, { _, mut x => {} })
+        assert uno.len() == 23*17*4
+        for i in 0..uno.len() { assert uno[i] == varios[i] }
+    }
+}
+
+test "CPU: guiar emisores compensa la mezcla aunque solo se conozca una zona luminosa" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let f = e.malla(motor.formas.suelo(1.0, 1.0))
+        let rojo = e.material(motor.Material { emision: math.Vec3.X.scale(10.0) })
+        let azul = e.material(motor.Material { emision: math.Vec3.Z.scale(10.0) })
+        let _ = e.objeto(f, rojo, math.Transform.from_translation(math.Vec3.new(-1.0, 2.0, 0.0)))
+        let _ = e.objeto(f, azul, math.Transform.from_translation(math.Vec3.new(1.0, 2.0, 0.0)))
+        let b = prepara(e, true)
+        let a = motor.Ajustes { ancho: 1, alto: 1, guia: true, trozos: 4 }
+        let escuela = aprende(a)
+        let nota = Nota { valida: true, tramo: 12, emision: 1.0 }
+        actualiza(mut escuela, a, [nota], [math.Vec3.X], 1.0)
+        assert escuela.luces[12] == 0.0 && escuela.luces[13] == 1.0
+        let s = 135u32
+        let directa = math.Vec3.ZERO
+        let guiada = math.Vec3.ZERO
+        for _ in 0..8192u32 {
+            directa = directa.add(ilumina(b, e, math.Vec3.ZERO, math.Vec3.Y, mut s))
+            guiada = guiada.add(ilumina_guiada(b, e, math.Vec3.ZERO, math.Vec3.Y, escuela, mut nota, mut s))
+        }
+        assert guiada.x > 0.0 && guiada.z > 0.0 && nota.emision > 0.0
+        assert (guiada.x/directa.x-1.0).abs() < 0.05
+        assert (guiada.z/directa.z-1.0).abs() < 0.05
+    }
+}
+
+test "CPU: a cuatro muestras se conservan los cinco primeros rebotes de baja energía" {
+    let e = aprende(motor.Ajustes { ancho: 1, alto: 1, trozos: 4, muestras: 1, ruleta: true })
+    let s = 12u32
+    let nota = inicia_nota(e, 0, 0, mut s)
+    let peso = math.Vec3.splat(0.02)
+    for i in 1..6u64 {
+        assert continua(mut peso, math.Vec3.ZERO, i, mut nota, mut s)
+        assert nota.alza == 1.0 && peso.x == 0.02
+    }
+}

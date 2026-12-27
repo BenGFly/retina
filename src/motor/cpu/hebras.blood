@@ -1,0 +1,29 @@
+// Comparte la geometría del camino Tubos de Vulkan, sin crear un dispositivo.
+namespace motor
+
+pub fn material_fibra(p: Pelo) -> Material { datos_de_pelo(p) }
+
+/// Construye una tanda de hebras completas. No se corta una hebra entre
+/// tandas porque la orientación de cada anillo depende del anterior.
+pub fn Malla.tanda_cpu(m: Malla, inicio: u64) -> (Malla, u64) needs { std.tasks.Tasks } {
+    let fin = std.num.min(inicio + 2048, m.n_vertices())
+    while fin < m.n_vertices() && m.vertices[fin * 8 + 7] != 0.0 { fin += 1 }
+    let parte = Malla.vacia()
+    parte.curvas = true
+    parte.n_formas = m.n_formas
+    parte.escala_formas = m.escala_formas
+    for i in inicio..fin {
+        for j in 0..8 { parte.vertices.push(m.vertices[8 * i + j]) }
+        if m.vertices[i * 8 + 7] >= 0.0 { parte.indices.push((i - inicio).to_u32()) }
+        if m.con_huesos() {
+            parte.huesos.push(m.huesos[i])
+            parte.pesos.push(m.pesos[i])
+        }
+    }
+    for k in 0..m.n_formas.to_u64() {
+        let base = k * m.n_vertices()
+        for j in (3 * (base + inicio))..(3 * (base + fin)) { parte.formas.push(m.formas[j]) }
+    }
+    let triangulos = tubos(parte)
+    (triangulos, fin)
+}

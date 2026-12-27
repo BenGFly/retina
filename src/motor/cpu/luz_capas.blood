@@ -1,0 +1,110 @@
+namespace motor.cpu
+
+@derive(Copy)
+struct VerticeCPU {
+    p: math.Vec3
+    g: math.Vec3
+    n: math.Vec3
+    wo: math.Vec3
+    c: CapasCPU
+    guia: f32
+    fin: bool
+}
+
+fn mezcla_pdf(v: VerticeCPU, e: Escuela, nota: Nota, d: math.Vec3, pdf: f32) -> f32 {
+    if v.guia <= 0.0 { return pdf }
+    pdf*(1.0-v.guia)+v.guia*(1.0-v.c.dentro)*pdf_tabla(e, nota.zona, casilla_cpu(d))
+}
+
+fn reparto_luz(pb: f32, pl: f32) -> f32 {
+    if pl <= 0.0 { return 1.0 }
+    let r = pb/pl
+    1.0/(1.0+r*r)
+}
+
+fn respuesta(v: VerticeCPU, escuela: Escuela, nota: Nota, d: math.Vec3, pl: f32) -> math.Vec3 {
+    if d.dot(v.g)*d.dot(v.n) <= 0.0 { return math.Vec3.ZERO }
+    let (f, pdf) = evalua_capas(v.c, v.n, v.wo, d)
+    let peso = if v.fin { 1.0f32 } else { reparto_luz(mezcla_pdf(v, escuela, nota, d, pdf), pl) }
+    f.scale(3.14159265*peso)
+}
+
+fn visible_cpu(b: Arbol, e: motor.Escena, v: VerticeCPU, d: math.Vec3, l: math.Vec3, t: f32, mut s: u32) -> math.Vec3 {
+    if motor.luminancia(l) <= 0.0 { return math.Vec3.ZERO }
+    // El extremo del segmento está medido desde p. Moverlo a lo largo
+    // del rayo evita tapar la fuente con su propia cara a ras de la luz.
+    let o = v.p.add(d.scale(EPS))
+    ilumina_muestra(b, e, o, d, 2.0, d, l, t-EPS, mut s)
+}
+
+fn densidad_sol(c: motor.Cielo) -> f32 {
+    let a = 1.0-std.f32.cos(c.radio_sol*0.017453292)
+    if a > 0.0 { 1.0/(6.283185307*a) } else { 0.0 }
+}
+
+fn densidad_lampara(f: motor.Lampara, o: math.Vec3, d: math.Vec3, t: f32) -> f32 {
+    if f.tipo == .Rectangulo || f.tipo == .Elipse {
+        let area = f.u.cross(f.v).length()*(if f.tipo == .Elipse { 0.78539816f32 } else { 1.0f32 })
+        return t*t/std.num.max(1.0e-12, area*f.direccion.normalize_or_zero().dot(d).abs())
+    }
+    if f.radio <= 0.0 { return 0.0 }
+    let q = f.posicion.sub(o).length_sq()
+    if f.tipo != .Sol && q <= f.radio*f.radio { return 1.0/12.566370614 }
+    let seno = std.f32.sin(f.radio)
+    let s2 = if f.tipo == .Sol { seno*seno } else { f.radio*f.radio/q }
+    (1.0+std.f32.sqrt(std.num.max(0.0, 1.0-s2)))/(6.283185307*s2)
+}
+
+fn luces_capas(b: Arbol, e: motor.Escena, v: VerticeCPU, escuela: Escuela, nota: Nota, cielo: bool, mut s: u32) -> math.Vec3 {
+    let l = math.Vec3.ZERO
+    if motor.luminancia(e.cielo.luz_sol) > 0.0 {
+        let ancho = 1.0-std.f32.cos(e.cielo.radio_sol*0.017453292)
+        let d = cono_luz(e.cielo.sol.normalize_or_zero(), ancho, mut s)
+        let f = respuesta(v, escuela, nota, d, densidad_sol(e.cielo))
+        l = visible_cpu(b, e, v, d, e.cielo.luz_sol.mul(f), LEJOS, mut s)
+    }
+    for lam in e.lamparas {
+        let (d, t, luz) = muestra_lampara(lam, v.p, mut s)
+        if t <= EPS || motor.luminancia(luz) <= 0.0 { continue }
+        let f = respuesta(v, escuela, nota, d, densidad_lampara(lam, v.p, d, t))
+        l = l.add(visible_cpu(b, e, v, d, luz.mul(f), t-EPS, mut s))
+    }
+    if cielo && b.tabla.len() > 0 {
+        let u = azar(mut s)
+        let w = azar(mut s)
+        let (d, pl) = toma_foto(b.tabla, e.panorama.desplazamiento, u, w)
+        if pl > 0.0 {
+            let f = respuesta(v, escuela, nota, d, pl)
+            l = l.add(visible_cpu(b, e, v, d, ambiente(e,d).mul(f).scale(1.0/pl), LEJOS, mut s))
+        }
+    }
+    l
+}
+
+fn peso_rebote(pdf: f32, pl: f32) -> f32 {
+    if pdf <= 0.0 { 1.0 } else { reparto_luz(pl, pdf) }
+}
+
+fn rebote_capas(v: VerticeCPU, escuela: Escuela, mut nota: Nota, luz: math.Vec3,
+    eleccion: f32, mut s: u32) -> (math.Vec3, math.Vec3, f32, bool) {
+    let (d, mate) = toma_capa(v.c, v.n, v.wo, eleccion, mut s)
+    let selector = mezcla_grano(s, 0xadab1234)
+    if v.guia > 0.0 && azar(mut selector) < v.guia {
+        d = sortea_cpu(escuela, nota.zona, mut selector)
+    } else if !mate && d.dot(v.n) <= 0.0 {
+        // Un reflejo GGX bajo la cara es una muestra nula. No representa
+        // el paso difuso al otro lado de una hoja.
+        return (d, math.Vec3.ZERO, 0.0, false)
+    }
+    let (f, pdf) = evalua_capas(v.c, v.n, v.wo, d)
+    let mezcla = mezcla_pdf(v, escuela, nota, d, pdf)
+    if !v.c.vidrio && escuela.parte.len() > 0 && nota.antes < 0.0 {
+        nota.antes = motor.luminancia(luz)
+        nota.celda = casilla_cpu(d)
+        nota.material = pdf
+        nota.tabla = pdf_tabla(escuela, nota.zona, nota.celda)*(1.0-v.c.dentro)
+        nota.densidad = mezcla
+    }
+    if mezcla <= 0.0 || d.dot(v.g)*d.dot(v.n) <= 0.0 { return (d, math.Vec3.ZERO, 0.0, mate) }
+    (d, f.scale(1.0/mezcla), mezcla, mate)
+}
