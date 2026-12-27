@@ -395,7 +395,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
     if (!EXACTO && !sigue(T, fuerza, reb, L)) break;
     // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va.
-    // En el modo exacto `u.x` decide antes si se sigue, y pasados dos rebotes se corta con la raíz de la fuerza: con la fuerza a
+    // En el modo exacto `u.x` decide antes si se sigue, y a partir del cuarto rebote se usa la raíz de la fuerza: con la fuerza a
     // secas, de un suelo gris solo seguía uno de cada veinte caminos, y ese pesaba por veinte. En el normal no compensa: el camino
     // suele acabar antes en la caché de luz. En metal quitaba un 5 % de error, pero en una T4 tardaba un 12 % más. En el pelo y el
     // humo tampoco: dan decenas de saltos y la raíz tarda más de lo que quita.
