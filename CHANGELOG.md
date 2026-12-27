@@ -72,6 +72,7 @@ Applications can now render a scene from C, clip the view at a near plane and re
 - With exposure at 0, the default, the light cache added noise to bounced light. Pictures are a little cleaner now, in the same time. ([#44])
 - With `estabiliza`, something that moves leaves far less of a trail in the reflections of still mirrors, polished floors and glass. ([#48])
 - In `exacto` mode with multiple importance sampling off, nearby panel and disc lights produce fewer bright specks at high sample counts. ([#50])
+- In `exacto` mode, the last bounce no longer loses energy on emissive meshes and defers Russian roulette until bounce 4. ([#53])
 
 ## [0.0.4] - 2026-12-25
 
@@ -234,6 +235,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#56]: https://github.com/BenGFly/retina/pull/56
 [#55]: https://github.com/BenGFly/retina/pull/55
 [#54]: https://github.com/BenGFly/retina/pull/54
+[#53]: https://github.com/BenGFly/retina/pull/53
 [#52]: https://github.com/BenGFly/retina/pull/52
 [#51]: https://github.com/BenGFly/retina/pull/51
 [#50]: https://github.com/BenGFly/retina/pull/50

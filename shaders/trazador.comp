@@ -404,7 +404,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
       il = coseno(u); d = B * il; difuso = true;
       if (dot(d, ng) <= 0. || il.z <= 0.) break;
       if (CON_PUNTOS) rebote_ancho(L);
-      pdf = il.z / PI; precise vec3 f = c.dif * il.z / PI;
+      pdf = il.z / PI; vec3 f = mate_exacto(c.dif, il.z);
       T *= f / pdf; o = salida_cara(g.p, ng); ori = o; continue;
     }
     float dentro = CON_DENTRO && ps > 0. ? c.pd * pt : 0., e = u.x;

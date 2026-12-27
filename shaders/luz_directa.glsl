@@ -84,6 +84,9 @@ vec3 devuelve(vec3 d, vec3 wo, vec3 o, mat3 B, Capas c, int modo, float sin_difu
   return f;
 }
 
+// `precise` en hoja aparte: conserva el redondeo exacto sin propagar NoContraction por los bucles del trazador.
+vec3 mate_exacto(vec3 dif, float c) { precise vec3 f = dif * c / PI; return f; }
+
 // Con el sorteo estratificado, si cada intervalo mide al menos un estrato,
 // todas las fuentes reciben una muestra. Para una fuente más rara se
 // conserva la segunda oportunidad de encontrarla con el rebote.
@@ -207,10 +210,8 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
       if (cl <= 1e-5 || !llega(modo, ng, B[2], d, c)) continue;
       float pl = l.prob * d2 / max(cl * .5 * dob, 1e-12); if (tabla) pl *= mas_luz(j < de_tabla ? tramo : tramo_de(a));
       float pb = 0.; vec3 f;
-      if (solo_fuente && !CON_RELIEVE_BLENDER) {
-        precise vec3 mate = c.dif * max(dot(B[2], d), 0.) / PI;
-        f = mate;
-      } else f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
+      if (solo_fuente && !CON_RELIEVE_BLENDER) f = mate_exacto(c.dif, max(dot(B[2], d), 0.));
+      else f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
       if (lum(f) <= 0.) continue;
       uint mat = l.material; vec2 uv = (1. - bc.x - bc.y) * l.t0 + bc.x * l.t1 + bc.y * l.t2;
       float cobertura = 1.;
