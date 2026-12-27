@@ -247,6 +247,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     if cuales.len() == 1 { for n in cuales[0] + 1..numero(a, 4, 0.0).to_u32() + 1 { cuales.push(n) } }
     let uno = cuales[0]
     let dos = cuales[cuales.len() - 1]
+    // La lista explícita del trazador CPU puede venir en cualquier orden.
+    // El intervalo de pose no depende del orden de escritura de los PNG.
+    if cpu {
+        for n in cuales {
+            uno = std.num.min(uno, n)
+            dos = std.num.max(dos, n)
+        }
+    }
     let carpeta = a[if con_montaje { 8 } else { 11 }].clone()
     let opcion = if con_montaje { 9u64 } else { 12u64 }
     let crudo = a.len() > opcion && a[opcion] == "crudo"
