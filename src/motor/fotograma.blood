@@ -238,7 +238,9 @@ priv fn auxiliares_nitidos(a: Ajustes, e: Escena, crudos: u64 = 0) -> bool {
     for m in e.mallas { if m.curvas { return false } }
     for m in e.materiales {
         if m.usa_alfa() || m.cristal > 0.0 || m.fino || m.llama || m.reflejo_fresnel is .Some(_) { return false }
-        if (m.metal > 0.5 && m.rugosidad < 0.1) || m.mapa_metal_rugosidad.imagen != 0 { return false }
+        if m.mapa_metal_rugosidad.imagen != 0 { return false }
+        // El patrón puede bajar la rugosidad hasta convertir el metal en espejo.
+        if m.metal > 0.5 && (m.rugosidad < 0.1 || m.patron is .Vertices || m.patron is .MetalUsado || m.patron is .Madera) { return false }
     }
     true
 }
@@ -318,6 +320,13 @@ test "auxiliares nítidos solo en escenas estenopeicas opacas sin movimiento ni 
     assert !auxiliares_nitidos(a, e)
     e.materiales[0].rugosidad = 0.5
     assert auxiliares_nitidos(a, e)
+    e.materiales[0].patron = .Vertices
+    assert !auxiliares_nitidos(a, e)
+    e.materiales[0].patron = .MetalUsado
+    assert !auxiliares_nitidos(a, e)
+    e.materiales[0].patron = .Madera
+    assert !auxiliares_nitidos(a, e)
+    e.materiales[0].patron = .Liso
     let pelo = Malla.vacia()
     pelo.curvas = true
     let _ = e.malla(pelo)
