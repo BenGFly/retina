@@ -281,7 +281,8 @@ priv fn camara_al_otro_lado(c: Camara, d: Camara) -> Camara {
         ojo: c.ojo.scale(2.0).sub(d.ojo), mira: c.mira.scale(2.0).sub(d.mira), giro: 2.0 * c.giro - d.giro
         fov: std.f32.max(2.0 * c.fov - d.fov, 0.0), lente: std.f32.max(2.0 * c.lente - d.lente, 0.0), foco: std.f32.max(2.0 * c.foco - d.foco, 0.0)
         cerca: cerca_segura(2.0 * cerca_segura(c.cerca) - cerca_segura(d.cerca))
-        desvio_x: 2.0 * c.desvio_x - d.desvio_x, desvio_y: 2.0 * c.desvio_y - d.desvio_y, ..c
+        desvio_x: desvio_seguro(2.0 * desvio_seguro(c.desvio_x) - desvio_seguro(d.desvio_x))
+        desvio_y: desvio_seguro(2.0 * desvio_seguro(c.desvio_y) - desvio_seguro(d.desvio_y)), ..c
     }
 }
 

@@ -177,6 +177,17 @@ test "el desvío de la lente se acota igual en C, en vivo y al escribir el insta
     assert pon_camara(mut c, "desvio_x", Valor { x: -0.5, y: 0.0, z: 0.0, n: 1 }) && c.desvio_x == -0.5
 }
 
+test "en un corte se extrapola el desvío que vio la gráfica" {
+    let c = Camara { ojo: math.Vec3.Y, mira: math.Vec3.X, fov: 34.0, toma: 1, desvio_x: 0.25, desvio_y: -0.75 }
+    let vecino = Camara { desvio_x: std.f32.from_bits(0x7FC00000), desvio_y: 2.0 * DESVIO_MAX, ..c }
+    let otro = Camara { toma: 2, ..c }
+    let (_, fin) = sin_corte(vecino, c, otro)
+    let (inicio, _) = sin_corte(otro, c, vecino)
+    for extremo in [inicio, fin] {
+        assert extremo.toma == c.toma && extremo.desvio_x == 0.5 && extremo.desvio_y == -DESVIO_MAX
+    }
+}
+
 test "la caja de una pieza cae donde se ve" {
     let e = escena_de_prueba()
     e.camara = Camara { ojo: math.Vec3.new(0.0, 0.0, 10.0), mira: math.Vec3.ZERO, fov: 30.0 }
