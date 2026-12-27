@@ -53,6 +53,14 @@ A film is one Blood file in `src/cortos/`: geometry, materials, animation, camer
 
 Right after `let r = motor.Render.nuevo(…)?`, write `defer r.cierra()`. It gives the GPU memory back when that block ends, also after an error. Without it nothing breaks, but the card keeps that memory until the program ends: with several renders in one program, it fills up. Closing twice, using `r` after closing it or copying it does not compile, and Blood points at the line.
 
+## A character for a game
+
+Start with [Faro](c_api/faro/README.md) for a pre-rendered walk. Give the game the PNG. The [viewer](c_api/faro/index.html) uses Canvas 2D and works offline.
+
+- Without a GPU, run `node c_api/faro/atlas.mjs --check` from the repository root. Read the JSON and check the exit code. This verifies the bundled sheet, not a new render.
+- To change the robot, edit `paints` or `pose` in [faro.c](c_api/faro/faro.c). Render the small preview first. Keep the camera and foot anchor fixed. Look at the side and back as well as the front.
+- Write the full walk under `salida/faro`, run `node c_api/faro/atlas.mjs --check salida/faro/faro.png` and play it before replacing the example. Report the file, number of frames, checks and any directions you could not verify.
+
 ## If it looks noisy
 
 Settings live in `motor.Ajustes` ([`render.blood`](src/motor/render.blood) explains each one). Try them in this order, and measure with `strip` instead of trusting your eyes:

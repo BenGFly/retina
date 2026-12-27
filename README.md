@@ -129,7 +129,7 @@ node herramientas/retina.mjs render frame=128 object=caterpillar out=a.png
 - **Several agents, one GPU.** Jobs take turns, so nobody spoils anybody's timings.
 - **MCP server included**, with the rendered picture inside the answer. No dependencies.
 
-Point your agent at [AGENTS.md](AGENTS.md) and ask for a film.
+Point your agent at [AGENTS.md](AGENTS.md) and ask for a film. For a game, try [Faro](c_api/faro/README.md), a robot with a pre-rendered walk in eight directions. You can play it offline from a single sprite sheet.
 
 ## Against Cycles
 

@@ -17,6 +17,10 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ## [Unreleased]
 
+### Added
+
+- [Faro](c_api/faro/README.md) shows how to render a walk in eight directions with the C API and play it offline from one PNG. ([#57])
+
 ## [0.0.5] - 2026-12-27
 
 Applications can now render a scene from C, clip the view at a near plane and read depth and IDs for each pixel. Moving objects leave shorter trails in reflections.
@@ -200,6 +204,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#57]: https://github.com/BenGFly/retina/pull/57
 [#56]: https://github.com/BenGFly/retina/pull/56
 [#55]: https://github.com/BenGFly/retina/pull/55
 [#54]: https://github.com/BenGFly/retina/pull/54

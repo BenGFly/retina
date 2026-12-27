@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Faro · A walk in 64 frames</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: clamp(16px, 7vh, 80px) auto;
+        padding: 0 16px;
+        max-width: 800px;
+        font:
+          15px system-ui,
+          sans-serif;
+        color: #142f3a;
+        background: #fcfbf7;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        margin-bottom: 16px;
+        border-bottom: 1px solid #e3ded1;
+        padding-bottom: 12px;
+      }
+      h1 {
+        font-size: 34px;
+        letter-spacing: -0.05em;
+        line-height: 1;
+        margin: 0;
+      }
+      header span,
+      a {
+        font-size: 13px;
+        font-weight: 600;
+        color: #21646b;
+      }
+      footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 12px;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        background: #f0ede8;
+        border: 1px solid #dedad4;
+        border-radius: 10px;
+        min-height: 40px;
+        font-weight: 600;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid #ee762e;
+        outline-offset: 3px;
+      }
+      #view {
+        display: grid;
+        grid-template-columns: minmax(0, 1.3fr) minmax(180px, 1fr);
+        align-items: center;
+        gap: 14px;
+      }
+      #stage {
+        aspect-ratio: 1.32;
+        position: relative;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        padding: 16px;
+        border-radius: 12px;
+        background-color: #eadfc9;
+        background-image:
+          linear-gradient(
+            30deg,
+            #ad885a21 12%,
+            transparent 12.5%,
+            transparent 87%,
+            #ad885a21 87.5%,
+            #ad885a21
+          ),
+          linear-gradient(
+            150deg,
+            #ad885a21 12%,
+            transparent 12.5%,
+            transparent 87%,
+            #ad885a21 87.5%,
+            #ad885a21
+          ),
+          linear-gradient(
+            30deg,
+            #ad885a21 12%,
+            transparent 12.5%,
+            transparent 87%,
+            #ad885a21 87.5%,
+            #ad885a21
+          ),
+          linear-gradient(
+            150deg,
+            #ad885a21 12%,
+            transparent 12.5%,
+            transparent 87%,
+            #ad885a21 87.5%,
+            #ad885a21
+          );
+        background-size: 60px 104px;
+        background-position:
+          0 0,
+          0 0,
+          30px 52px,
+          30px 52px;
+      }
+      #stage.alt {
+        background: #173651 radial-gradient(#8edacf24 1px, transparent 1.2px) 0 0 / 12px 12px;
+      }
+      #stage:before {
+        content: '';
+        position: absolute;
+        bottom: 8.5%;
+        width: 41%;
+        height: 13%;
+        background: radial-gradient(closest-side, #24140855, transparent);
+        border-radius: 50%;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      #hero {
+        position: absolute;
+        height: 97%;
+        width: auto;
+        bottom: 1.5%;
+      }
+      nav {
+        text-align: center;
+        display: grid;
+        gap: 10px;
+        justify-items: center;
+      }
+      #pad {
+        display: grid;
+        grid-template-columns: repeat(3, 42px);
+        gap: 4px;
+      }
+      #pad button {
+        font-size: 20px;
+        line-height: 1;
+        padding: 0;
+      }
+      #pad button.on,
+      #pad button:hover {
+        background: #fdab5e;
+        border-color: #e6954a;
+        color: #402716;
+      }
+      #pad #play {
+        background: #292723;
+        color: #fff;
+        font-size: 16px;
+      }
+      #change {
+        padding: 0 14px;
+        font-size: 13px;
+        font-weight: 500;
+        min-height: 32px;
+      }
+      #meta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px;
+        padding: 13px 0 8px;
+      }
+      #meta span {
+        font-variant-numeric: tabular-nums;
+      }
+      #track {
+        display: flex;
+        gap: 4px;
+      }
+      #track button {
+        width: 12.5%;
+        padding: 0;
+        min-width: 0;
+        background: #faf9f7;
+        border-width: 1px;
+        border-radius: 7px;
+        overflow: hidden;
+      }
+      #track button.on {
+        outline: 2px solid #e67c34;
+        outline-offset: -2px;
+        background: #ffb06726;
+      }
+      p {
+        font-size: 13px;
+        line-height: 1.5;
+        opacity: 0.82;
+        margin: 10px 0 0;
+      }
+      #label {
+        font-weight: 600;
+      }
+      @media (max-width: 480px) {
+        #view {
+          grid-template-columns: minmax(0, 1fr) 128px;
+          gap: 8px;
+        }
+        #stage {
+          aspect-ratio: 0.86;
+        }
+        #hero {
+          width: 106%;
+          height: auto;
+          bottom: 5%;
+        }
+        nav {
+          gap: 7px;
+        }
+        #pad {
+          grid-template-columns: repeat(3, 36px);
+        }
+        #change {
+          padding: 0 6px;
+        }
+        #track {
+          gap: 2px;
+        }
+        #label {
+          font-size: 13px;
+        }
+        #meta {
+          font-size: 12px;
+        }
+      }
+      @media (max-width: 324px) {
+        #view {
+          grid-template-columns: 1fr;
+        }
+        #stage {
+          aspect-ratio: 1.2;
+        }
+        #hero {
+          width: auto;
+          height: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Faro</h1>
+      <span>Retina &nbsp; / &nbsp; 8 directions · 8 frames</span>
+    </header>
+    <p id="status" role="status">Loading faro.png…</p>
+    <main id="viewer" hidden>
+      <div id="view">
+        <div id="stage"><canvas id="hero" width="192" height="192" aria-label="Faro walking"></canvas></div>
+        <nav aria-label="Playback controls">
+          <span id="label">Choose a direction</span>
+          <div id="pad"></div>
+          <button id="change" type="button">Switch backdrop</button>
+        </nav>
+      </div>
+      <div id="meta"><strong id="line"></strong><span id="frame"></span></div>
+      <div id="track"></div>
+      <p>Pick a frame to pause the walk. The browser adds the shadow under Faro’s feet.</p>
+      <footer>
+        <a href="faro.png" download>Save sprite sheet (PNG)</a>
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const sheet = new Image(),
+        cell = 192,
+        names = ['Down', 'Down left', 'Left', 'Up left', 'Up', 'Up right', 'Right', 'Down right'];
+      const prev = [],
+        keys = [];
+      let animation;
+      let dir = 7,
+        f = 0,
+        live = !matchMedia('(prefers-reduced-motion: reduce)').matches,
+        stamp = 0;
+      function draw(dest, i) {
+        const c = dest.getContext('2d');
+        c.clearRect(0, 0, cell, cell);
+        c.drawImage(sheet, i * cell, dir * cell, cell, cell, 0, 0, cell, cell);
+      }
+      function showFrame() {
+        draw($('hero'), f);
+        $('frame').textContent = 'Frame ' + (f + 1) + ' of 8';
+        prev.forEach((v, i) => {
+          v.classList.toggle('on', i === f);
+          v.setAttribute('aria-pressed', String(i === f));
+        });
+      }
+      function row(d) {
+        dir = d;
+        $('line').textContent = 'Row ' + (dir + 1) + ' · ' + names[dir];
+        keys.forEach((v, i) => {
+          v.classList.toggle('on', i === dir);
+          v.setAttribute('aria-pressed', String(i === dir));
+        });
+        prev.forEach((v, i) => draw(v.firstChild, i));
+        showFrame();
+      }
+      function play(go) {
+        live = go;
+        $('play').textContent = live ? 'Ⅱ' : '▶';
+        $('play').setAttribute('aria-label', live ? 'Pause' : 'Play');
+        $('play').title = live ? 'Pause' : 'Play';
+        stamp = performance.now();
+        cancelAnimationFrame(animation);
+        if (live) animation = requestAnimationFrame(animate);
+      }
+      function animate(t) {
+        const steps = Math.floor((t - stamp) / 100);
+        if (steps > 0) {
+          f = (f + steps) % 8;
+          stamp += steps * 100;
+          showFrame();
+        }
+        animation = requestAnimationFrame(animate);
+      }
+      sheet.onerror = () => {
+        $('status').textContent = 'Keep the 1536 × 1536 faro.png next to index.html and reopen this page.';
+      };
+      sheet.onload = () => {
+        if (sheet.naturalWidth !== 8 * cell || sheet.naturalHeight !== 8 * cell) {
+          sheet.onerror();
+          return;
+        }
+        $('status').hidden = true;
+        $('viewer').hidden = false;
+        for (const [d, arrow] of [
+          [3, '↖'],
+          [4, '↑'],
+          [5, '↗'],
+          [2, '←'],
+          [-1, ''],
+          [6, '→'],
+          [1, '↙'],
+          [0, '↓'],
+          [7, '↘'],
+        ]) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          if (d === -1) {
+            b.id = 'play';
+            b.onclick = () => play(!live);
+          } else {
+            b.textContent = arrow;
+            b.setAttribute('aria-label', names[d]);
+            b.title = names[d];
+            b.onclick = () => row(d);
+            keys[d] = b;
+          }
+          $('pad').appendChild(b);
+        }
+        for (let i = 0; i < 8; i++) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.setAttribute('aria-label', 'View frame ' + (i + 1));
+          const c = document.createElement('canvas');
+          c.width = c.height = cell;
+          b.appendChild(c);
+          b.onclick = () => {
+            play(false);
+            f = i;
+            showFrame();
+          };
+          $('track').appendChild(b);
+          prev.push(b);
+        }
+        $('change').onclick = () => $('stage').classList.toggle('alt');
+        play(live);
+        row(dir);
+      };
+      sheet.src = './faro.png';
+    </script>
+  </body>
+</html>
