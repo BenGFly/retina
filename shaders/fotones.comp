@@ -140,7 +140,7 @@ void deposita(rayQueryEXT q, vec3 flujo, vec3 wi, uint profundidad) {
 Destino elige_cristal(out vec3 p, out vec3 n, out float peso) {
   Destino z;
   float suma = 0., elegido = 1.;
-  vec3 foco = T_.cam + T_.cam_z * T_.foco;
+  vec3 foco = T_.cam + (T_.cam_z + T_.cam_x * T_.desvio.x + T_.cam_y * T_.desvio.y) * T_.foco;
   float ancho = max(2. * T_.tan_fov * T_.foco, 1.e-6);
   bool sol = lum(T_.sol_color) > 0. && T_.sol_cos_cristal < 1.;
   for (int j = 0; j < 4; j++) {

@@ -125,9 +125,9 @@ priv fn escribe_postura(r: Render, e: Escena, lado: u64) needs { std.Unsafe } {
     z.vec3(c.ojo)
     z.f32(std.f32.tan(c.fov * 0.5 * 0.017453292))
     z.vec3(x)
-    z.f32(0.0)
+    z.f32(desvio_seguro(c.desvio_x))
     z.vec3(y)
-    z.f32(0.0)
+    z.f32(desvio_seguro(c.desvio_y))
     z.vec3(frente)
     z.f32(cerca_segura(c.cerca))
     let zo = motor.nativo.Zona { base: base + CAMARAS + lado * no * 64, uso: 0, tam: no * 64 }

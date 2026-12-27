@@ -5,7 +5,7 @@ priv fn base_prueba_crudo() -> Claves {
 }
 
 priv fn ejemplo_crudo(a: Ajustes, n: u32, pasos: bool, formato: FormatoCrudo) -> Vec<u8> {
-    let c = Camara { ojo: math.Vec3.Y, mira: math.Vec3.X, toma: 9, fov: 34.0, lente: 0.1, foco: 2.0 }
+    let c = Camara { ojo: math.Vec3.Y, mira: math.Vec3.X, toma: 9, fov: 34.0, lente: 0.1, foco: 2.0, cerca: 0.25, desvio_x: -0.3, desvio_y: 0.125 }
     let v = Revelado { exposicion: -0.5, fundido: 0.9, tinte: math.Vec3.new(0.7, 0.8, 0.9) }
     let f = FichaCrudo { fija: clave_para(base_prueba_crudo(), a, n, pasos).valor, dinamica: 23, pasos, vivos: pasos, vecinas: 46, camara: c, revelado: v }
     let d: Vec<u8> = Vec.filled(CAB_CRUDO + bytes_crudo(a, pasos), 0)
@@ -26,9 +26,23 @@ test "crudo directo y Zstd conservan planos, pasos, cámara y revelado" {
             assert b.datos.len() == tam + b.desde && b.datos[b.desde] == 77 && b.datos[b.desde + tam - 1] == 91
             assert b.ficha.pasos == pasos && b.ficha.dinamica == 23 && b.ficha.vecinas == 46
             assert b.ficha.camara.toma == 9 && b.ficha.camara.lente == 0.1 && b.ficha.camara.foco == 2.0
+            assert b.ficha.camara.cerca == 0.25 && b.ficha.camara.desvio_x == -0.3 && b.ficha.camara.desvio_y == 0.125
             assert b.ficha.revelado.exposicion == -0.5 && b.ficha.revelado.fundido == 0.9 && b.ficha.revelado.tinte.y == 0.8
         }
     }
+}
+
+test "el crudo guarda la misma óptica que recibe la gráfica al asignar campos directamente" {
+    let a = Ajustes { ancho: 2, alto: 2 }
+    let claves = base_prueba_crudo()
+    let d = ejemplo_crudo(a, 0, false, .Directo)
+    let (f, _) = lee_ficha(d.view_of(), a, 0, claves, false)?
+    f.camara.cerca = std.f32.from_bits(0x7F800000)
+    f.camara.desvio_x = std.f32.from_bits(0x7FC00000)
+    f.camara.desvio_y = -1001.0
+    cabecera_crudo(mut d, a, 0, f, false)
+    let (leido, _) = lee_ficha(d.view_of(), a, 0, claves, false)?
+    assert leido.camara.cerca == 0.0 && leido.camara.desvio_x == 0.0 && leido.camara.desvio_y == -DESVIO_MAX
 }
 
 priv fn rechaza_ficha(d: [u8], a: Ajustes, n: u32, pasos: bool, busca: str) -> bool {
@@ -50,7 +64,7 @@ test "crudo rechaza cortes, tamaño, n, clave, guía ausente, corrupción y vers
     d[CAB_CRUDO] = 77
     d[92] += 1
     assert rechaza_ficha(d.view_of(), a, 7, false, "dañado")
-    d[4] = 2
+    d[4] = 1
     assert rechaza_ficha(d.view_of(), a, 7, false, "versión")
     let z = ejemplo_crudo(a, 7, true, .Zstd)
     assert rechaza_ficha(z.view_of()[0..z.len() - 1], a, 7, true, "cortado")

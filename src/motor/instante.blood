@@ -268,6 +268,7 @@ priv fn optica_igual(a: Camara, b: Camara) -> bool {
     a.ojo.x == b.ojo.x && a.ojo.y == b.ojo.y && a.ojo.z == b.ojo.z
         && a.mira.x == b.mira.x && a.mira.y == b.mira.y && a.mira.z == b.mira.z
         && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco
+        && desvio_seguro(a.desvio_x) == desvio_seguro(b.desvio_x) && desvio_seguro(a.desvio_y) == desvio_seguro(b.desvio_y)
 }
 
 priv fn camara_igual(a: Camara, b: Camara) -> bool {
@@ -279,7 +280,9 @@ priv fn camara_al_otro_lado(c: Camara, d: Camara) -> Camara {
     Camara {
         ojo: c.ojo.scale(2.0).sub(d.ojo), mira: c.mira.scale(2.0).sub(d.mira), giro: 2.0 * c.giro - d.giro
         fov: std.f32.max(2.0 * c.fov - d.fov, 0.0), lente: std.f32.max(2.0 * c.lente - d.lente, 0.0), foco: std.f32.max(2.0 * c.foco - d.foco, 0.0)
-        cerca: cerca_segura(2.0 * cerca_segura(c.cerca) - cerca_segura(d.cerca)), ..c
+        cerca: cerca_segura(2.0 * cerca_segura(c.cerca) - cerca_segura(d.cerca))
+        desvio_x: desvio_seguro(2.0 * desvio_seguro(c.desvio_x) - desvio_seguro(d.desvio_x))
+        desvio_y: desvio_seguro(2.0 * desvio_seguro(c.desvio_y) - desvio_seguro(d.desvio_y)), ..c
     }
 }
 
@@ -303,6 +306,8 @@ priv fn escribe_cam_mov(mut z: motor.nativo.Zona, c0: Camara, c1: Camara) needs 
     z.f32(if c1.foco > 0.0 { c1.foco } else { c1.mira.distance(c1.ojo) })
     z.f32(cerca_segura(c0.cerca))
     z.f32(cerca_segura(c1.cerca))
+    z.f32(desvio_seguro(c0.desvio_x)); z.f32(desvio_seguro(c0.desvio_y))
+    z.f32(desvio_seguro(c1.desvio_x)); z.f32(desvio_seguro(c1.desvio_y))
     assert z.uso == ini + TAM_CAM_MOV
 }
 
@@ -496,6 +501,9 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     z.u64(dir_cam_mov)
     z.f32(cerca_segura(c.cerca))
     z.u32(partes - 1)
+    z.f32(desvio_seguro(c.desvio_x))
+    z.f32(desvio_seguro(c.desvio_y))
+    z.u64(0)
     assert z.uso == TAM_TOMA
     if r.a.causticas > 0 {
         let desde = inicio_cristales(r.r.cam_mov)

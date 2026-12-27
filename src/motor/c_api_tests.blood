@@ -66,6 +66,11 @@ test "c api: a scene goes in with ids in order and bad arguments stay out" {
     assert c_set_near(h, 1.0e6) == C_OK
     assert c_set_near(h, 1.1e6) == C_BAD_ARGUMENT
     assert c_set_near(h, 0.0) == C_OK
+    assert c_set_lens_shift(h, 0.5, -0.25) == C_OK
+    assert c_set_lens_shift(h, 1000.0, -1000.0) == C_OK
+    assert c_set_lens_shift(h, 1001.0, 0.0) == C_BAD_ARGUMENT
+    assert c_set_lens_shift(h, 0.0, -1001.0) == C_BAD_ARGUMENT
+    assert c_set_lens_shift(h, 0.0, 0.0) == C_OK
     assert c_set_sun(h, [0.0f32, 0.0, 0.0], [1.0f32, 1.0, 1.0], 0.5) == C_BAD_ARGUMENT
     assert c_set_sun(h, [0.0f32, 2.0, 0.0], [1.0f32, 1.0, 1.0], 0.5) == C_OK
     assert c_configure(h, 0, 10, 1, 1, 4, 0) == C_BAD_ARGUMENT
@@ -223,6 +228,8 @@ test "c api: numbers that are not finite, or enormous, stay out" {
         assert c_set_camera(h, v, v, 0.0, 40.0, x, 0.0) == C_BAD_ARGUMENT
         assert c_set_camera(h, v, v, 0.0, 40.0, 0.0, x) == C_BAD_ARGUMENT
         assert c_set_near(h, x) == C_BAD_ARGUMENT
+        assert c_set_lens_shift(h, x, 0.0) == C_BAD_ARGUMENT
+        assert c_set_lens_shift(h, 0.0, x) == C_BAD_ARGUMENT
         assert c_set_sun(h, v, v, x) == C_BAD_ARGUMENT
         let mala = p.clone()
         mala[4] = x

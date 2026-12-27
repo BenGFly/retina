@@ -58,6 +58,7 @@ struct CamMov {
   vec4 q1;
   float tan_fov0, tan_fov1, foco0, foco1;
   float cerca0, cerca1;
+  vec2 desvio0, desvio1;
 };
 
 layout(buffer_reference, scalar) readonly buffer Verts { Vert d[]; };
@@ -92,6 +93,7 @@ layout(buffer_reference, scalar) readonly buffer Toma {
   uint64_t humos; uint n_humos; vec3 bruma; float bruma_densidad; uint rebotes_humo;
   uint64_t faroles; uint n_faroles; float sol_cos_cristal; uint cristal; uint reparto; float blanco, fallo;
   uint64_t cam_mov; float cerca; uint tandas_mas;   // cerca: la cámara no ve lo que queda antes, medido sobre su eje; tandas_mas: cuántas tandas lleva cada instante, sin contar la primera (losas.blood)
+  vec2 desvio; vec2 _fin;   // desvio: desplazamiento de la lente, en tangentes (Camara.desvio_x y desvio_y)
 };
 // Por dónde empieza lo que ve la cámara en un rayo suyo: `d` es su dirección, de largo 1, y `eje` hacia donde mira la cámara. El plano
 // cercano va medido sobre el eje, y todos los rayos de la cámara (trazador, movimiento, cristal, faroles) cortan aquí, por el mismo

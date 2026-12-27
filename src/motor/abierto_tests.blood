@@ -122,6 +122,26 @@ test "las semillas pequeñas dan los números de siempre y las grandes no se cae
     }
 }
 
+test "mira y la ficha del GLB cuentan el desvío que recibe la gráfica" {
+    let e = Escena.nueva()
+    e.camara.cerca = std.f32.from_bits(0x7F800000)
+    e.camara.desvio_x = std.f32.from_bits(0x7FC00000)
+    e.camara.desvio_y = -2.0 * DESVIO_MAX
+    let bytes = std.bytes.of_str("{}")
+    let respuesta = std.json.Doc.parse(mira(e, std.json.Cursor.new(bytes.view_of()))?)?
+    let .Some(c) = respuesta.root().get("camara") else { assert false; return }
+    let .Some(plano) = c.get("cerca") else { assert false; return }
+    let .Some(x) = c.get("desvio_x") else { assert false; return }
+    let .Some(y) = c.get("desvio_y") else { assert false; return }
+    assert (plano.as_f64() ?? -1.0) == 0.0 && (x.as_f64() ?? -1.0) == 0.0 && (y.as_f64() ?? 0.0).to_f32() == -DESVIO_MAX
+    let w = std.json.Writer.new()
+    lente_glb(mut w, e.camara, AjustesGlb {})
+    let glb = std.json.Doc.parse(w.finish())?
+    let .Some(dx) = glb.root().get("lensShiftX") else { assert false; return }
+    let .Some(dy) = glb.root().get("lensShiftY") else { assert false; return }
+    assert (dx.as_f64() ?? -1.0) == 0.0 && (dy.as_f64() ?? 0.0).to_f32() == -DESVIO_MAX
+}
+
 test "una orden no admite cifras que no caben" {
     let lee = "{\"n\":5000000000,\"muestras\":4294967295,\"instantes\":4294967297}"
     let bytes = std.bytes.of_str(lee)
@@ -144,6 +164,30 @@ test "el plano cercano se acota igual en C, en vivo y al escribir el instante" {
     assert pon_camara(mut c, "cerca", Valor { x: 3.0, y: 0.0, z: 0.0, n: 1 }) && c.cerca == 3.0
 }
 
+test "el desvío de la lente se acota igual en C, en vivo y al escribir el instante" {
+    let nada = std.f32.from_bits(0x7FC00000)
+    let sin_fin = std.f32.from_bits(0x7F800000)
+    assert desvio_valido(0.0) && desvio_valido(-2.5) && desvio_valido(DESVIO_MAX) && desvio_valido(-DESVIO_MAX)
+    assert !desvio_valido(1001.0) && !desvio_valido(-1001.0) && !desvio_valido(nada) && !desvio_valido(sin_fin)
+    assert desvio_seguro(-2.5) == -2.5 && desvio_seguro(1.0e9) == DESVIO_MAX && desvio_seguro(-1.0e9) == -DESVIO_MAX
+    assert desvio_seguro(nada) == 0.0 && desvio_seguro(sin_fin) == 0.0
+    let c = Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.Z }
+    assert !pon_camara(mut c, "desvio_x", Valor { x: 2000.0, y: 0.0, z: 0.0, n: 1 }) && !pon_camara(mut c, "desvio_y", Valor { x: nada, y: 0.0, z: 0.0, n: 1 })
+    assert c.desvio_x == 0.0 && c.desvio_y == 0.0
+    assert pon_camara(mut c, "desvio_x", Valor { x: -0.5, y: 0.0, z: 0.0, n: 1 }) && c.desvio_x == -0.5
+}
+
+test "en un corte se extrapola el desvío que vio la gráfica" {
+    let c = Camara { ojo: math.Vec3.Y, mira: math.Vec3.X, fov: 34.0, toma: 1, desvio_x: 0.25, desvio_y: -0.75 }
+    let vecino = Camara { desvio_x: std.f32.from_bits(0x7FC00000), desvio_y: 2.0 * DESVIO_MAX, ..c }
+    let otro = Camara { toma: 2, ..c }
+    let (_, fin) = sin_corte(vecino, c, otro)
+    let (inicio, _) = sin_corte(otro, c, vecino)
+    for extremo in [inicio, fin] {
+        assert extremo.toma == c.toma && extremo.desvio_x == 0.5 && extremo.desvio_y == -DESVIO_MAX
+    }
+}
+
 test "la caja de una pieza cae donde se ve" {
     let e = escena_de_prueba()
     e.camara = Camara { ojo: math.Vec3.new(0.0, 0.0, 10.0), mira: math.Vec3.ZERO, fov: 30.0 }
@@ -152,6 +196,13 @@ test "la caja de una pieza cae donde se ve" {
     assert z.x0 >= 188 && z.x0 <= 202
     assert z.x1 >= 345 && z.x1 <= 365
     assert z.y0 >= 115 && z.y0 <= 128
+    // una décima de tangente son esos mismos 75 píxeles: el encuadre va a la derecha y arriba, y la bola a la izquierda y abajo
+    e.camara.desvio_x = 0.1
+    e.camara.desvio_y = 0.1
+    let d = match caja_de(e, [0], 400, 400) { .Some(c) => c, .None => Caja { x0: 0, y0: 0, x1: 0, y1: 0 } }
+    assert d.x0 >= 113 && d.x0 <= 128
+    assert d.x1 >= 270 && d.x1 <= 291
+    assert d.y0 >= 190 && d.y0 <= 203
     e.camara.mira = math.Vec3.new(0.0, 0.0, 20.0)
     assert caja_de(e, [0], 400, 400) is .None
 }

@@ -402,7 +402,7 @@ bool ve_cristal(uvec2 px) {
   for (int i = 0; i < 3; i++) {
     vec2 u = fract(vec2(.5) + float(3u * T_.trozo + uint(i)) * vec2(.7548777, .5698403)); float g = 2. * PI * u.x;
     vec2 f = vec2(px) + .5 + (i == 0 ? vec2(0.) : (i == 1 ? 2. : -2.) * vec2(cos(g), sin(g)));
-    vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov;
+    vec2 s = (2. * f / vec2(T_.res) - 1.) * vec2(float(T_.res.x) / float(T_.res.y), -1.) * T_.tan_fov + T_.desvio;
     float a = 2. * PI * u.y, r = sqrt(u.x) * T_.lente; vec3 w = r * (cos(a) * T_.cam_x + sin(a) * T_.cam_y), d = (T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z) * T_.foco - w;
     float t0; d = normalize(d); if (!sale_del_plano(T_.cerca, d, T_.cam_z, t0)) continue;
     rayQueryEXT q; rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT, MASCARA_CAMARA, T_.cam + w, t0, d, t0 + LEJOS_CAMARA); while (rayQueryProceedEXT(q)) {}
@@ -438,7 +438,7 @@ float blanco_guia() { return .18 / max(log2(.18 / T_.blanco), 1e-4); }
 // Normal exacta del centro del píxel para escenas estenopeicas opacas sin movimiento ni pelo:
 // se mezcla con la media para conservar la cobertura de las dos caras en los bordes.
 vec3 normal_centro(uvec2 px, vec2 forma) {
-  vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma;
+  vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma + T_.desvio;
   vec3 dir = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
   float t0; if (!sale_del_plano(T_.cerca, dir, T_.cam_z, t0)) return vec3(0.);
   rayQueryEXT q;
@@ -513,14 +513,14 @@ void main() {
   bool lente_movil = false;
   if (CON_FAROLES && CON_MOV_CAM && T_.cam_mov != 0ul) {
     CamMov cm = CamMovB(T_.cam_mov).d;
-    lente_movil = cm.ojo0 != cm.ojo1 || cm.q0 != cm.q1 || cm.lente0 != cm.lente1 || cm.foco0 != cm.foco1 || cm.tan_fov0 != cm.tan_fov1;
+    lente_movil = cm.ojo0 != cm.ojo1 || cm.q0 != cm.q1 || cm.lente0 != cm.lente1 || cm.foco0 != cm.foco1 || cm.tan_fov0 != cm.tan_fov1 || cm.desvio0 != cm.desvio1;
     // El filtro estándar no llega a tres píxeles. Un filtro personalizado puede cubrir más.
     if (lente_movil && !CON_FILTRO_PIXEL) {
       vec2 uv = (2. * vec2(px) + 1. - vec2(T_.res)) / float(T_.res.y);
       n_f = faroles_en_movimiento(vec2(uv.x, -uv.y), cm, cuales, resto);
     }
   }
-  if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
+  if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma + T_.desvio, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
   for (uint j = 0u; j < cuantas; j++) {
     uint m = m0 + j;
     // las de más van detrás de las de todos los instantes: así ninguna repite números
@@ -529,7 +529,7 @@ void main() {
     vec2 f = vec2(px) + .5;
     if (CON_FILTRO_PIXEL) f += vec2(en_pixel(u.x), en_pixel(u.y));
     else { float r = .42 * sqrt(-2. * log(1. - u.x)); f += r * vec2(cos(2. * PI * u.y), sin(2. * PI * u.y)); }
-    vec2 s = (2. * f / vec2(T_.res) - 1.) * forma;
+    vec2 s = (2. * f / vec2(T_.res) - 1.) * forma + T_.desvio;
     vec3 d = T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z, o = T_.cam;
     if (T_.lente > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * T_.lente; vec3 w = q * (cos(a) * T_.cam_x + sin(a) * T_.cam_y); o += w; d = d * T_.foco - w; }
     vec3 dir = normalize(d), eje = T_.cam_z; float cerca = T_.cerca;
@@ -542,7 +542,7 @@ void main() {
       float tf = mix(cm.tan_fov0, cm.tan_fov1, t_ray);
       float len = mix(cm.lente0, cm.lente1, t_ray);
       float foc = mix(cm.foco0, cm.foco1, t_ray);
-      s = (2. * f / vec2(T_.res) - 1.) * forma * (tf / T_.tan_fov);
+      s = (2. * f / vec2(T_.res) - 1.) * forma * (tf / T_.tan_fov) + mix(cm.desvio0, cm.desvio1, t_ray);
       vec3 dm = cx * s.x + cy * s.y + cz; o = mix(cm.ojo0, cm.ojo1, t_ray);
       if (len > 0.) { float a = 2. * PI * l.y, q = sqrt(l.x) * len; vec3 w = q * (cos(a) * cx + sin(a) * cy); o += w; dm = dm * foc - w; }
       dir = normalize(dm); eje = cz;

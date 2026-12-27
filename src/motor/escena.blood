@@ -250,6 +250,12 @@ pub struct Camara {
     /// pared, la deja mirar a través. Solo corta lo que ve la cámara; la luz, las sombras y los reflejos siguen contando con todo.
     /// Vale de 0 a `CERCA_MAX`; más allá ya no se ve nada.
     pub cerca: f32 = 0.0
+    /// Desplazamiento de la lente, como en una cámara de arquitectura: mueve el encuadre a la derecha (x) o hacia arriba (y)
+    /// sin girar la cámara, y las verticales siguen rectas. Va en tangentes: con 1, el centro de la imagen mira 45° a un lado.
+    /// El `shift_x` de Blender, con el sensor en «Auto», es `desvio_x / (2 · tan(fov / 2) · max(ancho / alto, 1))`, y lo mismo
+    /// `shift_y`.
+    pub desvio_x: f32 = 0.0
+    pub desvio_y: f32 = 0.0
     /// Número de plano. Al cambiarlo, el estabilizador no mezcla lo de antes y lo de después del corte.
     pub toma: u32 = 0
 }
@@ -264,6 +270,18 @@ pub fn cerca_valida(cerca: f32) -> bool { std.f32.is_finite(cerca) && cerca >= 0
 pub fn cerca_segura(cerca: f32) -> f32 {
     if !std.f32.is_finite(cerca) || cerca <= 0.0 { return 0.0 }
     std.f32.min(cerca, CERCA_MAX)
+}
+
+/// El desvío de la lente más grande que se admite, a un lado o al otro. Va en tangentes: 1000 es mirar a menos de 0,06° del plano de la película.
+pub const DESVIO_MAX: f32 = 1000.0
+
+/// Si `d` sirve de desvío de la lente. Lo preguntan la biblioteca de C y la sesión en vivo antes de aceptarlo.
+pub fn desvio_valido(d: f32) -> bool { std.f32.is_finite(d) && std.f32.abs(d) <= DESVIO_MAX }
+
+/// El desvío que llega a la gráfica: quien escribe el campo a mano no pasa por `desvio_valido`.
+pub fn desvio_seguro(d: f32) -> f32 {
+    if !std.f32.is_finite(d) { return 0.0 }
+    std.f32.max(-DESVIO_MAX, std.f32.min(d, DESVIO_MAX))
 }
 
 @derive(Copy)
