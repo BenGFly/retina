@@ -244,6 +244,12 @@ test "un tramo del obturador no va de un plano a otro" {
     let dos = Camara { ojo: math.Vec3.new(8.0, 0.0, 4.0), mira: math.Vec3.ZERO, toma: 2 }
     let (d0, d1) = sin_corte(uno, Camara { ojo: math.Vec3.new(7.5, 0.0, 4.0), ..dos }, dos)
     assert d0.toma == 2 && d0.ojo.x == 7.0 && d1.ojo.x == 8.0
+    // El plano cercano sigue avanzando hasta el corte, en los dos sentidos.
+    let medio = Camara { cerca: 3.0, ..uno }
+    let (_, fin) = sin_corte(Camara { cerca: 2.0, ..uno }, medio, dos)
+    assert fin.cerca == 4.0
+    let (inicio, _) = sin_corte(dos, medio, Camara { cerca: 4.0, ..uno })
+    assert inicio.cerca == 2.0
     // Y una cámara quieta sigue sin moverse
     let (q0, q1) = sin_corte(uno, uno, dos)
     assert camara_igual(q0, uno) && camara_igual(q1, uno)

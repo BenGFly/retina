@@ -20,19 +20,21 @@ float llega(vec3 o, vec3 d, float t0, float t) {
     rayQueryConfirmIntersectionEXT(q);
   }
   if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) return 0.;
+  if (t0 > 0.) { o += d * t0; t -= t0; }
   if (CON_CAJAS && v > 0.) v *= cruza_humo(o, d, t);
   return v * exp(-T_.bruma_densidad * t);
 }
 
-// Punto de la lente por el que lo que está en `q` (ejes de la cámara) llega al punto enfocado `p`.
-vec2 por_la_lente(vec2 p, vec3 q) { return p + (p - q.xy) * (T_.foco / (q.z - T_.foco)); }
-vec3 en_camara(vec3 p) { p -= T_.cam; return vec3(dot(p, T_.cam_x), dot(p, T_.cam_y), dot(p, T_.cam_z)); }
+// Cámara con la que se tomó esta muestra. La lente puede cambiar dentro del instante.
+struct Optica { vec3 ojo, x, y, z; float radio, foco; };
+Optica optica_central() { return Optica(T_.cam, T_.cam_x, T_.cam_y, T_.cam_z, T_.lente, T_.foco); }
+vec3 en_camara(vec3 p, Optica c) { p -= c.ojo; return vec3(dot(p, c.x), dot(p, c.y), dot(p, c.z)); }
 
 // Silueta de la luz vista desde el punto enfocado `p`, sobre el plano paralelo a la lente que pasa por su centro:
 // una elipse alargada hacia fuera. Proyección exacta de una esfera.
 struct Silueta { vec2 centro, eje; float corto, largo; };
-Silueta silueta(FarolG f, vec2 p, vec3 q) {
-  Silueta s; vec2 a = q.xy - p; float h = q.z - T_.foco, D = h * h - f.r * f.r, l = length(a);
+Silueta silueta(FarolG f, vec2 p, vec3 q, float foco) {
+  Silueta s; vec2 a = q.xy - p; float h = q.z - foco, D = h * h - f.r * f.r, l = length(a);
   s.centro = q.xy + a * (f.r * f.r / D); s.eje = l > 1e-6 * h ? a / l : vec2(1., 0.);
   s.corto = f.r * h / sqrt(D); s.largo = s.corto * sqrt(1. + l * l / D); return s;
 }
@@ -42,21 +44,45 @@ Silueta silueta(FarolG f, vec2 p, vec3 q) {
 uint faroles_del_pixel(vec2 s, float ancho, out uint cuales[MAX_FAROLES_PIXEL], out uint resto) {
   uint n = 0u; vec2 p = s * T_.foco;
   for (resto = 0u; resto < T_.n_faroles && n < MAX_FAROLES_PIXEL; resto++) {
-    FarolG f = Faroles(T_.faroles).d[resto]; vec3 q = en_camara(f.p); float k = T_.foco / (q.z - T_.foco); Silueta e = silueta(f, p, q);
+    FarolG f = Faroles(T_.faroles).d[resto]; vec3 q = en_camara(f.p, optica_central()); float k = T_.foco / (q.z - T_.foco); Silueta e = silueta(f, p, q, T_.foco);
     float holgura = 1.01 * e.largo * k + 3. * ancho * T_.foco * (1. + k);
-    if (length(por_la_lente(p, vec3(e.centro, q.z))) < T_.lente + holgura) cuales[n++] = resto;
+    if (length(p + (p - e.centro) * k) < T_.lente + holgura) cuales[n++] = resto;
   }
   return n;
 }
 
-vec3 luz_de_farol(FarolG f, vec2 s, vec2 u) {
-  vec2 p = s * T_.foco; vec3 q = en_camara(f.p); float k = T_.foco / (q.z - T_.foco), a = 2. * PI * u.y; Silueta e = silueta(f, p, q);
-  vec2 w = sqrt(u.x) * vec2(e.largo * cos(a), e.corto * sin(a)); q.xy = e.centro + w.x * e.eje + w.y * vec2(-e.eje.y, e.eje.x);
-  vec2 l = por_la_lente(p, q); if (dot(l, l) >= T_.lente * T_.lente) return vec3(0.);
-  vec3 o = T_.cam + T_.cam_x * l.x + T_.cam_y * l.y, d = normalize(T_.cam + T_.cam_x * q.x + T_.cam_y * q.y + T_.cam_z * q.z - o);
-  // hasta la superficie de la esfera, no hasta su centro: lo que haya justo delante también tapa
-  vec3 c = f.p - o; float t = dot(c, d); vec3 h = c - d * t; t -= sqrt(max(0., f.r * f.r - dot(h, h)));
-  // el plano cercano quita de la vista la luz que queda delante de él, y lo que la tapaba desde ahí
-  float t0; if (!sale_del_plano(T_.cerca, d, T_.cam_z, t0) || t <= t0) return vec3(0.);
-  return f.luz * (k * k * e.corto * e.largo / (T_.lente * T_.lente)) * llega(o, d, t0, t);
+vec3 luz_de_farol(FarolG f, vec2 s, vec2 u, Optica cam, float cerca, bool movil) {
+  vec3 q = en_camara(f.p, cam), o, d;
+  float separacion = q.z - cam.foco, peso = 1.;
+  // Con la cámara fija ya lo ha comprobado escribe_faroles.
+  bool inversa = !movil || (cam.radio > 0. && cam.foco > 0. && separacion > f.r && f.r * cam.foco <= .5 * cam.radio * separacion);
+  if (inversa) {
+    vec2 p = s * cam.foco; float k = cam.foco / separacion, a = 2. * PI * u.y; Silueta e = silueta(f, p, q, cam.foco);
+    vec2 w = sqrt(u.x) * vec2(e.largo * cos(a), e.corto * sin(a)); q.xy = e.centro + w.x * e.eje + w.y * vec2(-e.eje.y, e.eje.x);
+    vec2 l = p + (p - q.xy) * k;
+    if (dot(l, l) >= cam.radio * cam.radio) return vec3(0.);
+    o = cam.ojo + cam.x * l.x + cam.y * l.y;
+    d = normalize(cam.ojo + cam.x * q.x + cam.y * q.y + cam.z * q.z - o);
+    peso = k * k * e.corto * e.largo / (cam.radio * cam.radio);
+  } else {
+    // Si durante el instante se cierra la lente o el foco alcanza la luz, se muestrea la lente directamente.
+    o = cam.ojo; d = cam.x * s.x + cam.y * s.y + cam.z;
+    if (cam.radio > 0.) {
+      float a = 2. * PI * u.y;
+      vec3 w = sqrt(u.x) * cam.radio * (cos(a) * cam.x + sin(a) * cam.y);
+      o += w; d = d * cam.foco - w;
+    }
+    d = normalize(d);
+  }
+  vec3 c = f.p - o; float medio = dot(c, d); vec3 h = c - d * medio; float r2 = f.r * f.r - dot(h, h);
+  if (!inversa && r2 < 0.) return vec3(0.);
+  float mitad = sqrt(max(0., r2)), t = medio - mitad, t0 = 0.;
+  if (cerca > 0.) {
+    if (!sale_del_plano(cerca, d, cam.z, t0)) return vec3(0.);
+    // Si el plano corta la esfera, aún se ve la cara de salida.
+    if (t <= t0) t = medio + mitad;
+    if (t > t0 + LEJOS_CAMARA) return vec3(0.);
+  }
+  if (!(t > t0)) return vec3(0.);
+  return f.luz * peso * llega(o, d, t0, t);
 }

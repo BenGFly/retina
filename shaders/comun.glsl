@@ -97,7 +97,18 @@ layout(buffer_reference, scalar) readonly buffer Toma {
 // cercano va medido sobre el eje, y todos los rayos de la cámara (trazador, movimiento, cristal, faroles) cortan aquí, por el mismo
 // sitio: desde `t0` ven LEJOS_CAMARA más. Falso si el plano queda más allá de lo que alcanza un rayo: entonces no se ve nada.
 const float LEJOS_CAMARA = 1e6;
-bool sale_del_plano(float cerca, vec3 d, vec3 eje, out float t0) { t0 = cerca / max(dot(d, eje), 1e-4); return t0 < LEJOS_CAMARA; }
+bool sale_del_plano(float cerca, vec3 d, vec3 eje, out float t0) {
+  t0 = 0.;
+  if (cerca == 0.) return true;
+  // Con la lente muy abierta, incluso un rayo casi paralelo tiene que llegar al plano.
+  // Se comprueba antes de dividir y se descarta también un cociente redondeado al límite.
+  float avance = min(dot(d, eje), 1.);
+  if (!(cerca < LEJOS_CAMARA * avance)) return false;
+  float t = cerca / avance;
+  if (!(t < LEJOS_CAMARA)) return false;
+  t0 = t;
+  return true;
+}
 
 vec4 slerp_q(vec4 a, vec4 b, float t) {
   float d = clamp(dot(a, b), -1., 1.);

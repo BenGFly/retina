@@ -267,14 +267,15 @@ priv fn ejes_de(c: Camara) -> (math.Vec3, math.Vec3) {
 priv fn camara_igual(a: Camara, b: Camara) -> bool {
     a.ojo.x == b.ojo.x && a.ojo.y == b.ojo.y && a.ojo.z == b.ojo.z
         && a.mira.x == b.mira.x && a.mira.y == b.mira.y && a.mira.z == b.mira.z
-        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco && a.cerca == b.cerca
+        && a.giro == b.giro && a.fov == b.fov && a.lente == b.lente && a.foco == b.foco && cerca_segura(a.cerca) == cerca_segura(b.cerca)
 }
 
 /// Donde estaría la cámara si pasara de largo por `c` viniendo de `d`: igual de lejos, al otro lado. Si es la misma, sale `c` tal cual.
 priv fn camara_al_otro_lado(c: Camara, d: Camara) -> Camara {
     Camara {
         ojo: c.ojo.scale(2.0).sub(d.ojo), mira: c.mira.scale(2.0).sub(d.mira), giro: 2.0 * c.giro - d.giro
-        fov: std.f32.max(2.0 * c.fov - d.fov, 0.0), lente: std.f32.max(2.0 * c.lente - d.lente, 0.0), foco: std.f32.max(2.0 * c.foco - d.foco, 0.0), ..c
+        fov: std.f32.max(2.0 * c.fov - d.fov, 0.0), lente: std.f32.max(2.0 * c.lente - d.lente, 0.0), foco: std.f32.max(2.0 * c.foco - d.foco, 0.0)
+        cerca: cerca_segura(2.0 * cerca_segura(c.cerca) - cerca_segura(d.cerca)), ..c
     }
 }
 
@@ -483,9 +484,10 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     z.u64(dir_cam_mov)
     z.f32(cerca_segura(c.cerca))
     z.u32(partes - 1)
-    assert z.uso == 336
+    assert z.uso == TAM_TOMA
     if r.a.causticas > 0 {
-        let cristales = motor.nativo.Zona { base: base + r.r.cam_mov + TAM_CAM_MOV, uso: 0, tam: r.r.luces - r.r.cam_mov - TAM_CAM_MOV }
+        let desde = inicio_cristales(r.r.cam_mov)
+        let cristales = motor.nativo.Zona { base: base + desde, uso: 0, tam: r.r.luces - desde }
         r.n_cristales = escribe_cristales(mut cristales, e)
     }
     n_luces
