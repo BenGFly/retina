@@ -84,11 +84,70 @@ vec3 devuelve(vec3 d, vec3 wo, vec3 o, mat3 B, Capas c, int modo, float sin_difu
   return f;
 }
 
+// Con el sorteo estratificado, si cada intervalo mide al menos un estrato,
+// todas las fuentes reciben una muestra. Para una fuente más rara se
+// conserva la segunda oportunidad de encontrarla con el rebote.
+const uint PROPUESTAS = 3u;
+bool cubre_mallas() {
+  if (!EXACTO || CON_GUIA || T_.n_luces == 0u || T_.n_luces > PROPUESTAS) return false;
+  for (uint i = 0u; i < T_.n_luces; ++i) if (Luces(T_.luces).d[i].prob < 1. / float(PROPUESTAS)) return false;
+  return true;
+}
+
+// Coordenadas del punto del triángulo más cercano al origen. Si la
+// perpendicular cae fuera, se busca la más cercana de las tres aristas.
+vec2 pie_triangulo(vec3 a, vec3 e, vec3 f, vec3 n) {
+  vec2 b = vec2(dot(cross(-a, f), n), dot(cross(e, -a), n)) / dot(n, n);
+  if (min(b.x, b.y) >= 0. && b.x + b.y <= 1.) return b;
+  vec3 r = f - e;
+  float t = clamp(-dot(a, e) / dot(e, e), 0., 1.), s = clamp(-dot(a, f) / dot(f, f), 0., 1.);
+  float z = clamp(-dot(a + e, r) / dot(r, r), 0., 1.);
+  vec3 x = a + t * e, y = a + s * f, w = a + e + z * r;
+  float xx = dot(x, x), yy = dot(y, y), zz = dot(w, w);
+  return min(xx, yy) > zz ? vec2(1. - z, z) : xx < yy ? vec2(t, 0.) : vec2(0., s);
+}
+
+// Devuelve el inverso de la densidad por superficie. Lejos se conserva la
+// muestra uniforme. Cerca, sin el peso del rebote, hay que compensar el 1/r².
+// Se abre el triángulo en tres desde el pie Q. Visto desde la perpendicular
+// a Q a distancia h, cada radio cubre un ángulo de 90 grados o menos. La
+// distancia real siempre es igual o mayor, también si Q cae en una arista.
+float area_mate(Luz l, vec3 p, vec3 n, float dob, vec2 u, inout vec2 bc) {
+  vec3 a = l.p - p, e = l.e1, f = l.e2;
+  float lado2 = max(dot(e, e), max(dot(f, f), dot(e - f, e - f)));
+  // Como en panel.glsl, cerca es a menos de un cuarto del lado mayor.
+  if (!(dob > 0.) || 16. * dot(a, n) * dot(a, n) > lado2 * dot(n, n)) return .5 * dob;
+  vec2 b = pie_triangulo(a, e, f, n);
+  vec3 x = -b.x * e - b.y * f, y = x + e, z = x + f, q = a - x;
+  float h2 = dot(q, q);
+  if (!(h2 > 0.) || 16. * h2 > lado2) return .5 * dob;
+  // Cada arista se parte por la bisectriz. Se interpola en la cuerda
+  // entre direcciones unitarias para no perder la parte que se ve de cerca.
+  vec3 d = sqrt(h2 + vec3(dot(x, x), dot(y, y), dot(z, z)));
+  vec3 t = d / (d + d.yzx);
+  vec3 mx = mix(x, y, t.x), my = mix(y, z, t.y), mz = mix(z, x, t.z);
+  vec3 m = sqrt(h2 + vec3(dot(mx, mx), dot(my, my), dot(mz, mz)));
+  vec3 peso = 2. * dob * max(vec3(b.y, 1. - b.x - b.y, b.x), vec3(0.)) / ((d + d.yzx) * m);
+  float suma = peso.x + peso.y + peso.z, elige = u.x * suma;
+  vec3 i = elige < peso.x ? vec3(1., 0., 0.) : elige < peso.x + peso.y ? vec3(0., 1., 0.) : vec3(0., 0., 1.);
+  float donde = clamp((elige - dot(i, vec3(0., peso.x, peso.x + peso.y))) / max(dot(i, peso), 1e-30), 0., 1.);
+  vec3 extremo = donde < .5 ? i : i.zxy;
+  float r = abs(2. * donde - 1.), l0 = (1. - r) / dot(i, m), l1 = r / dot(extremo, d);
+  vec2 borde = (l0 * mix(i, i.zxy, dot(i, t)).yz + l1 * extremo.yz) / (l0 + l1);
+  // Dentro de ese radio el coseno es uniforme. El cuadrado de k es
+  // el jacobiano de la cuerda, entre 1/2 y 1 por haber partido la arista.
+  vec3 w = x + borde.x * e + borde.y * f;
+  float h = sqrt(h2), h1 = sqrt(h2 + dot(w, w)), co = mix(1., h / h1, u.y);
+  float dist = h / co, k = h1 * (l0 + l1);
+  bc = mix(b, borde, min(1., dist * sqrt(u.y * (1. + co) / (h1 * (h + h1)))));
+  return suma * dist * dist * dist / (h * (1. + h / h1) * k * k);
+}
+
 // Luz directa en un punto. `modo` 0: capas opacas; 1: difuso puro (salida de la cera o la piel); 2: una mota de humo,
 // sin superficie, que reparte la luz según `entra` (hacia delante o hacia atrás). `sin_difuso` es la parte
 // del difuso que entra en el material y `entra`, la probabilidad de que el camino la siga: se cuenta en su propia rama.
 // El modo 3 (pelo) y el 4 (vidrio rugoso) también reciben luz desde detrás.
-vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra, Fibra h) {
+vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra, Fibra h, bool solo_fuente) {
   vec3 L = vec3(0.); vec3 o = wo * B;
   if (CON_LAMPARAS) for (uint i = 0u; i < T_.n_lamparas; ++i) {
     vec3 d; float t, pl;
@@ -125,7 +184,11 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
   if (T_.n_luces > 0u) {
     // Se miran varias fuentes repartidas por potencia y el rayo de sombra va a una sola, elegida según lo que cada una daría aquí
     // si nada la tapara. La media es la misma que con una al azar, y casi siempre se acierta con la que importa.
-    uint cuantas = CON_GUIA ? CANDIDATAS : 3u;
+    // Si bastan dos triángulos, tomar uno de cada ahorra la tercera propuesta.
+    // Cada uno pesa 1/2, aunque las potencias difieran. Se refleja el par
+    // aleatorio para compensar fluctuaciones sin cambiar las dos marginales.
+    bool pareja = solo_fuente && T_.n_luces == 2u;
+    uint cuantas = pareja ? 2u : CON_GUIA ? CANDIDATAS : PROPUESTAS;
     Luces ls = Luces(T_.luces); vec3 mejor = vec3(0.), hacia = vec3(0.), punto = vec3(0.), cara = vec3(0.); float suma = 0., suya = 0., lejos = 0., e0 = azar1(), cambia = azar1(); vec2 u0 = azar2();
     bool tabla = CON_GUIA && g_luces && luces_de(g_tabla).acum[GUIA_LUCES] > 0.; uint cual = 0u, de_tabla = tabla ? DE_TABLA : 0u;
     for (uint j = 0u; j < cuantas; j++) {
@@ -134,13 +197,20 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
         TramosLuz t = tramos_luz(); e = (float(j) + e0) / float(de_tabla); tramo = sortea_tramo(e);
         a = t.desde[tramo]; b = max(t.desde[tramo + 1u], a + 1u) - 1u; e = mix(t.antes[tramo], t.antes[tramo + 1u], e);
       } else e = (float(j - de_tabla) + fract(e0 + .5)) / float(cuantas - de_tabla);
-      while (a < b) { uint m = (a + b) >> 1; if (ls.d[m].acum > e) b = m; else a = m + 1u; }
-      Luz l = ls.d[a]; vec2 u = fract(u0 + float(j) * vec2(.7548777, .5698403)); float su = sqrt(u.x); vec2 bc = vec2(su * (1. - u.y), su * u.y);
+      if (pareja) a = min(j, b);
+      else while (a < b) { uint m = (a + b) >> 1; if (ls.d[m].acum > e) b = m; else a = m + 1u; }
+      Luz l = ls.d[a]; vec2 u = pareja && j != 0u ? vec2(.99999994) - u0 : fract(u0 + float(j) * vec2(.7548777, .5698403)); float su = sqrt(u.x); vec2 bc = vec2(su * (1. - u.y), su * u.y);
+      vec3 nl = cross(l.e1, l.e2); float dob = length(nl);
+      float area = solo_fuente ? area_mate(l, p, nl, dob, u, bc) : .5 * dob;
       vec3 q = l.p + bc.x * l.e1 + bc.y * l.e2, d = q - p; float d2 = dot(d, d), t = sqrt(d2); d /= t;
-      vec3 nl = cross(l.e1, l.e2); float dob = length(nl); nl /= dob; float cl = abs(dot(nl, d));
+      nl /= dob; float cl = abs(dot(nl, d));
       if (cl <= 1e-5 || !llega(modo, ng, B[2], d, c)) continue;
       float pl = l.prob * d2 / max(cl * .5 * dob, 1e-12); if (tabla) pl *= mas_luz(j < de_tabla ? tramo : tramo_de(a));
-      float pb; vec3 f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
+      float pb = 0.; vec3 f;
+      if (solo_fuente && !CON_RELIEVE_BLENDER) {
+        precise vec3 mate = c.dif * max(dot(B[2], d), 0.) / PI;
+        f = mate;
+      } else f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
       if (lum(f) <= 0.) continue;
       uint mat = l.material; vec2 uv = (1. - bc.x - bc.y) * l.t0 + bc.x * l.t1 + bc.y * l.t2;
       float cobertura = 1.;
@@ -149,9 +219,12 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
         mat = emisor.material;
         cobertura = cobertura_luz(emisor, a, bc, uv);
       }
-      vec3 da = f * emision_fuente(mat, uv, nl, d) * (cobertura * pl / (pl * pl + pb * pb)); float s = lum(da);
+      float peso = solo_fuente ? cobertura * area * cl / ((pareja ? 1. / float(T_.n_luces) : l.prob) * d2) : cobertura * pl / (pl * pl + pb * pb);
+      vec3 da = f * emision_fuente(mat, uv, nl, d) * peso; float s = lum(da);
       if (s <= 0.) continue;
-      if (dot(nl, d) > 0.) s *= DE_ESPALDAS;   // la cara de atrás de una bombilla casi siempre la tapa ella misma
+      // Una bombilla cerrada suele tapar su cara trasera. Hasta tres triángulos
+      // no llegan a cerrarla y no conviene restar peso a uno por su orientación.
+      if (!solo_fuente && dot(nl, d) > 0.) s *= DE_ESPALDAS;
       suma += s; float parte = s / suma;   // el mismo número sirve para todos los relevos: lo que sobra de cada uno vuelve a estar repartido entre 0 y 1
       if (cambia < parte) { cambia /= parte; mejor = da; suya = s; hacia = d; lejos = t; cual = a; if (EXACTO) { punto = q; cara = nl; } } else cambia = (cambia - parte) / (1. - parte);
       cambia = min(cambia, .99999994);
@@ -167,5 +240,5 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
 
 vec3 directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra) {
   Fibra sin_fibra;
-  return luz_directa(p, ng, B, wo, c, modo, sin_difuso, entra, sin_fibra);
+  return luz_directa(p, ng, B, wo, c, modo, sin_difuso, entra, sin_fibra, false);
 }
