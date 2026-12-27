@@ -24,6 +24,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 - In normal mode, a coat or light inside a material only costs time in scenes that use it. Frames trace 2.6 % faster on average. ([#46])
 - A material can get its first coat or inner light in the middle of a film, also with `exacto`. That frame waits 4 to 6 seconds, once. ([#46])
+- On static opaque pinhole scenes, OIDN keeps sharp pixel-center normals and skips aux prefiltering (98.9 % edge gain, 48 % faster OIDN). ([#54])
 
 ### Fixed
 
@@ -181,6 +182,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#54]: https://github.com/BenGFly/retina/pull/54
 [#50]: https://github.com/BenGFly/retina/pull/50
 [#48]: https://github.com/BenGFly/retina/pull/48
 [#46]: https://github.com/BenGFly/retina/pull/46
