@@ -86,8 +86,10 @@ void rebote_ancho(vec3 L) { if (g_mate < 0.) g_mate = lum(L); }
 const float ANCHO = .1;   // rugosidad al cuadrado desde la que un reflejo ya reparte la luz por media habitación
 
 // Sigue un rayo desde la cámara hasta que se va al cielo o se queda sin fuerza
-vec3 camino(vec3 o, vec3 d, out vec3 alb, out vec3 nor) {
+vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
   vec3 L = vec3(0.), T = vec3(1.); float pdf = -1.; vec3 ori = o; bool hecho = false; vec3 talb = vec3(1.); alb = vec3(0.); nor = vec3(0.);
+  // La caída de las lámparas se mide desde la lente (ori). Solo el aire y los obstáculos empiezan en el plano.
+  if (t0 > 0.) o += d * t0;
   if (CON_PUNTOS) g_mate = -1.;
   g_alza = 1.; g_m = -1.; g_p = 1.; g_recta = 0.;
   uint reb = 0u, motas = 0u; bool difuso = false, recto = true, fin = false, primera = CON_GUIA;   // fin: ya solo cuenta la luz que vea este rayo; primera: aún no ha rebotado en nada mate
@@ -520,7 +522,7 @@ void main() {
       cerca = cm.cerca0 == cm.cerca1 ? cm.cerca0 : mix(cm.cerca0, cm.cerca1, t_ray);
     }
     // El plano cercano: el rayo sale de donde lo cruza. Va medido sobre el eje de la cámara, como en un visor.
-    float t0; g_nada = !sale_del_plano(cerca, dir, eje, t0); if (!g_nada && t0 > 0.) o += dir * t0;
+    float t0; g_nada = !sale_del_plano(cerca, dir, eje, t0);
     g_subpixel = f - (vec2(px) + .5);
     // La ruleta y la guía aprenden por zonas. Cada muestra usa la suya o la de al lado, al azar según lo cerca que esté: con un borde
     // seco el ruido cambia de golpe entre una zona y otra, y el limpiador deja cuadrados.
@@ -537,7 +539,7 @@ void main() {
       float y = T_.trozo > 0u ? lum(c.d[k]) + blanco_guia() : blanco_guia(); notas = blanco_guia() / (y * y);
     }
     if (CON_GUIA) g_nota = notas;
-    vec3 al, no, col = camino(o, dir, al, no); float rebotada = 0.; if (CON_PUNTOS && g_mate >= 0.) rebotada = lum(col) - g_mate;
+    vec3 al, no, col = camino(o, dir, t0, al, no); float rebotada = 0.; if (CON_PUNTOS && g_mate >= 0.) rebotada = lum(col) - g_mate;
     if (CON_FAROLES && n_f + T_.n_faroles > resto) {
       // Solo con recorte y óptica en movimiento. No hace falta conservar los ejes durante todos los rebotes.
       Optica lente = optica_central();
