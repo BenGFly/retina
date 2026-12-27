@@ -243,7 +243,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             r.estable.tiene[h] = NADIE
             let (trazado, luces) = traza(mut r, mut e, j.to_u32(), pose)?
             let t1 = std.perf.now_ns()
-            limpia_hueco(mut r, h, j, e.camara, e.revelado)?
+            limpia_hueco(mut r, h, j, e.camara, e.revelado, auxiliares_nitidos(r.a, e))?
             suma.trazado += trazado
             suma.luces = luces
             suma.limpieza += ms_desde(t1)
@@ -258,19 +258,23 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 }
 
 /// Mismo recorrido al terminar de trazar y al reabrir los planos y pasos de un archivo.
-priv fn limpia_hueco(mut r: Render, h: u64, n: u64, c: Camara, v: Revelado)
+priv fn limpia_hueco(mut r: Render, h: u64, n: u64, c: Camara, v: Revelado, nitidos: bool = false)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let dir: [u64; 1] = [r.estable.huecos[h].dir]
     r.estable.camaras[h] = c
     if r.estable.previos > 0 {
         let _ = pasa_estable(mut r, dir, h, 2, 0, 0.0, false)?
-        if r.limpiador is .Some(l) { l.pasa_auxiliares()? }
+        if !nitidos {
+            if r.limpiador is .Some(l) { l.pasa_auxiliares()? }
+        }
         let _ = pasa_estable(mut r, dir, h, 5, 0, 0.0, r.estable.vivos[h])?
         // Los que se hubieran juntado con lo que había aquí ya no valen
         for i in 0..r.estable.tiene.len() { if r.estable.tiene[i] == NADIE || (r.estable.tiene[i] <= n + r.estable.previos && n <= r.estable.tiene[i] + r.estable.previos) { r.estable.limpio[i] = false } }
         r.estable.limpio[h] = false
     } else {
-        if r.limpiador is .Some(l) { l.pasa()? }
+        if r.limpiador is .Some(l) {
+            if nitidos { l.pasa_luz()? } else { l.pasa()? }
+        }
         let _ = pasa_estable(mut r, dir, h, 0, 0, 0.0, r.estable.vivos[h])?
     }
     r.estable.tiene[h] = n

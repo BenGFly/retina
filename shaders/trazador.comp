@@ -431,6 +431,28 @@ float en_pixel(float u) {
 // La ruleta y la guía, en pruebas, se ajustaron con un blanco mal sacado de la exposición y con el bueno salen peor: siguen con el suyo
 float blanco_guia() { return .18 / max(log2(.18 / T_.blanco), 1e-4); }
 
+// Normal exacta del centro del píxel para escenas estenopeicas opacas sin movimiento ni pelo:
+// evita diluir la normal en bordes geométricos al promediar muestras desplazadas por el filtro de píxel.
+vec3 normal_centro(uvec2 px, vec2 forma) {
+  vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma;
+  vec3 dir = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT | CARAS, MASCARA_CAMARA, T_.cam, 0., dir, 1e6);
+  while (rayQueryProceedEXT(q)) {}
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return vec3(0.);
+  Golpe g = detalle(q);
+  bool fuera = dot(g.ng, dir) < 0.;
+  vec3 ng = fuera ? g.ng : -g.ng;
+  g.ns = dot(g.ns, ng) < 0. ? -g.ns : g.ns;
+  g_detalle = true;
+  Sup sup = superficie(g, dir);
+  g_detalle = false;
+  vec3 wo = -dir, cruda = sup.n;
+  if (dot(sup.n, wo) <= .01) sup.n = normalize(sup.n + (0.02 - dot(sup.n, wo)) * wo);
+  if (CON_RELIEVE_BLENDER && any(notEqual(g.lisa, vec3(0.))) && sup.hoja == 0.) sup.n = cruda;
+  return sup.n;
+}
+
 void main() {
   T_ = Toma(pc.toma);
   Vec3s c = Vec3s(T_.color), a = Vec3s(T_.albedo), n = Vec3s(T_.normal);
@@ -538,27 +560,29 @@ void main() {
     float x = lum(C) * q; x /= x + blanco_guia(); float v = x - D.d[k].y; if (!ind) D.d[k].y = x;
     if (T_.trozo > 0u && T_.trozo <= MIRADOS) { mira = min(mira * q, vec4(1.)); mira.x = min(.5 * float(cuantas) * v * v, 1.); uvec4 z = uvec4(mira * 1048576. + .5); Ruleta r = Ruleta(pc.ruleta); for (uint i = 0u; i < 4u; i++) atomicAdd(r.d[4u * kb + i], z[i]); }
   }
+  bool nitida = (T_.mov_flags & 1u) != 0u;
   if (ind) {
     if (pc.ronda == 0u) {
       float x = lum(C) * q; x /= x + (CON_RULETA ? blanco_guia() : T_.blanco); D.d[k].y = x;
       if (T_.trozo == 0u) {
         if (T_.cristal > 1u) D.d[k].z = uintBitsToFloat(ve_cristal(px) ? 1u : 0u);
-        c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q;
+        c.d[k] = C * q; a.d[k] = A * q; n.d[k] = nitida ? normal_centro(px, forma) : N * q;
       } else {
         float s = w * q / float(veces);
-        c.d[k] = c.d[k] * (1. - w) + C * s; a.d[k] = a.d[k] * (1. - w) + A * s; n.d[k] = n.d[k] * (1. - w) + N * s;
+        c.d[k] = c.d[k] * (1. - w) + C * s; a.d[k] = a.d[k] * (1. - w) + A * s;
+        if (!nitida) n.d[k] = n.d[k] * (1. - w) + N * s;
         if ((px.x & 1u) == 0u && (px.y & 1u) == 0u && veces > 1u) apunta_cola((px.x >> 1u) | ((px.y >> 1u) << 14u) | ((veces - 1u) << 28u));
       }
     } else {
       float s = w * q / float(veces);
-      c.d[k] += C * s; a.d[k] += A * s; n.d[k] += N * s;
+      c.d[k] += C * s; a.d[k] += A * s; if (!nitida) n.d[k] += N * s;
       if (sub == 0u && pc.ronda + 1u < veces && pc.cola_out != 0ul) apunta_cola(item);
     }
   } else {
     // La muestra más fuerte del píxel en todo el fotograma. En este plano deja luego el limpiador su resultado. Va un decimal por píxel,
     // seguidos, y solo se escribe si sube: con la x de cada vec3 y escribiendo siempre, cada instante costaba 0,2 ms a 1080p
     if (CON_PUNTOS) { Decimales f = Decimales(uint64_t(D)); float x = fuerte * q; if (T_.trozo == 0u || x > f.d[k]) f.d[k] = x; }
-    if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = N * q; }
-    else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); n.d[k] = mix(n.d[k], N * q, w); }
+    if (T_.trozo == 0u) { c.d[k] = C * q; a.d[k] = A * q; n.d[k] = nitida ? normal_centro(px, forma) : N * q; }
+    else { c.d[k] = mix(c.d[k], C * q, w); a.d[k] = mix(a.d[k], A * q, w); if (!nitida) n.d[k] = mix(n.d[k], N * q, w); }
   }
 }
