@@ -53,7 +53,7 @@ priv fn cabecera_crudo(mut d: [u8], a: Ajustes, n: u32, f: FichaCrudo, comprimid
         v.exposicion, v.contraste, v.saturacion, v.resplandor, v.vineta, v.grano, v.tinte.x, v.tinte.y, v.tinte.z, v.fundido,
     ]
     for i in 0..20 { std.bytes.store_u32_le_slice(mut d, 52 + i * 4, std.f32.to_bits(reales[i])) }
-    let lente = [c.cerca, c.desvio_x, c.desvio_y]
+    let lente = [cerca_segura(c.cerca), desvio_seguro(c.desvio_x), desvio_seguro(c.desvio_y)]
     for i in 0..3 { std.bytes.store_u32_le_slice(mut d, 132 + i * 4, std.f32.to_bits(lente[i])) }
     std.bytes.store_u64_le_slice(mut d, 144, 0)
     let suma = suma_crudo(d)

@@ -438,7 +438,7 @@ float blanco_guia() { return .18 / max(log2(.18 / T_.blanco), 1e-4); }
 // Normal exacta del centro del píxel para escenas estenopeicas opacas sin movimiento ni pelo:
 // se mezcla con la media para conservar la cobertura de las dos caras en los bordes.
 vec3 normal_centro(uvec2 px, vec2 forma) {
-  vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma;
+  vec2 s = (2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma + T_.desvio;
   vec3 dir = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
   float t0; if (!sale_del_plano(T_.cerca, dir, T_.cam_z, t0)) return vec3(0.);
   rayQueryEXT q;
