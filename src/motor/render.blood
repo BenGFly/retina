@@ -158,6 +158,9 @@ pub struct Render {
     piel: motor.gpu.Tuberia
     revelador: motor.gpu.Tuberia
     repartidor: Option<motor.gpu.Tuberia> = .None
+    /// Render.primero la crea cuando hace falta, con las opciones de `primero_de`. Si el trazador cambia de opciones, se rehace.
+    primero: Option<motor.gpu.Tuberia> = .None
+    primero_de: u64 = 0
     ruleta: Option<motor.gpu.Tuberia> = .None
     /// Por bloque de 8×8: cuatro sumas y el empeño con que se siguen los rebotes (ruleta.comp)
     empeno: motor.gpu.Bufer
@@ -200,6 +203,14 @@ pub struct Render {
     solo_lectura: bool = false
     /// Imagen sin estabilizar ya limpia en planos. Repetir el revelado no vuelve a pasar OIDN.
     limpio: u64 = NADIE
+    /// Fotograma cuyo último instante está entero en la gráfica, con su escena subida y su estructura de rayos construida.
+    /// NADIE desde que se empieza a subir otro hasta que termina, y si falla a medias.
+    en_escena: u64 = NADIE
+    /// Resolución de la última Toma subida. La consulta debe reservar espacio para esa imagen exacta.
+    ancho_escena: u32 = 0
+    alto_escena: u32 = 0
+    /// Fotograma que `fotograma` ha dejado en la imagen y en los planos. NADIE si falló o si lo mostrado sale de una captura.
+    mostrado: u64 = NADIE
     /// Trozo que hay que rehacer en los fotogramas que ya están en `crudos`.
     zona: Option<Caja> = .None
     /// El último trozo rehecho: dentro de él, lo que ya está limpio sigue valiendo.
@@ -213,6 +224,9 @@ pub struct Render {
     /// Imagen terminada, RGBA de 8 bits.
     pub imagen: Vec<u8>
 }
+
+/// Si `fotograma` ha terminado de revelar la imagen y se pueden leer sus planos.
+pub fn Render.hay_fotograma(r: Render) -> bool { r.mostrado != NADIE }
 
 /// Ancho y alto de la imagen terminada. Dentro se trabaja a `detalle` veces ese tamaño, que es lo que dice `r.a`.
 pub fn Render.mide(r: Render) -> (u32, u32) { (r.a.ancho / r.a.detalle, r.a.alto / r.a.detalle) }

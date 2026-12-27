@@ -61,6 +61,11 @@ test "c api: a scene goes in with ids in order and bad arguments stay out" {
 
     assert c_set_camera(h, [0.0f32, 1.0, 5.0], [0.0f32, 0.0, 0.0], 0.0, 40.0, 0.0, 0.0) == C_OK
     assert c_set_camera(h, [0.0f32, 1.0, 5.0], [0.0f32, 0.0, 0.0], 0.0, 0.0, 0.0, 0.0) == C_BAD_ARGUMENT
+    assert c_set_near(h, 0.5) == C_OK
+    assert c_set_near(h, -0.5) == C_BAD_ARGUMENT
+    assert c_set_near(h, 1.0e6) == C_OK
+    assert c_set_near(h, 1.1e6) == C_BAD_ARGUMENT
+    assert c_set_near(h, 0.0) == C_OK
     assert c_set_sun(h, [0.0f32, 0.0, 0.0], [1.0f32, 1.0, 1.0], 0.5) == C_BAD_ARGUMENT
     assert c_set_sun(h, [0.0f32, 2.0, 0.0], [1.0f32, 1.0, 1.0], 0.5) == C_OK
     assert c_configure(h, 0, 10, 1, 1, 4, 0) == C_BAD_ARGUMENT
@@ -70,6 +75,10 @@ test "c api: a scene goes in with ids in order and bad arguments stay out" {
     assert c_render(h, 0) == C_BAD_STATE
     let sale: Vec<u8> = Vec.filled(64 * 36 * 4, 0)
     assert c_read_rgba8(h, mut sale) == C_BAD_STATE
+    let lejos: Vec<f32> = Vec.filled(64 * 36, 0.0)
+    let objetos: Vec<u32> = Vec.filled(64 * 36, 0)
+    let triangulos: Vec<u32> = Vec.filled(64 * 36, 0)
+    assert c_read_first_hit(h, mut lejos, mut objetos, mut triangulos) == C_BAD_STATE
 
     assert c_free(h) == C_OK
     assert c_free(h) == C_BAD_HANDLE
@@ -213,6 +222,7 @@ test "c api: numbers that are not finite, or enormous, stay out" {
         assert c_set_camera(h, v, v, 0.0, x, 0.0, 0.0) == C_BAD_ARGUMENT
         assert c_set_camera(h, v, v, 0.0, 40.0, x, 0.0) == C_BAD_ARGUMENT
         assert c_set_camera(h, v, v, 0.0, 40.0, 0.0, x) == C_BAD_ARGUMENT
+        assert c_set_near(h, x) == C_BAD_ARGUMENT
         assert c_set_sun(h, v, v, x) == C_BAD_ARGUMENT
         let mala = p.clone()
         mala[4] = x

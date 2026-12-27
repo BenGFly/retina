@@ -130,6 +130,8 @@ priv fn aprende(mut r: Render, vuelta: u32, partes: u32, turnos: u32) needs { st
 /// `m` lleva la cuenta de los envíos: un instante que pida mucho trabajo puede ocupar varios.
 priv fn envia_instante(mut r: Render, mut m: Marcha, e: Escena, trozo: u32, n_luces: u32, hueco: Option<u64>, que: Que, crudo: Option<u64>, fases: u32 = 1, mapa: u64 = 0)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    // Desde aquí la escena de la gráfica deja de ser la de ningún fotograma entero: lo vuelve a ser cuando `traza` termina.
+    if trozo == 0 { r.en_escena = NADIE }
     if trozo == 0 { r.g.empieza()? } else { r.g.empieza_tras()? }
     let turnos = if mapa == 0 { fases } else { fases + 1 }
     if trozo == 0 && mapa != 0 {

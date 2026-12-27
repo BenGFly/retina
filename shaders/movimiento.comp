@@ -117,7 +117,9 @@ void main() {
   vec3 d = normalize(T_.cam_x * s.x + T_.cam_y * s.y + T_.cam_z);
   rayQueryEXT q;
   uint flags = CON_ALFA ? 0u : gl_RayFlagsOpaqueEXT;
-  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, MASCARA_CAMARA, T_.cam, 0., d, 1e6);
+  // Si el plano cercano queda más allá de todo, la máscara vacía hace que el rayo no dé en nada.
+  float t0; bool ve = sale_del_plano(T_.cerca, d, T_.cam_z, t0);
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), flags | CARAS, ve ? MASCARA_CAMARA : 0u, T_.cam, t0, d, t0 + LEJOS_CAMARA);
   while (rayQueryProceedEXT(q)) {
     if (CON_ALFA) {
       Inst I = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, false)];
@@ -217,8 +219,8 @@ void main() {
   vec2 paso[2], lejos;
   for (int l = 0; l < 2; l++) {
     CamaraG m = Camaras(pc.posturas).d[l]; vec3 v = hay ? p[l] - m.ojo : d; float h = dot(v, m.z);
-    // detrás de la cámara no hay sitio que valga: se manda fuera de la imagen
-    paso[l] = h > 1e-6 ? clamp((vec2(dot(v, m.x), dot(v, m.y)) / (h * m.tan_fov) / forma + 1.) * .5 * r - c, -3e4, 3e4) : vec2(3e4);
+    // Lo que queda detrás de la cámara o delante de su plano cercano no tiene píxel vecino.
+    paso[l] = h > 1e-6 && (!hay || h >= m.cerca) ? clamp((vec2(dot(v, m.x), dot(v, m.y)) / (h * m.tan_fov) / forma + 1.) * .5 * r - c, -3e4, 3e4) : vec2(3e4);
     lejos[l] = hay ? clamp(h, 0., 5e4) : 6e4;
   }
   uint g0 = uint(clamp(giro.x * (255. / .5) + .5, 0., 255.)), g1 = uint(clamp(giro.y * (255. / .5) + .5, 0., 255.));
