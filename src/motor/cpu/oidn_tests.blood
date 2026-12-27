@@ -1,0 +1,14 @@
+namespace motor.cpu
+
+test "CPU: OIDN rechaza planos desiguales antes de buscar la biblioteca" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            let color: Vec<math.Vec3> = [math.Vec3.X]
+            let albedo: Vec<math.Vec3> = [math.Vec3.Y]
+            let normal: Vec<math.Vec3> = []
+            let mal = try { limpia_cpu(mut color, albedo, normal, 1, 1)?; false }
+                catch { motor.gpu.Error { donde, .. } => donde == "OIDN CPU: dimensiones de los planos incompatibles" }
+            assert mal && color[0].x == 1.0
+        }
+    }
+}

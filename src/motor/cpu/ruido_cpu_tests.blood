@@ -1,0 +1,39 @@
+namespace motor.cpu
+
+test "CPU: la pendiente analítica de Perlin coincide con diferencias centrales" {
+    let p = math.Vec3.new(-1.375, 0.4375, 2.125)
+    let g = perlin_g_cpu(p)
+    let delta = 0.0009765625f32
+    for d in [math.Vec3.X,math.Vec3.Y,math.Vec3.Z] {
+        let a = perlin_cpu(p.add(d.scale(delta)))
+        let b = perlin_cpu(p.sub(d.scale(delta)))
+        assert ((a-b)/(2.0*delta)-g.truncate().dot(d)).abs() < 0.0003
+    }
+    assert perlin_cpu(math.Vec3.ZERO) == 0.0
+    let (centro, borde, _) = celdas_cpu(math.Vec3.new(0.45,0.0,0.0), 1.0, 0.0, true)
+    assert (centro.w-0.45).abs() < 0.00001 && (borde.w-0.05).abs() < 0.00001
+    assert borde.x == -1.0 && centro.x > 0.999
+}
+
+test "CPU: las escamas distinguen el borde del ojo y la boca y conservan normales unitarias" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let k = e.malla(motor.formas.suelo(2.0,2.0))
+        let m = motor.Material { patron: .EscamasOjo }
+        let i = e.material(m)
+        let _ = e.objeto(k, i, math.Transform.IDENTITY)
+        let b = prepara(e,false)
+        let t = b.caras[0]
+        let p = math.Vec3.new(0.012,0.13,0.402)
+        let n = math.Vec3.Y
+        escamas_cpu(mut m,mut n,p,math.Vec3.ZERO,math.Vec2.ZERO,t,t.u,t.v,0.0001,0.3)
+        assert (m.rugosidad-0.24).abs() < 0.00001
+        assert m.base.distance(math.Vec3.new(0.10462,0.02624,0.01161)) < 0.00001
+        assert (n.length()-1.0).abs() < 0.00001
+        m.patron = .Escamas
+        n = math.Vec3.Y
+        escamas_cpu(mut m,mut n,p,math.Vec3.ZERO,math.Vec2.new(0.0,1.0),t,t.u,t.v,0.0001,0.3)
+        assert (m.rugosidad-0.22).abs() < 0.00001 && m.base.x > m.base.y
+        assert (n.length()-1.0).abs() < 0.00001 && n.y < 1.0
+    }
+}

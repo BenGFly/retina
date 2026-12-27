@@ -25,7 +25,8 @@ priv fn encuadra(mut e: motor.Escena) {
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     let args = std.os.args()
-    if args.len() == 0 || args.len() > 2 { std.sys.Stdio.eprintln("Uso: cortos.carga escena.glb [imagen.png]"); return 2 }
+    let cpu = args.len() >= 2 && args[1] == "--cpu"
+    if args.len() == 0 || (!cpu && args.len() > 2) { std.sys.Stdio.eprintln("Uso: cortos.carga escena.glb [imagen.png]"); return 2 }
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
@@ -35,6 +36,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                 let t1 = std.perf.now_ns()
                 for aviso in g.avisos { std.sys.Stdio.eprintln(aviso) }
                 if !g.camara(mut e, "") { encuadra(mut e) }
+                if cpu { return motor.cpu.archivo(e, args.view_of()[2..args.len()])? }
                 let t2 = std.perf.now_ns()
                 let r = motor.Render.nuevo(motor.Ajustes { ancho: 960, alto: 540, trozos: 4, muestras: 2 }, e, motor.Shaders.lee("shaders")?)?
                 defer r.cierra()

@@ -1,0 +1,80 @@
+namespace motor.cpu
+
+fn radios(a: motor.Ajustes) -> (u32, u32) {
+    if !a.limpiar || a.estabiliza == 0 { return (0, 0) }
+    let tras = std.num.min(a.estabiliza, motor.MAX_ESTABLE)
+    let previo = if a.archivar { 0u32 } else if a.previos != motor.PREVIOS_AUTO { a.previos }
+        else if a.exacto { 0u32 } else { 1u32 }
+    (std.num.min(previo, motor.MAX_ESTABLE - tras), tras)
+}
+
+priv fn ultimo_instante(a: motor.Ajustes, n: u32) -> f32 {
+    (n.to_f32() + (a.trozos.to_f32()-0.5)/a.trozos.to_f32()*a.obturador)/a.fps
+}
+
+priv fn separacion(i: u32, j: u32) -> u32 {
+    if i > j { i-j } else { j-i }
+}
+
+// Cada vecino suma sus cuatro muestras con su propio peso. Una oclusión
+// en un lado no rebaja la contribución de los otros fotogramas válidos.
+fn combina(mut e: motor.Escena, a: motor.Ajustes, planos: Vec<Plano>, actual: Plano, radio: u32,
+    crudo: bool, pose: (f32, mut motor.Escena) -> ()) -> Vec<math.Vec3> {
+    let suma = actual.color.clone()
+    let pesos: Vec<f32> = Vec.filled(suma.len(), 1.0)
+    for vecino in planos {
+        let d = separacion(actual.numero, vecino.numero)
+        if d == 0 || d > radio || actual.camara.toma != vecino.camara.toma { continue }
+        pose(ultimo_instante(a, vecino.numero), mut e)
+        estabilizado(e, actual.color, actual.guias, actual.camara, vecino.color, vecino.guias, vecino.camara,
+            a, d, crudo, mut suma, mut pesos)
+    }
+    for i in 0..suma.len() { suma[i] = suma[i].scale(1.0 / pesos[i]) }
+    suma
+}
+
+// El centro ocupa siempre el primer lugar. Cada postura se traza una
+// sola vez. Las pasadas leen los mismos originales en ambos sentidos.
+fn ventana(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, oidn: bool,
+    pose: (f32, mut motor.Escena) -> ()) -> Vec<Plano> needs { std.tasks.Tasks } {
+    let (previos, tras) = radios(a)
+    let radio = previos + tras
+    let planos: Vec<Plano> = []
+    for d in 0..(radio+1) {
+        for antes in [true, false] {
+            if antes && d > n { continue }
+            if !antes && (d == 0 || n.to_u64()+d.to_u64() > opciones.ultimo.to_u64()) { continue }
+            let j = if antes { n-d } else { n+d }
+            let plano = instante_cpu(mut e, a, opciones, j, oidn || radio > 0, pose)
+            plano.camara = e.camara
+            plano.numero = j
+            planos.push(plano)
+        }
+    }
+    if radio == 0 { return planos }
+    let toma = planos[0].camara.toma
+    planos.retain({ p => p.camara.toma == toma })
+    if previos > 0 {
+        let filtrados: Vec<Vec<math.Vec3>> = []
+        for p in planos {
+            if separacion(n, p.numero) <= tras {
+                filtrados.push(combina(mut e, a, planos, p, previos, true, pose))
+            }
+        }
+        planos.retain({ p => separacion(n, p.numero) <= tras })
+        while filtrados.len() > 0 {
+            let i = filtrados.len() - 1
+            planos[i].color = filtrados.pop() ?? []
+        }
+    }
+    planos
+}
+
+fn segundo_pase(mut e: motor.Escena, a: motor.Ajustes, planos: Vec<Plano>,
+    pose: (f32, mut motor.Escena) -> ()) -> Vec<math.Vec3> {
+    let (_, radio) = radios(a)
+    if radio == 0 { return planos[0].color.clone() }
+    let suma = combina(mut e, a, planos, planos[0], radio, false, pose)
+    pose(ultimo_instante(a, planos[0].numero), mut e)
+    suma
+}

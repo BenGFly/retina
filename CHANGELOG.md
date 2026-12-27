@@ -30,6 +30,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
 - [Check continuity](docs/continuity.md) in projected motion or video. The CLI and MCP flag jumps, flashes and framing issues without using the GPU. ([#64])
 - Render animated GLBs from the CLI or live session with imported lights, a named camera or automatic framing. Thanks to @jlmarting. ([#49])
+- Experimental native Blood path tracing with `--cpu`. Vulkan stays the default. Thanks to @maxffarrell. ([#21])
 
 ### Changed
 

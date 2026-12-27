@@ -1,0 +1,120 @@
+// La reducción y el estabilizador trabajan sobre radiancia, antes del revelado.
+namespace motor.cpu
+
+fn amplia(a: motor.Ajustes) -> motor.Ajustes {
+    let d = std.num.clamp(a.detalle, 1u32, 4u32)
+    motor.Ajustes { ancho: a.ancho*d, alto: a.alto*d, detalle: d, ..a }
+}
+
+fn termina(plano: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes, limpio: bool) -> Vec<u8> {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    if !limpio && a.limpiar && !a.exacto {
+        let fino = filtra(plano, w, h, 1, a.muestras)
+        return reduce_cpu(filtra(fino, w, h, 2, a.muestras), v, a)
+    }
+    reduce_cpu(plano, v, a)
+}
+
+fn reduce_cpu(color: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes) -> Vec<u8> {
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    if a.detalle <= 1 { return convierte(color, v, a) }
+    let d = a.detalle.to_u64()
+    let bajo: Vec<math.Vec3> = Vec.with_capacity(w*h/(d*d))
+    for j in 0..(h/d) {
+        for i in 0..(w/d) {
+            let suma = math.Vec3.ZERO
+            for y in 0..d {
+                let k = (j*d+y)*w+i*d
+                for x in 0..d { suma = suma.add(color[k+x]) }
+            }
+            bajo.push(suma.scale(1.0 / (d*d).to_f32()))
+        }
+    }
+    convierte(bajo, v, motor.Ajustes { ancho: a.ancho/a.detalle, alto: a.alto/a.detalle, detalle: 1, ..a })
+}
+
+/// Una pose, con la misma salida RGBA8 que Render.
+pub fn fotograma(e: motor.Escena, a: motor.Ajustes, opciones: Opciones) -> Vec<u8> needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 { return [] }
+    let alta = motor.Ajustes { trozos: 1, ..amplia(a) }
+    let plano = lineal(e, alta, opciones, [], false, Escuela {}, CacheCPU {}, 1, 0, [], 0)
+    termina(plano.color, e.revelado, alta, false)
+}
+
+fn instante_cpu(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, guardar: bool,
+    pose: (f32, mut motor.Escena) -> ()) -> Plano needs { std.tasks.Tasks } {
+    let tam = a.ancho.to_u64() * a.alto.to_u64()
+    let suma = Plano { color: Vec.filled(tam, math.Vec3.ZERO) }
+    let adapta = !a.exacto && ((a.trozos >= 8 && a.reparto > 1) || a.cristal > 1)
+    let veces: Vec<u32> = if adapta { Vec.filled(tam, 1u32) } else { [] }
+    let varianza: Vec<f32> = if adapta { Vec.filled(tam, 0.0f32) } else { [] }
+    let q = 1.0 / a.trozos.to_f32()
+    if guardar { suma.guias = Vec.filled(tam, Guia {}) }
+    let escuela = aprende(a)
+    let (fases, mapa) = motor.fases_cpu(mut e, a, n, pose)
+    let turnos = if fases > 1 && mapa.len() > 0 { fases + 1 } else { fases }
+    let cache = nueva_cache(motor.Ajustes { trozos: a.trozos*turnos, ..a })
+    for ronda in 0..(a.trozos*turnos) {
+        let k = ronda / turnos
+        let turno = ronda % turnos
+        let centro = if turno == fases { 0.5f32 } else { (turno.to_f32()+0.5)/fases.to_f32() }
+        let t = (n.to_f32() + (k.to_f32() + centro) / a.trozos.to_f32() * a.obturador) / a.fps
+        pose(t, mut e)
+        let semilla = a.semilla ^ (if a.semilla_fija { 0u32 } else { n.wrapping_mul(0xc2b2ae35) })
+        let plano = lineal(e, motor.Ajustes { semilla, ..a }, opciones, veces, guardar || adapta, escuela, cache, fases, turno, mapa, k)
+        if ronda+1 < a.trozos*turnos {
+            if escuela.activa { actualiza(mut escuela, a, plano.notas, plano.color, e.revelado.exposicion) }
+            aprende_cache(mut cache, plano.apuntes)
+        }
+        if adapta && k+1 < a.trozos {
+            let blanco = 0.18 / std.num.max(e.revelado.exposicion, 0.0001)
+            reparte(a, k, blanco, plano.primera, plano.guias, mut varianza, mut veces)
+        }
+        for i in 0..tam {
+            if fases > 1 && turno_pixel(i.to_u32()%a.ancho, i.to_u32()/a.ancho, a.ancho, fases, mapa) != turno { continue }
+            suma.color[i] = suma.color[i].add(plano.color[i].scale(q))
+            if guardar {
+                let g = plano.guias[i]
+                let prev = suma.guias[i]
+                suma.guias[i] = Guia { p: g.p, fondo: g.fondo, transmite: g.transmite, rastro: g.rastro, vidrio: g.vidrio || prev.vidrio,
+                    normal: prev.normal.add(g.normal.scale(q)), albedo: prev.albedo.add(g.albedo.scale(q)) }
+            }
+        }
+    }
+    if fases > 1 { pose((n.to_f32() + (a.trozos.to_f32()-0.5)/a.trozos.to_f32()*a.obturador)/a.fps, mut e) }
+    suma
+}
+
+/// Radiancia lineal de la toma, con el detalle solicitado, antes de reducir
+/// y revelar. La sesión puede cambiar la exposición sin volver a trazar.
+pub fn serie_lineal(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32,
+    pose: (f32, mut motor.Escena) -> ()) -> Vec<math.Vec3> needs { std.tasks.Tasks } {
+    if a.ancho == 0 || a.alto == 0 || a.muestras == 0 || a.trozos == 0 || a.fps <= 0.0 || n > opciones.ultimo { return [] }
+    let alta = amplia(a)
+    let planos = ventana(mut e, alta, opciones, n, false, pose)
+    if a.limpiar && !a.exacto {
+        let w = alta.ancho.to_u64()
+        let h = alta.alto.to_u64()
+        for i in 0..planos.len() {
+            let fino = filtra(planos[i].color, w, h, 1, a.muestras)
+            planos[i].color = filtra(fino, w, h, 2, a.muestras)
+        }
+    }
+    segundo_pase(mut e, alta, planos, pose)
+}
+
+pub fn animado(mut e: motor.Escena, a: motor.Ajustes, opciones: Opciones, n: u32, pose: (f32, mut motor.Escena) -> ()) -> Vec<u8>
+needs { std.tasks.Tasks } {
+    let color = serie_lineal(mut e, a, opciones, n, pose)
+    if color.len() == 0 { return [] }
+    reduce_cpu(color, e.revelado, motor.Ajustes { semilla: n, ..amplia(a) })
+}
+
+/// El plano ya está limpio y a la resolución interna.
+pub fn revela_serie(color: Vec<math.Vec3>, v: motor.Revelado, a: motor.Ajustes, n: u32) -> Vec<u8> {
+    let alta = amplia(a)
+    if color.len() != alta.ancho.to_u64()*alta.alto.to_u64() { return [] }
+    reduce_cpu(color, v, motor.Ajustes { semilla: n, ..alta })
+}

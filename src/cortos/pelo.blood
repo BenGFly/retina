@@ -155,10 +155,12 @@ priv fn entero(args: [str], i: u64, defecto: u32) -> u32 {
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError, image.Error } {
     let args = std.os.args()
+    let cpu = args.len() > 0 && args[0] == "--cpu"
+    if cpu { args = [args[i].clone() for i in 1..args.len()] }
     let n = entero(args, 0, 0)
-    let ancho = std.num.clamp(entero(args, 1, 1280), 64, 4096)
-    let trozos = std.num.clamp(entero(args, 2, 64), 1, 512)
-    let muestras = std.num.clamp(entero(args, 3, 4), 1, 64)
+    let ancho = std.num.clamp(entero(args, 1, if cpu { 320 } else { 1280 }), 64, 4096)
+    let trozos = std.num.clamp(entero(args, 2, if cpu { 1 } else { 64 }), 1, 512)
+    let muestras = std.num.clamp(entero(args, 3, if cpu { 2 } else { 4 }), 1, 64)
     let modo = if args.len() > 4 { args[4].clone() } else { "auto" }
     let hebras: motor.GeometriaPelo = if modo == "tubos" { .Tubos } else if modo == "barridas" { .Barridas } else { .Automatico }
     let e = motor.Escena.nueva()
@@ -166,6 +168,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
     let tramos: u64 = 0
     for m in e.mallas { tramos += m.n_tramos() }
     provide { std.Unsafe, std.tasks.PoolTasks } {
+        if cpu {
+            if args.len() > 4 { std.sys.Stdio.eprintln("Uso: --cpu [fotograma] [ancho] [instantes] [muestras]"); return 2 }
+            let a = motor.Ajustes { ancho, alto: ancho * 9 / 16, trozos, muestras }
+            let rgba = motor.cpu.animado(mut e, a, motor.cpu.Opciones {}, n, { s, mut x => aire(mut x, ids, s) })
+            std.sys.Fs.make_dir_all("salida")?
+            std.sys.Fs.write("salida/pelo.png", motor.png.codifica_rgb(a.ancho, a.alto, rgba.view_of())?)?
+            return 0
+        }
         provide { motor.nativo.Win, motor.nativo.Llama } {
             try {
                 let a = motor.Ajustes { ancho, alto: ancho * 9 / 16, trozos, muestras, hebras, validar: true }

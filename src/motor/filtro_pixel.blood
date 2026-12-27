@@ -14,7 +14,7 @@ priv fn peso_pixel(tipo: FiltroPixel, x: f32) -> f32 {
     0.35875 + 0.48829 * std.f32.cos(a) + 0.14128 * std.f32.cos(2.0 * a) + 0.01168 * std.f32.cos(3.0 * a)
 }
 
-priv fn filtro_de_pixel(tipo: FiltroPixel, ancho: f32) -> Vec<f32> {
+pub fn filtro_de_pixel(tipo: FiltroPixel, ancho: f32) -> Vec<f32> {
     if tipo == .Original { return [] }
     let radio = if tipo == .Caja { 0.5f32 } else if tipo == .Gaussiano { 1.5 * ancho } else { ancho }
     let suma: Vec<f32> = [0.0]

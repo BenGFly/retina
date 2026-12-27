@@ -1,0 +1,8 @@
+namespace motor
+
+// CPU y GPU comparten la conversión sRGB y el tratamiento de bordes impares.
+pub fn piramide_cpu(f: image.Image, color: bool) -> Vec<u32> needs { std.tasks.Tasks } {
+    piramide(f, color)
+}
+
+pub fn NivelOriginal.palabra(n: NivelOriginal, i: u64) -> u32 { n.datos[i] }

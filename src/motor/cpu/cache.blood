@@ -1,0 +1,164 @@
+// Luz de rebotes mates compartida entre instantes del mismo fotograma.
+// Como en cache.glsl, los hilos solo consultan los instantes ya terminados.
+// En CPU se juntan los apuntes en orden de píxel para que ni la aritmética
+// ni la ocupación de la tabla dependan del reparto entre hilos.
+namespace motor.cpu
+
+@derive(Copy)
+struct CasillaCPU {
+    clave: u32 = 0
+    suma: math.Vec3 = math.Vec3.ZERO
+    cuenta: u32 = 0
+}
+
+struct CacheCPU {
+    tabla: Vec<CasillaCPU> = []
+    instante: u32 = 0
+    pasos: u32 = 0
+    escala: f32 = 0.0
+    tope: f32 = 0.0
+}
+
+@derive(Copy)
+struct ApunteCPU {
+    indice: u32
+    clave: u32
+    luz: math.Vec3
+}
+
+@derive(Copy)
+struct PendienteCPU {
+    inicio: ApunteCPU
+    peso: math.Vec3
+}
+
+struct CadenaCPU {
+    ensena: bool = false
+    abre: bool = false
+    huella: f32 = 0.0
+    notas: Vec<PendienteCPU> = []
+    leido: bool = false
+    hasta: u64 = 0
+    lectura: math.Vec3 = math.Vec3.ZERO
+}
+
+fn nueva_cache(a: motor.Ajustes) -> CacheCPU {
+    if a.exacto || a.archivar || a.cache == 0 || a.trozos < 2 || a.rebotes == 0 || a.alto == 0 {
+        return CacheCPU {}
+    }
+    // Como en casillas_cache, con un mínimo menor para imágenes pequeñas.
+    let puntos = a.ancho.to_u64() * a.alto.to_u64()
+    let por_casilla = if a.trozos.to_u64()*a.muestras.to_u64() < 32 { 4u64 } else { 2u64 }
+    let n = 1024u64
+    while n < 8388608 && n*por_casilla < puntos { n *= 2 }
+    CacheCPU { tabla: Vec.filled(n, CasillaCPU {}), pasos: a.trozos, tope: a.tope,
+        escala: 2.0 * a.cache.to_f32() / a.alto.to_f32() }
+}
+
+fn inicia_cache(c: CacheCPU, x: u32, y: u32, muestra: u64) -> CadenaCPU {
+    // Un solo camino por píxel limita la memoria temporal aun con reparto.
+    let ensena = muestra == 0 && c.instante+1 < c.pasos &&
+        (c.instante == 0 || mezcla_grano(mezcla_grano(x >> 3, y >> 3), c.instante) % 16 == 0)
+    CadenaCPU { ensena }
+}
+
+fn avanza_cache(mut r: CadenaCPU, tramo: f32) {
+    if r.abre && r.huella >= 0.0 { r.huella += tramo }
+}
+
+@overflow(wrap)
+priv fn clave_luz(p: math.Vec3, n: math.Vec3, lado: f32) -> (u32, u32) {
+    let q = p.add(n.scale(lado*0.03)).scale(1.0/lado).floor()
+    let x = q.x.to_i32().to_u32()
+    let y = q.y.to_i32().to_u32()
+    let z = q.z.to_i32().to_u32()
+    let cara = if n.x.abs() > n.y.abs() && n.x.abs() > n.z.abs() { if n.x > 0.0 { 0u32 } else { 1u32 } }
+        else if n.y.abs() > n.z.abs() { if n.y > 0.0 { 2u32 } else { 3u32 } }
+        else { if n.z > 0.0 { 4u32 } else { 5u32 } }
+    let d = std.f32.to_bits(lado) ^ cara
+    let h = mezcla_grano(mezcla_grano(mezcla_grano(x, y), z), d)
+    (h, mezcla_grano(h ^ (x * 73856093) ^ (y * 19349663) ^ (z * 83492791), d) | 1)
+}
+
+priv fn sitio_luz(c: CacheCPU, indice: u32, clave: u32) -> u64 {
+    let mascara = c.tabla.len().to_u32() - 1
+    let i = indice & mascara
+    for k in 0..128u32 {
+        let v = c.tabla[i.to_u64()].clave
+        if v == clave || v == 0 { return i.to_u64() }
+        i = (if k % 16 == 15 { mezcla_grano(clave, k) } else { i+1 }) & mascara
+    }
+    c.tabla.len()
+}
+
+fn usa_cache(c: CacheCPU, mut r: CadenaCPU, cam: motor.Camara, p: math.Vec3, g: math.Vec3,
+    m: motor.Material, peso: math.Vec3, mut luz: math.Vec3, mut s: u32) -> bool {
+    if c.tabla.len() == 0 { return false }
+    r.abre = true
+    // El peso ya incluye el albedo. Una lámina o una superficie con mucho
+    // reflejo no comparte una única respuesta difusa en todas direcciones.
+    if m.hoja > 0.0 || (1.0-m.metal)*(1.0-m.cristal)*(1.0-m.barniz) <= 0.9 || m.pelo is .Some(_) { return false }
+    let pixel = std.num.max(p.distance(cam.ojo), 0.001) * c.escala * std.f32.tan(cam.fov*0.008726646)
+    if pixel <= 0.0 || !std.f32.is_finite(pixel) { return false }
+    let lado = std.f32.exp2(-std.f32.floor(-std.f32.log2(pixel)))
+    if c.instante > 0 && r.huella > 3.0*lado {
+        let x = motor.lado_camara(g)
+        let azar_celda = mezcla_grano(s, 0x47a931df)
+        let u = azar(mut azar_celda) - 0.5
+        let v = azar(mut azar_celda) - 0.5
+        let q = p.add(x.scale(lado*u)).add(g.cross(x).scale(lado*v))
+        let (indice, clave) = clave_luz(q, g, lado)
+        let i = sitio_luz(c, indice, clave)
+        if i < c.tabla.len() && c.tabla[i].cuenta > 0 {
+            let celda = c.tabla[i]
+            let valor = peso.mul(celda.suma).scale(1.0 / celda.cuenta.to_f32())
+            let total = luz.add(valor.scale(std.num.min(1.0, c.tope/std.num.max(motor.luminancia(valor), 1.0e-6))))
+            if r.leido || !r.ensena { luz = total; return true }
+            // El píxel se queda con lo leído. Seguimos trazando para que la
+            // próxima ronda reciba también luz nueva de esta superficie.
+            r.leido = true
+            r.hasta = r.notas.len()
+            r.lectura = total
+        }
+    }
+    if r.ensena && r.notas.len() < 3 {
+        let minimo = std.num.min(peso.x, std.num.min(peso.y, peso.z))
+        let maximo = std.num.max(peso.x, std.num.max(peso.y, peso.z))
+        if minimo > 0.001*maximo {
+            let (indice, clave) = clave_luz(p, g, lado)
+            r.notas.push(PendienteCPU { inicio: ApunteCPU { indice, clave, luz }, peso })
+        }
+    }
+    false
+}
+
+fn cierra_cache(r: CadenaCPU, luz: math.Vec3, mut apuntes: Vec<ApunteCPU>) -> math.Vec3 {
+    for i in 0..r.notas.len() {
+        let dato = r.notas[i]
+        let total = if i < r.hasta { r.lectura } else { luz }
+        let valor = total.sub(dato.inicio.luz).div(dato.peso)
+        if valor.is_finite() {
+            apuntes.push(ApunteCPU { luz: valor.max(math.Vec3.ZERO), ..dato.inicio })
+        }
+    }
+    if r.leido { r.lectura } else { luz }
+}
+
+fn junta_cache(parte: Plano, fila: u64, mut apuntes: Vec<ApunteCPU>) {
+    let inicio = if fila == 0 { 0u64 } else { parte.fines[fila-1] }
+    for i in inicio..parte.fines[fila] { apuntes.push(parte.apuntes[i]) }
+}
+
+fn aprende_cache(mut c: CacheCPU, apuntes: Vec<ApunteCPU>) {
+    if c.tabla.len() == 0 { return }
+    for a in apuntes {
+        let i = sitio_luz(c, a.indice, a.clave)
+        if i == c.tabla.len() { continue }
+        let celda = c.tabla[i]
+        let suma = celda.suma.add(a.luz)
+        if suma.is_finite() && celda.cuenta < 0xffffffff {
+            c.tabla[i] = CasillaCPU { clave: a.clave, suma, cuenta: celda.cuenta+1 }
+        }
+    }
+    c.instante += 1
+}

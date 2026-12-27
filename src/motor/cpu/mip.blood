@@ -1,0 +1,101 @@
+namespace motor.cpu
+
+struct MapasCPU {
+    colores: Vec<Vec<u32>> = []
+    datos: Vec<Vec<u32>> = []
+}
+
+priv fn prepara_mapa(mut niveles: Vec<Vec<u32>>, e: motor.Escena, t: motor.Textura, color: bool) needs { std.tasks.Tasks } {
+    if t.texeles != .Piramide || t.imagen == 0 || t.imagen.to_u64() > e.imagenes.len() { return }
+    let i = t.imagen.to_u64() - 1
+    if niveles[i].len() == 0 { niveles[i] = motor.piramide_cpu(e.imagenes[i], color) }
+}
+
+fn piramides_cpu(e: motor.Escena) -> MapasCPU needs { std.tasks.Tasks } {
+    let mapas = MapasCPU {}
+    for _ in 0..e.imagenes.len() {
+        mapas.colores.push([])
+        mapas.datos.push([])
+    }
+    for m in e.materiales {
+        prepara_mapa(mut mapas.colores, e, m.mapa_base, true)
+        prepara_mapa(mut mapas.colores, e, m.mapa_emision, true)
+        prepara_mapa(mut mapas.datos, e, m.mapa_metal_rugosidad, false)
+        prepara_mapa(mut mapas.datos, e, m.mapa_normal, false)
+    }
+    mapas
+}
+
+// Derivadas de UV después de proyectar el triángulo sobre el plano del rayo.
+fn huella_cpu(b: Arbol, t: Triangulo, d: math.Vec3, distancia: f32, fov: f32, alto: u32) -> math.Vec2 {
+    if b.mapas.colores.len() == 0 { return math.Vec2.ZERO }
+    let a = t.v.cross(d)
+    let c = d.cross(t.u)
+    let area = a.dot(t.u).abs()
+    let pixel = distancia * (2.0 * std.f32.tan(fov * 0.008726646) / alto.to_f32())
+    let uv = b.atributos[t.ia].uv
+    let x = b.atributos[t.ib].uv.sub(uv)
+    let y = b.atributos[t.ic].uv.sub(uv)
+    let du = a.scale(x.x).add(c.scale(y.x))
+    let dv = a.scale(x.y).add(c.scale(y.y))
+    math.Vec2.new(du.length(), dv.length()).scale(pixel / std.num.max(area, 1.0e-30))
+}
+
+priv fn rgba16(x: u32, y: u32) -> math.Vec4 {
+    math.Vec4.new((x & 65535).to_f32(), (x >> 16).to_f32(), (y & 65535).to_f32(), (y >> 16).to_f32()).scale(1.0 / 65535.0)
+}
+
+priv fn alta(f: motor.NivelOriginal, i: u64) -> math.Vec4 {
+    if f.palabra(3) == 16 { return rgba16(f.palabra(4 + i * 2), f.palabra(5 + i * 2)) }
+    let k = 4 + i * 4
+    math.Vec4.new(std.f32.from_bits(f.palabra(k)), std.f32.from_bits(f.palabra(k+1)),
+        std.f32.from_bits(f.palabra(k+2)), std.f32.from_bits(f.palabra(k+3)))
+}
+
+fn nivel_alta(f: motor.NivelOriginal, t: motor.Textura, uv: math.Vec2) -> math.Vec4 {
+    let w = f.palabra(0).to_u64()
+    let (x, u, a) = vecinos(uv.x, w, t.u)
+    let (y, v, b) = vecinos(uv.y, f.palabra(1).to_u64(), t.v)
+    let fila0 = alta(f, y * w + x).lerp(alta(f, y * w + u), a)
+    let fila1 = alta(f, v * w + x).lerp(alta(f, v * w + u), a)
+    let q = fila0.lerp(fila1, b)
+    let c = q.truncate()
+    if t.separa_alfa && q.w > 0.0 { c = c.scale(1.0 / q.w) }
+    if f.palabra(2) == 1 { c = color_lineal(c.max(math.Vec3.ZERO)) }
+    c.extend(if t.ignora_alfa { 1.0 } else { q.w })
+}
+
+priv fn lee_nivel(d: Vec<u32>, base: u64, i: u64, color: bool) -> math.Vec4 {
+    if color { return rgba16(d[base + 2*i], d[base + 2*i + 1]) }
+    let c = d[base + i]
+    math.Vec4.new((c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32(), 255.0).scale(1.0 / 255.0)
+}
+
+priv fn bilineal(d: Vec<u32>, t: motor.Textura, uv: math.Vec2, color: bool, nivel: u32) -> math.Vec4 {
+    let w = std.num.max(1u32, d[0] >> nivel).to_u64()
+    let h = std.num.max(1u32, d[1] >> nivel).to_u64()
+    let base = d[3 + nivel.to_u64()].to_u64()
+    let (x, u, a) = vecinos(uv.x, w, t.u)
+    let (y, v, b) = vecinos(uv.y, h, t.v)
+    let fila0 = lee_nivel(d, base, y * w + x, color).lerp(lee_nivel(d, base, y * w + u, color), a)
+    let fila1 = lee_nivel(d, base, v * w + x, color).lerp(lee_nivel(d, base, v * w + u, color), a)
+    fila0.lerp(fila1, b)
+}
+
+priv fn trilineal(d: Vec<u32>, t: motor.Textura, uv: math.Vec2, color: bool, huella: math.Vec2) -> math.Vec4 {
+    let ancho = std.num.max(d[0].to_f32() * huella.x, d[1].to_f32() * huella.y)
+    let nivel = std.num.min(std.f32.log2(std.num.max(ancho, 1.0)), d[2].to_f32())
+    let k = nivel.to_u32_sat()
+    let a = bilineal(d, t, uv, color, k)
+    if k == d[2] || nivel == k.to_f32() { return a }
+    a.lerp(bilineal(d, t, uv, color, k+1), nivel - k.to_f32())
+}
+
+fn mapa_nivel(tabla: MapasCPU, e: motor.Escena, t: motor.Textura, uv: math.Vec2, color: bool, huella: math.Vec2) -> math.Vec4 {
+    if t.texeles == .Piramide && t.imagen > 0 && t.imagen.to_u64() <= tabla.colores.len() {
+        let i = t.imagen.to_u64() - 1
+        if color && tabla.colores[i].len() > 0 { return trilineal(tabla.colores[i], t, uv, true, huella) }
+        if !color && tabla.datos[i].len() > 0 { return trilineal(tabla.datos[i], t, uv, false, huella) }
+    }
+    mapa(e, t, uv, color)
+}

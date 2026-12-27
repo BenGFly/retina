@@ -1,0 +1,63 @@
+// Möller-Trumbore contra los cuatro triángulos de una hoja a la vez.
+// El último se repite para rellenar; solo se consultan las vías válidas.
+namespace motor.cpu
+
+@derive(Copy)
+struct Grupo { x: simd<f32, 4>, y: simd<f32, 4>, z: simd<f32, 4> }
+
+@derive(Copy)
+struct Paquete { a: Grupo, u: Grupo, v: Grupo }
+
+@inline(always)
+fn junta(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3) -> Grupo {
+    Grupo {
+        x: std.simd.f32x4.from_array([a.x, b.x, c.x, d.x])
+        y: std.simd.f32x4.from_array([a.y, b.y, c.y, d.y])
+        z: std.simd.f32x4.from_array([a.z, b.z, c.z, d.z])
+    }
+}
+
+fn empaqueta(caras: Vec<Triangulo>, i: u64, fin: u64) -> Paquete {
+    let a = caras[i]
+    let b = caras[std.num.min(i + 1, fin - 1)]
+    let c = caras[std.num.min(i + 2, fin - 1)]
+    let d = caras[std.num.min(i + 3, fin - 1)]
+    Paquete { a: junta(a.a, b.a, c.a, d.a), u: junta(a.u, b.u, c.u, d.u), v: junta(a.v, b.v, c.v, d.v) }
+}
+
+@inline(always)
+fn cruz(a: Grupo, b: Grupo) -> Grupo {
+    Grupo { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+@inline(always)
+fn producto(a: Grupo, b: Grupo) -> simd<f32, 4> {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+@inline(always)
+fn cuatro(mut h: Choque, r: Rayo, n: Nodo, caras: Vec<Triangulo>, c: Paquete) {
+    let d = junta(r.d, r.d, r.d, r.d)
+    let o = junta(r.o, r.o, r.o, r.o)
+    let s = Grupo { x: o.x - c.a.x, y: o.y - c.a.y, z: o.z - c.a.z }
+    let p = cruz(d, c.v)
+    let q = cruz(s, c.u)
+    let det = producto(c.u, p)
+    let cero = std.simd.f32x4.splat(0.0)
+    let uno = std.simd.f32x4.splat(1.0)
+    let valido = std.simd.f32x4.abs(det) >= std.simd.f32x4.splat(1.0e-10)
+    let divisor = std.simd.f32x4.select(valido, det, uno)
+    let u = producto(s, p) / divisor
+    let v = producto(d, q) / divisor
+    let t = producto(c.v, q) / divisor
+    let dentro = std.simd.boolx4.bitmask(valido) & std.simd.boolx4.bitmask(u >= cero)
+        & std.simd.boolx4.bitmask(v >= cero) & std.simd.boolx4.bitmask(u + v <= uno)
+        & std.simd.boolx4.bitmask(t > std.simd.f32x4.splat(EPS))
+        & std.simd.boolx4.bitmask(t < std.simd.f32x4.splat(h.t))
+    if dentro == 0 { return }
+    for k in 0..n.cantidad {
+        if (dentro & (1u32 << k.to_u32())) == 0 { continue }
+        let i = n.inicio + k
+        registra(mut h, r.uso, i, caras[i], std.simd.f32x4.lane(t, k))
+    }
+}

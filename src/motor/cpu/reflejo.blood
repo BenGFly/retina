@@ -1,0 +1,225 @@
+// Misma distribución y ajustes de energía que reflejo.glsl. Las direcciones
+// apuntan hacia fuera del punto y permanecen en coordenadas del mundo.
+namespace motor.cpu
+
+priv const PI_GGX: f32 = 3.14159265
+
+fn fresnel_cpu(c: f32, eta: f32) -> f32 {
+    if eta == 1.0 { return 0.0 }
+    let g2 = eta*eta - 1.0 + c*c
+    if g2 <= 0.0 { return 1.0 }
+    let g = std.f32.sqrt(g2)
+    let a = (g-c)/(g+c)
+    let b = (c*(g+c)-1.0)/(c*(g-c)+1.0)
+    0.5*a*a*(1.0+b*b)
+}
+
+fn lam_cpu(c: f32, a: f32) -> f32 {
+    let c2 = c*c
+    0.5*(std.f32.sqrt(1.0+a*a*(1.0-c2)/std.num.max(1.0e-8, c2))-1.0)
+}
+
+fn microcara(n: math.Vec3, wo: math.Vec3, a: f32, mut s: u32) -> math.Vec3 {
+    let u = azar(mut s)
+    let v = azar(mut s)
+    microcara_par(n, wo, a, math.Vec2.new(u, v))
+}
+
+fn microcara_par(n: math.Vec3, wo: math.Vec3, a: f32, u: math.Vec2) -> math.Vec3 {
+    // Casquete esférico de normales visibles (Heitz 2018, Dupuy 2023).
+    let v = wo.scale(a).add(n.scale((1.0-a)*wo.dot(n))).normalize_or_zero()
+    let x = motor.lado_camara(n)
+    let f = 2.0*PI_GGX*u.x
+    let z = 1.0-u.y*(1.0+v.dot(n))
+    let r = std.f32.sqrt(std.num.max(0.0, 1.0-z*z))
+    let h = v.add(n.scale(z)).add(x.scale(r*std.f32.cos(f))).add(n.cross(x).scale(r*std.f32.sin(f)))
+    h.scale(a).add(n.scale((1.0-a)*std.num.max(0.0, h.dot(n)))).try_normalize() ?? n
+}
+
+priv fn schlick_cpu(f0: math.Vec3, c: f32) -> math.Vec3 {
+    let k = 1.0-c
+    f0.lerp(math.Vec3.splat(1.0), k*k*k*k*k)
+}
+
+fn barniz_cpu(c: f32) -> f32 {
+    let k = 1.0-c
+    0.04+0.96*k*k*k*k*k
+}
+
+priv fn falta(m: f32, r: f32) -> f32 {
+    std.f32.clamp(r * r * ((4.5484 + m * (-14.7372 + m * (-4.3544 + m * (36.6339 + m * -22.3166)))) + r * ((-18.5726 + m * (95.4703 + m * (-94.5762 + m * (-25.8431 + m * 43.7039)))) + r * ((24.7141 + m * (-149.6453 + m * (215.8791 + m * (-71.4378 + m * -16.4274)))) + r * (-10.6595 + m * (71.2991 + m * (-121.4040 + m * (64.9681 + m * -6.5566))))))), 0.0, 0.7)
+}
+
+priv fn energia_ggx(r: f32, u: f32) -> f32 {
+    let r2 = r*r
+    let u2 = u*u
+    let p0 = 0.24321751 + u2*(0.80410446 + u*(-2.5893523 + u*1.5412265))
+    let p1 = u2*(3.7876707 + u*(-8.7397552 + u*4.9967844))
+    let p2 = -2.3319132 + u*(-3.234179 + u*(11.161163 + u*-6.0677389))
+    let p3 = 12.167949 + u*-7.5224052
+    let p = p0 + r*(p1 + r*(p2 + r*(p3 + r*(-13.806341 + r*(7.4890079 + u*6.5576881)))))
+    let q = 1.0 + 1.0776793*u2*u2*u2 + 3.4829511*r2*r2*r*u
+    1.0 - std.f32.clamp(u*p/q, 0.0, 0.7)
+}
+
+priv fn fresnel_medio(x: f32, v: f32, t: f32) -> f32 {
+    let t2 = t*t
+    let t3 = t2*t
+    let x2 = x*x
+    let p0 = 0.26262771 + t*(-16.103803 + t2*(142.84719 + t*(-202.35668 + t2*79.059439))) + v*(-6.7420953 + t*(13.219255 + t3*-29.807385) + v*(15.857637 + v*(-20.517787 + v*(14.790275 + t2*-24.997532 + v*t*11.966026))))
+    let p1 = t*(88.193735 + t*(-71.799007 + t*-95.925346)) + v*(62.91119 + v*(-37.975888 + v*v*v*-30.354891))
+    let p2 = t3*191.76922 + v*(-63.32686 + v*(78.30631 + v*67.005871))
+    let p = p0 + x*(p1 + x*(p2 + x*(120.43933 + x2*-62.177787)))
+    let q = 1.0 + x2*(v*(12.543168*t + 75.909789*v) + x*(27.983789 + 63.738071*t + 32.700414*x))
+    std.f32.clamp(x2*p/q, 0.0, 1.0)
+}
+
+priv fn capa_dielectrica(r: f32, m: f32, eta: f32, t: f32) -> (f32, f32) {
+    let a = r*r
+    let v = m + a
+    let u = m/(v + 0.0001)
+    let x = 1.0 - std.f32.sqrt(v/(v + std.f32.sqrt(t)*(1.0-t)*(1.0-t) + 0.0001))
+    let e = energia_ggx(r, u)
+    let s = fresnel_medio(x, 1.0 - u, t)
+    let media = 1.0 / (1.0 + a*a*(4.9632424 + r*(-9.1404337 + r*(8.3568218 + r*-2.7366586))))
+    let f0 = t*t
+    let f = std.num.max(f0, (eta - 1.0) / (4.08567 + 1.00071*eta))
+    let multiple = f*media / (1.0 - f*(1.0 - media))
+    let total = e + (1.0 - e)*multiple
+    ((f0+(1.0-f0)*s)*total, total/e)
+}
+
+@derive(Copy)
+struct CapasCPU {
+    vidrio: bool = false
+    dif: math.Vec3
+    pasa: math.Vec3
+    f0: math.Vec3
+    mas: math.Vec3
+    eta: f32
+    albedo: f32
+    a: f32
+    ac: f32
+    bz: f32
+    pd: f32
+    ps: f32
+    ph: f32
+    pc: f32
+    pt: f32
+    tela: math.Vec3
+    ancho: f32
+    sesgo: f32
+    resto: f32
+    piel: f32
+    dentro: f32
+}
+
+fn capas_cpu(m: motor.Material, co: f32, exacto: bool) -> CapasCPU {
+    capas_reflejo(m, co, exacto, math.Vec3.splat(-1.0))
+}
+
+fn capas_reflejo(m: motor.Material, co: f32, exacto: bool, especial: math.Vec3) -> CapasCPU {
+    let uno = math.Vec3.splat(1.0)
+    let r = (m.ior-1.0)/(m.ior+1.0)
+    let f0 = if especial.x >= 0.0 { especial } else { math.Vec3.splat(r*r).lerp(m.base, m.metal) }
+    let dif = m.base.scale(1.0-m.metal)
+    let pasa = m.hoja_color.scale(m.hoja).mul(if m.hoja_independiente { uno } else { dif })
+    dif = dif.scale(1.0-m.hoja)
+    let albedo = 0.0f32
+    let eta = 0.0f32
+    let mas = uno
+    let wc = m.barniz*barniz_cpu(co)
+    let ws = 0.0f32
+    if especial.x < 0.0 && m.metal == 0.0 && (m.ior == 1.0 || (exacto && m.ior > 1.0)) {
+        eta = m.ior
+        if eta > 1.0 {
+            let (l, k) = capa_dielectrica(m.rugosidad, co, eta, r)
+            albedo = l
+            mas = uno.scale(k)
+            ws = l
+        }
+    } else {
+        let fa = falta(co, m.rugosidad)
+        mas = uno.add(f0.scale(fa/(1.0-fa)))
+        ws = std.num.max(motor.luminancia(schlick_cpu(f0, co)), 0.001)
+    }
+    ws *= 1.0-wc
+    let wd = motor.luminancia(dif)*(1.0-wc)*(1.0-albedo)
+    let wh = motor.luminancia(pasa)*(1.0-wc)*(1.0-albedo)
+    let t = std.num.max(1.0e-6, wc+ws+wd+wh)
+    let (tela, ancho, sesgo) = if m.tela.length_sq() > 0.0 { pelusa(m, co) } else { (math.Vec3.ZERO, 1.0f32, 0.0f32) }
+    let resto = 1.0-std.num.max(tela.x, std.num.max(tela.y, tela.z))
+    let wt = motor.luminancia(tela)
+    let pt = wt/std.num.max(wt+resto*t, 1.0e-6)
+    let k = (1.0-pt)/t
+    let piel = m.translucido*(1.0-m.metal)
+    CapasCPU { dif, pasa, f0, mas, eta, albedo, bz: m.barniz, a: std.num.max(0.001, m.rugosidad*m.rugosidad),
+        ac: std.num.max(0.001, m.barniz_rugosidad*m.barniz_rugosidad), pd: k*wd, ph: k*wh, pc: k*wc, ps: k*ws,
+        pt, tela, ancho, sesgo, resto, piel, dentro: k*wd*piel }
+}
+
+fn reflejo_base(c: CapasCPU, co: f32) -> math.Vec3 {
+    if c.eta > 0.0 { math.Vec3.splat(c.albedo) } else { schlick_cpu(c.f0, co) }
+}
+
+priv fn eje_tela(wo: math.Vec3, n: math.Vec3) -> math.Vec3 {
+    wo.sub(n.scale(n.dot(wo))).try_normalize() ?? motor.lado_camara(n)
+}
+
+priv fn distribucion(nh: f32, a: f32) -> f32 {
+    let q = 1.0+nh*nh*(a*a-1.0)
+    a*a/(PI_GGX*q*q)
+}
+
+// Valor por coseno y densidad conjunta. El paseo interior se sortea aparte.
+fn evalua_capas(c: CapasCPU, n: math.Vec3, wo: math.Vec3, wi: math.Vec3) -> (math.Vec3, f32) {
+    if c.vidrio { return evalua_vidrio(c, n, wo, wi) }
+    let co = std.num.clamp(n.dot(wo), 0.0, 1.0)
+    let ci = std.num.clamp(n.dot(wi), -1.0, 1.0)
+    if co <= 0.0 { return (math.Vec3.ZERO, 0.0) }
+    let uno = math.Vec3.splat(1.0)
+    if ci <= 0.0 {
+        let k = (1.0-c.bz*barniz_cpu(co))*(-ci)/PI_GGX
+        return (c.pasa.mul(uno.sub(reflejo_base(c, co))).scale(k), -c.ph*ci/PI_GGX)
+    }
+    let h = wo.add(wi).normalize_or_zero()
+    let oh = std.num.clamp(wo.dot(h), 0.0, 1.0)
+    let nh = std.num.clamp(n.dot(h), 0.0, 1.0)
+    let lo = lam_cpu(co, c.a)
+    let d = distribucion(nh, c.a)/(4.0*co)
+    let capa = reflejo_base(c, oh)
+    let f = if c.eta > 1.0 { c.f0.max(math.Vec3.splat(fresnel_cpu(oh, c.eta))) } else { capa }
+    let pdf = c.ps*d/(1.0+lo)+(c.pd-c.dentro)*ci/PI_GGX
+    let luz = f.mul(c.mas).scale(d/(1.0+lo+lam_cpu(ci, c.a)))
+        .add(c.dif.mul(uno.sub(capa)).scale((1.0-c.piel)*ci/PI_GGX))
+    if c.bz > 0.0 {
+        let fc = c.bz*barniz_cpu(oh)
+        let lc = lam_cpu(co, c.ac)
+        let dc = distribucion(nh, c.ac)/(4.0*co)
+        luz = luz.scale(1.0-fc).add(uno.scale(fc*dc/(1.0+lc+lam_cpu(ci, c.ac))))
+        pdf += c.pc*dc/(1.0+lc)
+    }
+    if c.pt > 0.0 {
+        let x = eje_tela(wo, n)
+        let u = c.ancho*x.dot(wi)+c.sesgo*ci
+        let v = c.ancho*n.cross(x).dot(wi)
+        let r = c.ancho/(u*u+v*v+ci*ci)
+        let p = ci/PI_GGX*r*r
+        luz = luz.scale(c.resto).add(c.tela.scale(p))
+        pdf += c.pt*p
+    }
+    (luz, pdf)
+}
+
+fn toma_capa(c: CapasCPU, n: math.Vec3, wo: math.Vec3, e: f32, mut s: u32) -> (math.Vec3, bool) {
+    if e < c.pd { return (difusa(n, mut s), true) }
+    if e < c.pd+c.ph { return (difusa(n.neg(), mut s), true) }
+    if c.pt > 0.0 && e >= 1.0-c.pt {
+        let x = eje_tela(wo, n)
+        let q = disco(mut s)
+        let z = std.f32.sqrt(std.num.max(0.0, 1.0-q.length_sq()))
+        return (x.scale(q.x-z*c.sesgo).add(n.cross(x).scale(q.y)).add(n.scale(z*c.ancho)).normalize_or_zero(), false)
+    }
+    let h = microcara(n, wo, if e < c.pd+c.ph+c.ps { c.a } else { c.ac }, mut s)
+    (h.scale(2.0*wo.dot(h)).sub(wo), false)
+}

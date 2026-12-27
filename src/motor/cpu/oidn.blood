@@ -1,0 +1,97 @@
+// OIDN en CPU usa planos FLOAT3 en memoria local, sin exportar búferes
+// Vulkan. La biblioteca se busca únicamente al solicitar esta limpieza.
+namespace motor.cpu
+
+priv fn suelta_oidn(f: u64, p: u64) needs { std.Unsafe, motor.nativo.Llama } {
+    let _ = motor.nativo.Llama.a1(f, p)
+}
+
+priv fn comprueba_oidn(error: u64, disp: u64, donde: str)
+needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let c = motor.nativo.Llama.a2(error, disp, 0)
+    if c != 0 { fail motor.gpu.Error { donde: "OIDN CPU: $donde", codigo: c } }
+}
+
+priv fn ejecuta_oidn(mut color: Vec<math.Vec3>, albedo: Vec<math.Vec3>, normal: Vec<math.Vec3>, w: u64, h: u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let windows = std.os.target() is .Windows
+    let dll = motor.nativo.Win.carga_dll(if windows { c"OpenImageDenoise.dll" } else { c"libOpenImageDenoise.so.2" })
+    if dll == 0 && !windows { dll = motor.nativo.Win.carga_dll(c"libOpenImageDenoise.so.1") }
+    if dll == 0 { fail motor.gpu.Error { donde: "falta OpenImageDenoise en PATH o LD_LIBRARY_PATH", codigo: 0 } }
+    let nuevo = motor.nativo.Win.busca(dll, c"oidnNewDevice")
+    let activa = motor.nativo.Win.busca(dll, c"oidnCommitDevice")
+    let suelta = motor.nativo.Win.busca(dll, c"oidnReleaseDevice")
+    let error = motor.nativo.Win.busca(dll, c"oidnGetDeviceError")
+    let pon = motor.nativo.Win.busca(dll, c"oidnSetSharedFilterImage")
+    let filtro = motor.nativo.Win.busca(dll, c"oidnNewFilter")
+    let libera = motor.nativo.Win.busca(dll, c"oidnReleaseFilter")
+    let listo = motor.nativo.Win.busca(dll, c"oidnCommitFilter")
+    let ejecuta = motor.nativo.Win.busca(dll, c"oidnExecuteFilter")
+    let entero = motor.nativo.Win.busca(dll, c"oidnSetFilterInt")
+    let consulta = motor.nativo.Win.busca(dll, c"oidnGetDeviceInt")
+    let activa_bool = motor.nativo.Win.busca(dll, c"oidnSetFilterBool")
+    if activa_bool == 0 { activa_bool = motor.nativo.Win.busca(dll, c"oidnSetFilter1b") }
+    if nuevo == 0 || activa == 0 || suelta == 0 || error == 0 || pon == 0 || filtro == 0 ||
+        libera == 0 || listo == 0 || ejecuta == 0 || activa_bool == 0 {
+        fail motor.gpu.Error { donde: "versión incompatible de OpenImageDenoise", codigo: 0 }
+    }
+    let disp = motor.nativo.Llama.r1(nuevo, 1)
+    if disp == 0 { fail motor.gpu.Error { donde: "OIDN no encuentra una CPU compatible", codigo: 0 } }
+    defer suelta_oidn(suelta, disp)
+    let _ = motor.nativo.Llama.a1(activa, disp)
+    comprueba_oidn(error, disp, "abrir dispositivo")?
+    let plano = w * h * 12
+    let z = motor.nativo.Zona.nueva(4 * plano + 256)
+    defer z.cierra()
+    let base = z.alinea(4)
+    for c in color { z.vec3(c) }
+    for a in albedo { z.vec3(a) }
+    for n in normal { z.vec3(n) }
+    let salida = z.ceros(plano)
+    let rgb = z.texto("color")
+    let alb = z.texto("albedo")
+    let nor = z.texto("normal")
+    let out = z.texto("output")
+    let rt = z.texto("RT")
+    let calidad = z.texto("quality")
+    let version = if consulta != 0 { motor.nativo.Llama.a2(consulta, disp, z.texto("version")) } else { 0 }
+    // Como en motor.limpia, primero se filtran por separado las dos guías.
+    for i in 0..3 {
+        let f = motor.nativo.Llama.r2(filtro, disp, rt)
+        if f == 0 { fail motor.gpu.Error { donde: "OIDN CPU: crear filtro RT", codigo: 0 } }
+        defer suelta_oidn(libera, f)
+        if i < 2 {
+            let desplazamiento = (i + 1) * plano
+            let _ = motor.nativo.Llama.a9(pon, f, if i == 0 { alb } else { nor }, base, 3, w, h, desplazamiento, 0, 0)
+            let _ = motor.nativo.Llama.a9(pon, f, out, base, 3, w, h, desplazamiento, 0, 0)
+        } else {
+            let _ = motor.nativo.Llama.a9(pon, f, rgb, base, 3, w, h, 0, 0, 0)
+            let _ = motor.nativo.Llama.a9(pon, f, alb, base, 3, w, h, plano, 0, 0)
+            let _ = motor.nativo.Llama.a9(pon, f, nor, base, 3, w, h, 2 * plano, 0, 0)
+            let _ = motor.nativo.Llama.a9(pon, f, out, salida, 3, w, h, 0, 0, 0)
+            let _ = motor.nativo.Llama.a3(activa_bool, f, z.texto("hdr"), 1)
+            let _ = motor.nativo.Llama.a3(activa_bool, f, z.texto("cleanAux"), 1)
+        }
+        if entero != 0 && version >= 20500 {
+            let _ = motor.nativo.Llama.a3(entero, f, calidad, if i == 2 { 6 } else { 5 })
+        }
+        let _ = motor.nativo.Llama.a1(listo, f)
+        comprueba_oidn(error, disp, "preparar filtro")?
+        let _ = motor.nativo.Llama.a1(ejecuta, f)
+        comprueba_oidn(error, disp, "ejecutar filtro")?
+    }
+    for i in 0..color.len() {
+        let p = salida + i * 12
+        color[i] = math.Vec3.new(motor.nativo.lee_f32(p), motor.nativo.lee_f32(p + 4), motor.nativo.lee_f32(p + 8))
+    }
+}
+
+/// Limpia la radiancia lineal antes del revelado. Si OIDN falla, no se modifica el color.
+pub fn limpia_cpu(mut color: Vec<math.Vec3>, albedo: Vec<math.Vec3>, normal: Vec<math.Vec3>, ancho: u32, alto: u32)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let n = ancho.to_u64() * alto.to_u64()
+    if n == 0 || n > image.MAX_RASTER_PIXELS || color.len() != n || albedo.len() != n || normal.len() != n {
+        fail motor.gpu.Error { donde: "OIDN CPU: dimensiones de los planos incompatibles", codigo: 0 }
+    }
+    ejecuta_oidn(mut color, albedo, normal, ancho.to_u64(), alto.to_u64())?
+}
