@@ -1,0 +1,12 @@
+id	spp	min_spp	adaptive_error	candidates	neighbours
+control16	16	8	0	0	4
+f01	1	1	0	0	4
+f08	8	8	0	0	4
+f24	24	8	0	0	4
+a16_08	16	4	0.08	0	4
+di08_c4	8	8	0	4	4
+di16_c4	16	8	0	4	4
+di16_c8	16	8	0	8	4
+di16_c16	16	8	0	16	4
+di16_c32	16	8	0	32	4
+ad16_08_c16	16	4	0.08	16	4

@@ -1,0 +1,219 @@
+// E10. Igual que en E1 salvo la cabecera N P y las P filas de emisores de doble cara.
+// DUELO_SOLO_CPU=1 valida escena, opciones y lectura de SPIR-V, sin abrir Vulkan ni OIDN.
+namespace cortos.duelo
+
+priv fn campos(lineas: Vec<str>, i: u64, n: u64) -> Vec<str> fails { std.Malformed } {
+    if i >= lineas.len() { fail std.Malformed { at: i } }
+    let v: Vec<str> = []
+    for s in lineas[i].split(" ") { v.push(s.clone()) }
+    if v.len() != n { fail std.Malformed { at: i } }
+    v
+}
+
+priv fn real(c: Vec<str>, i: u64) -> f32 fails { std.Malformed, std.Overflow } {
+    let v = std.num.parse_f32(c[i])?
+    if !std.f32.is_finite(v) { fail std.Malformed { at: i } }
+    v
+}
+
+priv fn xyz(c: Vec<str>, i: u64) -> math.Vec3 fails { std.Malformed, std.Overflow } {
+    math.Vec3.new(real(c, i)?, real(c, i + 1)?, real(c, i + 2)?)
+}
+
+// El panel de doble cara se representa sólo una vez y usa las mismas unidades de radiancia que las mallas emisoras.
+priv fn panel(mut e: motor.Escena, centro: math.Vec3, u: math.Vec3, v: math.Vec3, luz: math.Vec3) {
+    let g = motor.Malla.vacia()
+    let normal = u.cross(v).normalize_or_zero()
+    for (x, y) in [(-0.5f32, -0.5f32), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+        motor.formas.vertice(mut g, centro.add(u.scale(x)).add(v.scale(y)), normal, 0.0, 0.0)
+    }
+    g.indices = [0, 1, 2, 0, 2, 3]
+    let m = e.material(motor.Material { base: math.Vec3.ZERO, ior: 1.0, emision: luz })
+    let _ = e.objeto(e.malla(g), m, math.Transform.IDENTITY)
+}
+
+priv fn monta(texto: str, mut e: motor.Escena) -> u64 fails { std.Malformed, std.Overflow } {
+    let lineas: Vec<str> = [x.clone() for x in texto.trim().split("\n")]
+    if lineas.len() == 0 { fail std.Malformed { at: 0 } }
+    let cab: Vec<str> = []
+    for s in lineas[0].split(" ") { cab.push(s.clone()) }
+    if cab.len() != 1 && cab.len() != 2 { fail std.Malformed { at: 0 } }
+    let n = std.num.parse_u32(cab[0])?
+    let p = if cab.len() == 2 { std.num.parse_u32(cab[1])?.to_u64() } else { 1u64 }
+    if p == 0 || p > 64 { fail std.Malformed { at: 0 } }
+    let c = campos(lineas, 1, 10)?
+    let ojo = xyz(c, 0)?
+    let mira = xyz(c, 3)?
+    let arriba = xyz(c, 6)?
+    let fov = real(c, 9)?
+    if arriba.distance(math.Vec3.Y) > 0.00001 || ojo.distance(mira) == 0.0 || fov <= 0.0 || fov >= 180.0 {
+        fail std.Malformed { at: 1 }
+    }
+    e.camara = motor.Camara { ojo, mira, fov, lente: 0.0 }
+    e.cielo = motor.Cielo { cenit: math.Vec3.ZERO, horizonte: math.Vec3.ZERO, suelo: math.Vec3.ZERO, luz_sol: math.Vec3.ZERO }
+    e.revelado = motor.Revelado { exposicion: 0.0, contraste: 1.0, saturacion: 1.0, resplandor: 0.0, vineta: 0.0, grano: 0.0 }
+    let i = 2u64 + p
+    for _k in 0..n {
+        let q = campos(lineas, i, 9)?
+        let nv = std.num.parse_u32(q[0])?
+        let nt = std.num.parse_u32(q[1])?
+        if nv < 3 || nt == 0 || i + nv.to_u64() + nt.to_u64() >= lineas.len() { fail std.Malformed { at: i } }
+        let m = e.material(motor.Material { base: xyz(q, 2)?, rugosidad: real(q, 5)?, metal: real(q, 6)?, cristal: real(q, 7)?, ior: real(q, 8)? })
+        i += 1
+        let g = motor.Malla.vacia()
+        for _j in 0..nv {
+            let a = campos(lineas, i, 6)?
+            let normal = xyz(a, 3)?
+            if std.f32.abs(normal.length() - 1.0) > 0.001 { fail std.Malformed { at: i } }
+            motor.formas.vertice(mut g, xyz(a, 0)?, normal, 0.0, 0.0)
+            i += 1
+        }
+        for _j in 0..nt {
+            let a = campos(lineas, i, 3)?
+            for s in a {
+                let j = std.num.parse_u32(s)?
+                if j >= nv { fail std.Malformed { at: i } }
+                g.indices.push(j)
+            }
+            i += 1
+        }
+        let _ = e.objeto(e.malla(g), m, math.Transform.IDENTITY)
+    }
+    if i != lineas.len() { fail std.Malformed { at: i } }
+    // Los N objetos van primero como en E1. No se combinan ni se reordenan los paneles.
+    for j in 2u64..2 + p {
+        let l = campos(lineas, j, 12)?
+        let u = xyz(l, 3)?
+        let v = xyz(l, 6)?
+        let area = u.cross(v).length()
+        let luz = xyz(l, 9)?
+        if area == 0.0 || !std.f32.is_finite(area) || luz.x < 0.0 || luz.y < 0.0 || luz.z < 0.0 {
+            fail std.Malformed { at: j }
+        }
+        panel(mut e, xyz(l, 0)?, u, v, luz)
+    }
+    p
+}
+
+// Para la prueba de CPU, recuperar la geometría construida de las mallas reales.
+priv fn emisores(e: motor.Escena, p: u64) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for i in e.objetos.len() - p..e.objetos.len() {
+        let o = e.objetos[i]
+        let g = e.mallas[o.malla]
+        let m = e.materiales[o.material.to_u64()]
+        w.begin_object()
+        w.field_bool("ambas", m.cara_emisora == .Ambas && m.a_la_vista == 1.0 && o.visible && o.en_camara && o.da_sombra)
+        w.key("rgb"); w.begin_array()
+        w.f32(m.emision.x); w.f32(m.emision.y); w.f32(m.emision.z)
+        w.end_array()
+        w.key("v"); w.begin_array()
+        for x in g.vertices { w.f32(x) }
+        w.end_array()
+        w.key("t"); w.begin_array()
+        for x in g.indices { w.u64(x.to_u64()) }
+        w.end_array()
+        w.end_object()
+    }
+    w.end_array()
+    w.finish()
+}
+
+priv fn ms(inicio: u64, fin: u64) -> f32 { (fin - inicio).to_f32() / 1000000.0 }
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let t0 = std.perf.now_ns()
+    let args = std.os.args()
+    if args.len() != 9 {
+        std.sys.Stdio.eprintln("Uso: ./duelo RUTA.esc ANCHO ALTO SPP REBOTES REPETICIONES PREFIJO LIMPIAR SEMILLA")
+        return 2
+    }
+    let ancho = std.num.parse_u32(args[1]) ?? 0
+    let alto = std.num.parse_u32(args[2]) ?? 0
+    let spp = std.num.parse_u32(args[3]) ?? 0
+    let rebotes = std.num.parse_u32(args[4]) ?? 0xFFFF_FFFF
+    let repeticiones = std.num.parse_u32(args[5]) ?? 0
+    let limpiar = std.num.parse_u32(args[7]) ?? 2
+    let semilla = std.num.parse_u64(args[8]) ?? 4294967296
+    if ancho == 0 || alto == 0 || ancho > 16384 || alto > 16384 || spp == 0 || spp > 1048576 ||
+        rebotes > 1024 || repeticiones == 0 || repeticiones > 1000000 || limpiar > 1 || semilla > 4294967295 {
+        std.sys.Stdio.eprintln("Argumentos fuera de rango.")
+        return 2
+    }
+    let salida = "${args[6]}.pfm"
+    // semilla_fija=true fuerza SIEMPRE cero en esta versión. Usamos semilla y repetimos el fotograma 0.
+    let a = motor.Ajustes {
+        ancho, alto, trozos: 1, muestras: spp, rebotes, obturador: 0.0, semilla: semilla.to_u32(),
+        exacto: true, limpiar: limpiar == 1, filtro_pixel: .Caja, tope: 1.0e30,
+        cache: 0, ruleta: false, guia: false, estabiliza: 0, previos: 0, archivar: false
+    }
+    let reales = a.muestras_reales()
+    if reales != spp {
+        std.sys.Stdio.eprintln("Retina redondearía $spp muestras a $reales. Usa un recuento divisible, por ejemplo una potencia de dos.")
+        return 2
+    }
+    let e = motor.Escena.nueva()
+    let texto = std.sys.Fs.read_text(args[0]) catch {
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("El archivo de escena no es texto UTF-8.")
+            return 2
+        }
+        _ => ?
+    }
+    let paneles = monta(texto, mut e) catch {
+        std.Malformed { at } => {
+            std.sys.Stdio.eprintln("Escena no válida, índice $at.")
+            return 2
+        }
+        _ => {
+            std.sys.Stdio.eprintln("Número fuera de rango en la escena.")
+            return 2
+        }
+    }
+    let triangulos = 0u64
+    let vertices = 0u64
+    for m in e.mallas { triangulos += m.indices.len() / 3; vertices += m.vertices.len() / 8 }
+    let montaje = ms(t0, std.perf.now_ns())
+    let programas = motor.Shaders.lee("shaders")?
+    if (std.sys.Env.var("DUELO_SOLO_CPU") ?? "0") == "1" {
+        let luz = e.materiales[e.materiales.len() - 1].emision
+        std.sys.Stdio.write_out("{\"solo_cpu\":true,\"mallas_con_panel\":${e.mallas.len()},\"vertices\":$vertices,\"triangulos\":$triangulos,\"fov\":${e.camara.fov},\"panel\":[${luz.x},${luz.y},${luz.z}],\"paneles\":$paneles,\"emisores\":${emisores(e, paneles)},\"spp\":$reales,\"rebotes\":$rebotes,\"semilla\":$semilla,\"limpiar\":$limpiar,\"montaje_ms\":$montaje}\n")?
+        return 0
+    }
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try {
+                let r = motor.Render.nuevo(a, e, programas)?
+                defer r.cierra()
+                let carga = ms(t0, std.perf.now_ns())
+                let primer: f32 = 0.0
+                for i in 0..=repeticiones {
+                    let inicio = std.perf.now_ns()
+                    let t = r.fotograma(mut e, 0, { _, mut _e => () })?
+                    let hecho = std.perf.now_ns()
+                    let pfm = r.pfm()?
+                    let leido = std.perf.now_ns()
+                    let total = ms(inicio, leido)
+                    if i == 0 { primer = total }
+                    let guardar: f32 = 0.0
+                    if i == 1 {
+                        let antes = std.perf.now_ns()
+                        std.sys.Fs.write(salida, pfm)?
+                        guardar = ms(antes, std.perf.now_ns())
+                    }
+                    let huella = std.hash.wyhash(pfm.view_of(), 0)
+                    std.sys.Stdio.write_out("{\"motor\":\"retina\",\"commit\":\"910a65e97e3243ddb0aaeb0ca5c5aa2b485170eb\",\"blood\":\"0.0.23\",\"grafica\":\"${r.g.nombre}\",\"camino\":\"${r.g.camino.nombre()}\",\"controlador\":${r.g.identidad.controlador},\"ancho\":$ancho,\"alto\":$alto,\"spp\":$reales,\"rebotes\":$rebotes,\"semilla\":$semilla,\"limpiar\":$limpiar,\"i\":$i,\"paneles\":$paneles,\"mallas_con_panel\":${e.mallas.len()},\"triangulos\":$triangulos,\"montaje_ms\":$montaje,\"carga_ms\":$carga,\"primer_ms\":$primer,\"trazado_ms\":${t.trazado},\"limpieza_ms\":${t.limpieza},\"revelado_ms\":${t.revelado},\"fotograma_ms\":${ms(inicio, hecho)},\"lectura_ms\":${ms(hecho, leido)},\"total_ms\":$total,\"guardar_ms\":$guardar,\"pico_local_bytes\":${r.g.pico_local},\"envios\":${r.cuenta.envios},\"enteros\":${r.cuenta.enteros},\"rescatados\":${r.cuenta.rescatados},\"huella_pfm\":\"$huella\"}\n")?
+                    for aviso in r.avisos_nuevos() { std.sys.Stdio.eprintln("Aviso: $aviso") }
+                }
+                0
+            } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    1
+                }
+                _ => ?
+            }
+        }
+    }
+}
