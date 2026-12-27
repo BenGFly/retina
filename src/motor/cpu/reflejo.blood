@@ -121,7 +121,10 @@ fn capas_cpu(m: motor.Material, co: f32, exacto: bool) -> CapasCPU {
 fn capas_reflejo(m: motor.Material, co: f32, exacto: bool, especial: math.Vec3) -> CapasCPU {
     let uno = math.Vec3.splat(1.0)
     let r = (m.ior-1.0)/(m.ior+1.0)
-    let f0 = if especial.x >= 0.0 { especial } else { math.Vec3.splat(r*r).lerp(m.base, m.metal) }
+    let f0 = if especial.x >= 0.0 { especial }
+        else if m.metal == 0.0 { math.Vec3.splat(r*r) }
+        else if m.metal == 1.0 { m.base }
+        else { math.Vec3.splat(r*r).lerp(m.base, m.metal) }
     let dif = m.base.scale(1.0-m.metal)
     let pasa = m.hoja_color.scale(m.hoja).mul(if m.hoja_independiente { uno } else { dif })
     dif = dif.scale(1.0-m.hoja)

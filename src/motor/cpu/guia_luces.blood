@@ -66,8 +66,12 @@ fn ilumina_capas(b: Arbol, e: motor.Escena, punto: VerticeCPU, escuela: Escuela,
         let distancia = delta.length()
         if distancia <= EPS { continue }
         let d = delta.scale(1.0/distancia)
-        let (_, uv) = superficie(b, Choque { cara, t: distancia }, p)
-        let m = patrones(b, t, p, evalua(e, e.materiales[t.material], uv, p))
+        // Las luces uniformes no dependen de la posición ni de las UV.
+        let m = e.materiales[t.material]
+        if m.patron != .Liso || m.pelo is .Some(_) || m.mapa_emision.imagen != 0 || m.usa_alfa() {
+            let (_, uv) = superficie(b, Choque { cara, t: distancia }, p)
+            m = patrones(b, t, p, evalua(e, m, uv, p))
+        }
         let factor = b.area*t.normal.dot(d).abs()/(mezcla*distancia*distancia)
         // Ambos caminos usan el área total como referencia para el peso MIS.
         // La probabilidad real del tramo ya se compensa en factor.

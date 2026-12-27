@@ -1,0 +1,255 @@
+namespace motor.cpu
+
+// Índices pares para los nodos internos e impares para las hojas originales.
+// Las caras no cambian de orden: se conservan las áreas acumuladas de los emisores.
+@derive(Copy)
+struct Nodo4 {
+    bajo: Grupo
+    alto: Grupo
+    hijos: [u32; 4]
+    mascara: u32
+}
+
+// Colapsa el mayor subárbol de la frontera hasta ocupar las cuatro vías.
+// La máscara descarta el relleno cuando quedan menos de cuatro hijos.
+fn agrupa(mut b: Arbol, raiz: u64) -> u64 {
+    if b.nodos[raiz].cantidad != 0 { return raiz*2+1 }
+    let indices = [raiz; 4]
+    let n = 1u64
+    while n < 4 {
+        let mejor = 1u64
+        let p = 0u64
+        for j in 0..n {
+            let i = indices[j]
+            let tam = b.nodos[i].salto-i
+            if tam > mejor { p = j; mejor = tam }
+        }
+        if mejor == 1 { break }
+        indices[p] += 1
+        indices[n] = b.nodos[indices[p]].salto
+        n += 1
+    }
+    let k = b.anchos.len()
+    let a = b.nodos[indices[0]]
+    let c = b.nodos[indices[1]]
+    let d = b.nodos[indices[2]]
+    let e = b.nodos[indices[3]]
+    b.anchos.push(Nodo4 { bajo: junta(a.bajo,c.bajo,d.bajo,e.bajo),
+        alto: junta(a.alto,c.alto,d.alto,e.alto), hijos: [0u32;4], mascara: (1u32 << n.to_u32())-1 })
+    for i in 0..n {
+        let hijo = agrupa(mut b, indices[i])
+        b.anchos[k].hijos[i] = hijo.to_u32()
+    }
+    k*2
+}
+
+@inline(always)
+fn recorre4(b: Arbol, r: Rayo, tope: f32, cualquiera: bool) -> Choque {
+    let h = Choque { t: tope, cara: b.caras.len() }
+    let o = junta(r.o,r.o,r.o,r.o)
+    let v = math.Vec3.new(1.0/r.d.x,1.0/r.d.y,1.0/r.d.z)
+    let inv = junta(v,v,v,v)
+    // Al descender quedan a lo sumo tres hermanos más por visitar.
+    // Si no caben, reinicia sin pila sobre las mismas hojas.
+    let pila = [0u32; 24]
+    let cerca = [0.0f32; 24]
+    let usados = 0u64
+    let i = 0u32
+    while true {
+        if (i & 1) == 0 {
+            let k = (i >> 1).to_u64()
+            let ax = (b.anchos[k].bajo.x-o.x)*inv.x
+            let ay = (b.anchos[k].bajo.y-o.y)*inv.y
+            let az = (b.anchos[k].bajo.z-o.z)*inv.z
+            let bx = (b.anchos[k].alto.x-o.x)*inv.x
+            let by = (b.anchos[k].alto.y-o.y)*inv.y
+            let bz = (b.anchos[k].alto.z-o.z)*inv.z
+            let lo = std.simd.f32x4.max(std.simd.f32x4.splat(EPS), std.simd.f32x4.max(std.simd.f32x4.min(ax,bx),
+                std.simd.f32x4.max(std.simd.f32x4.min(ay,by),std.simd.f32x4.min(az,bz))))
+            let hi = std.simd.f32x4.min(std.simd.f32x4.splat(h.t), std.simd.f32x4.min(std.simd.f32x4.max(ax,bx),
+                std.simd.f32x4.min(std.simd.f32x4.max(ay,by),std.simd.f32x4.max(az,bz))))
+            let mask = std.simd.boolx4.bitmask(lo <= hi) & b.anchos[k].mascara
+            if mask != 0 {
+                let primero = mask.trailing_zeros().to_u64()
+                mask = mask & (mask-1)
+                if mask != 0 {
+                    if usados+3 > pila.len() { return binario(b,r,tope,cualquiera) }
+                    let t = std.simd.f32x4.to_array(lo)
+                    while mask != 0 {
+                        let otro = mask.trailing_zeros().to_u64()
+                        mask = mask & (mask-1)
+                        if t[otro] < t[primero] {
+                            let tmp = primero
+                            primero = otro
+                            otro = tmp
+                        }
+                        pila[usados] = b.anchos[k].hijos[otro]
+                        cerca[usados] = t[otro]
+                        usados += 1
+                    }
+                }
+                i = b.anchos[k].hijos[primero]
+                continue
+            }
+        } else {
+            let n = b.nodos[(i >> 1).to_u64()]
+            cuatro(mut h, r, n, b, b.paquetes[n.paquete], tope)
+            if cualquiera && h.t < tope { return h }
+        }
+        while usados > 0 && cerca[usados-1] > h.t { usados -= 1 }
+        if usados == 0 { break }
+        usados -= 1
+        i = pila[usados]
+    }
+    h
+}
+
+@derive(Copy)
+struct Centro { punto: math.Vec3, indice: u64 }
+
+// Reproduce la partición de divide sobre centros ligeros para que cambiar
+// el BVH no cambie la elección de emisor, los fotones ni los desempates.
+fn ordena_centros(mut v: Vec<Centro>, inicio: u64, fin: u64) {
+    if fin-inicio <= 4 { return }
+    let minimo = math.Vec3.splat(1.0e30)
+    let maximo = minimo.neg()
+    for i in inicio..fin {
+        minimo = minimo.min(v[i].punto)
+        maximo = maximo.max(v[i].punto)
+    }
+    let d = maximo.sub(minimo)
+    let eje = if d.x >= d.y && d.x >= d.z { math.Vec3.X } else if d.y >= d.z { math.Vec3.Y } else { math.Vec3.Z }
+    let corte = minimo.add(maximo).dot(eje)*0.5
+    let medio = inicio
+    for i in inicio..fin {
+        if v[i].punto.dot(eje) < corte {
+            v.swap(i,medio)
+            medio += 1
+        }
+    }
+    let limite = (fin-inicio+7)/8
+    if medio-inicio < limite || fin-medio < limite { medio = inicio+(fin-inicio)/2 }
+    ordena_centros(mut v,inicio,medio)
+    ordena_centros(mut v,medio,fin)
+}
+
+fn prepara4(mut b: Arbol) {
+    let n = b.caras.len()
+    let centros: Vec<Centro> = Vec.with_capacity(n)
+    for i in 0..n { centros.push(Centro { punto: centro(b.caras[i]), indice: i }) }
+    ordena_centros(mut centros,0,n)
+    let caras: Vec<Triangulo> = Vec.with_capacity(n)
+    let cajas: Vec<Limites> = Vec.with_capacity(n)
+    b.indices = Vec.with_capacity(n)
+    for i in 0..n {
+        let t = b.caras[centros[i].indice]
+        caras.push(t)
+        let u = t.a.add(t.u)
+        let v = t.a.add(t.v)
+        cajas.push(Limites { bajo: t.a.min(u).min(v), alto: t.a.max(u).max(v), punto: centros[i].punto, indice: i })
+    }
+    b.caras = caras
+    parte4(mut b,mut cajas,0,n,0)
+    let _ = agrupa(mut b,0)
+}
+
+@derive(Copy)
+struct Limites { bajo: math.Vec3, alto: math.Vec3, punto: math.Vec3, indice: u64 }
+
+// Heurística de área superficial (SAH) en ocho cubetas por eje.
+// La mediana acota la profundidad incluso si todos los centros coinciden.
+fn parte4(mut b: Arbol, mut cajas: Vec<Limites>, inicio: u64, fin: u64, nivel: u64) {
+    let bajo = math.Vec3.splat(1.0e30)
+    let alto = bajo.neg()
+    let minimo = bajo
+    let maximo = alto
+    for i in inicio..fin {
+        let l = cajas[i]
+        bajo = bajo.min(l.bajo)
+        alto = alto.max(l.alto)
+        minimo = minimo.min(l.punto)
+        maximo = maximo.max(l.punto)
+    }
+    let k = b.nodos.len()
+    let hoja = fin-inicio <= 4
+    let margen = bajo.abs().max(alto.abs()).add(math.Vec3.splat(1.0)).scale(1.0e-6)
+    b.nodos.push(Nodo { bajo: bajo.sub(margen), alto: alto.add(margen), salto: k+1,
+        inicio, cantidad: if hoja { fin-inicio } else { 0 }, paquete: b.paquetes.len() })
+    if hoja {
+        for i in inicio..fin { b.indices.push(cajas[i].indice) }
+        let a = b.caras[b.indices[inicio]]
+        let c = b.caras[b.indices[std.num.min(inicio+1,fin-1)]]
+        let d = b.caras[b.indices[std.num.min(inicio+2,fin-1)]]
+        let e = b.caras[b.indices[fin-1]]
+        b.paquetes.push(Paquete { a: junta(a.a,c.a,d.a,e.a), u: junta(a.u,c.u,d.u,e.u), v: junta(a.v,c.v,d.v,e.v) })
+        return
+    }
+    let d = maximo.sub(minimo)
+    let eje = if d.x >= d.y && d.x >= d.z { math.Vec3.X } else if d.y >= d.z { math.Vec3.Y } else { math.Vec3.Z }
+    let corte = minimo.add(maximo).dot(eje)*0.5
+    if fin-inicio >= 10 && nivel < 32 { elige_plano(cajas,inicio,fin,minimo,maximo,mut eje,mut corte) }
+    let medio = inicio
+    for i in inicio..fin {
+        let p = cajas[i].punto
+        if p.x*eje.x+p.y*eje.y+p.z*eje.z < corte {
+            cajas.swap(i,medio)
+            medio += 1
+        }
+    }
+    if medio == inicio || medio == fin || nivel >= 32 { medio = inicio+(fin-inicio)/2 }
+    parte4(mut b,mut cajas,inicio,medio,nivel+1)
+    parte4(mut b,mut cajas,medio,fin,nivel+1)
+    b.nodos[k].salto = b.nodos.len()
+}
+
+@derive(Copy)
+struct Cubeta {
+    bajo: math.Vec3 = math.Vec3.splat(1.0e30)
+    alto: math.Vec3 = math.Vec3.splat(-1.0e30)
+    n: u64 = 0
+}
+
+@inline(always)
+fn union_caja(a: Cubeta, b: Cubeta) -> Cubeta {
+    Cubeta { bajo: a.bajo.min(b.bajo), alto: a.alto.max(b.alto), n: a.n+b.n }
+}
+
+@inline(always)
+fn coste(c: Cubeta) -> f32 {
+    if c.n == 0 { return 0.0 }
+    let d = c.alto.sub(c.bajo)
+    (d.x*d.y+d.y*d.z+d.z*d.x)*c.n.to_f32()
+}
+
+fn elige_plano(cajas: Vec<Limites>, inicio: u64, fin: u64, minimo: math.Vec3, maximo: math.Vec3,
+    mut eje: math.Vec3, mut corte: f32) {
+    let mejor = 3.0e38f32
+    for j in 0..3 {
+        let dir = if j == 0 { math.Vec3.X } else if j == 1 { math.Vec3.Y } else { math.Vec3.Z }
+        let base = minimo.dot(dir)
+        let paso = (maximo.dot(dir)-base)/8.0
+        if paso <= 1.0e-10 { continue }
+        let cubetas = [Cubeta {}; 8]
+        for i in inicio..fin {
+            let t = cajas[i]
+            let coord = if j == 0 { t.punto.x } else if j == 1 { t.punto.y } else { t.punto.z }
+            let k = std.num.min(7u64,((coord-base)/paso).to_u32_sat().to_u64())
+            let c = Cubeta { bajo: t.bajo, alto: t.alto, n: 1 }
+            cubetas[k] = union_caja(cubetas[k],c)
+        }
+        let izq = Cubeta {}
+        let der = [Cubeta {};8]
+        der[7] = cubetas[7]
+        for k in 1..7 { der[7-k] = union_caja(der[8-k],cubetas[7-k]) }
+        for k in 1..8 {
+            izq = union_caja(izq,cubetas[k-1])
+            if izq.n == 0 || der[k].n == 0 { continue }
+            let c = coste(izq)+coste(der[k])
+            if c < mejor {
+                mejor = c
+                eje = dir
+                corte = base+k.to_f32()*paso
+            }
+        }
+    }
+}

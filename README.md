@@ -260,9 +260,15 @@ blood test
 python3 benchmark/cpu.py
 ```
 
+For long CPU renders, build the loader with full link-time optimization. It takes longer to compile but lets the compiler inline vector math across packages. The render arguments are the same.
+
+```sh
+blood build cortos.carga.main --release --opt 3 --lto full -o salida/carga
+```
+
 The material demo and GLB loader accept `--cpu output.png [width] [samples] [workers] [simd|scalar] [oidn]`. The defaults are 320 pixels wide, 8 samples per pixel, 4 workers and SIMD. Height is floor(width × 9/16). Both trace one pose with up to five bounces. The CPU path honors camera lens shift and the near plane. Omit the switch for the original GPU behavior. CPU runs need no Vulkan loader, driver, shaders or external denoiser.
 
-From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. The still path uses `ancho`, `alto`, `muestras`, `rebotes`, `rebotes_humo`, `semilla`, `busca_cielo`, `filtro_pixel`, `ancho_filtro`, `detalle`, `tope` and `causticas`. Set `limpiar: false` or `exacto: true` to bypass the CPU bilateral filter. Each call expands instances into world-space triangles, builds a binary BVH and gives workers interleaved rows with per-pixel random streams. SIMD tests up to four triangles in each triangle-only leaf. Mixed leaves use scalar intersections. Packing adds memory and can cost more than it saves on small scenes.
+From a film, call `motor.cpu.fotograma(e, a, motor.cpu.Opciones { hilos: 4, vectorial: true })` inside `provide { std.tasks.PoolTasks }`. Pass a posed `motor.Escena` with valid indices and positive dimensions and sample count. The result is opaque RGBA8 for `motor.png.codifica_rgb`. The still path uses `ancho`, `alto`, `muestras`, `rebotes`, `rebotes_humo`, `semilla`, `busca_cielo`, `filtro_pixel`, `ancho_filtro`, `detalle`, `tope` and `causticas`. Set `limpiar: false` or `exacto: true` to bypass the CPU bilateral filter. Each call expands instances into world-space geometry and gives workers interleaved rows with per-pixel random streams. On triangle-only scenes with at least 32 triangles, SIMD uses a binned surface-area heuristic to group triangles and tests four child bounds at once, visiting the nearest first. It keeps the scalar face order for sampling lights and breaking ties. Axis-parallel rays and full traversal stacks use the binary traversal. Small scenes and scenes with swept curves keep the original binary builder. SIMD still tests up to four triangles per triangle-only leaf. The wide tree uses extra memory and build time, which can outweigh the savings on very small renders.
 
 For animated shots, pass `--cpu frame output.png [width] [shutter steps] [samples per step] [neighbors] [adaptive limit] [oidn]` to the Fair or Candle. Defaults are 320, 1, 2, 0 and 1. These use four workers, SIMD and the film aspect ratio. Each step calls the original pose function and rebuilds the BVH. `motor.cpu.animado` uses `fps`, `obturador`, `trozos` and `semilla_fija`, accumulating linear light before grading.
 

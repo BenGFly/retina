@@ -41,6 +41,7 @@ fn huella_cpu(b: Arbol, t: Triangulo, d: math.Vec3, distancia: f32, fov: f32, al
     math.Vec2.new(du.length(), dv.length()).scale(pixel / std.num.max(area, 1.0e-30))
 }
 
+@inline(always)
 priv fn rgba16(x: u32, y: u32) -> math.Vec4 {
     math.Vec4.new((x & 65535).to_f32(), (x >> 16).to_f32(), (y & 65535).to_f32(), (y >> 16).to_f32()).scale(1.0 / 65535.0)
 }
@@ -65,10 +66,29 @@ fn nivel_alta(f: motor.NivelOriginal, t: motor.Textura, uv: math.Vec2) -> math.V
     c.extend(if t.ignora_alfa { 1.0 } else { q.w })
 }
 
+@inline(always)
 priv fn lee_nivel(d: Vec<u32>, base: u64, i: u64, color: bool) -> math.Vec4 {
     if color { return rgba16(d[base + 2*i], d[base + 2*i + 1]) }
     let c = d[base + i]
     math.Vec4.new((c & 255).to_f32(), ((c >> 8) & 255).to_f32(), ((c >> 16) & 255).to_f32(), 255.0).scale(1.0 / 255.0)
+}
+
+// Los texeles de la pirámide son enteros normalizados. En [0,1] no hay
+// infinitos ni desbordamiento. Conserva los intermedios f64 de std.f32.lerp.
+@inline(always)
+priv fn canal_nivel(x: f32, y: f32, t: f64) -> f32 {
+    if t == 1.0 { return y }
+    let a = x.to_f64()
+    let b = y.to_f64()
+    if x == 0.0 || y == 0.0 { return (t*b+(1.0-t)*a).to_f32() }
+    (a+t*(b-a)).to_f32()
+}
+
+@inline(always)
+priv fn mezcla_nivel(a: math.Vec4, b: math.Vec4, t: f32) -> math.Vec4 {
+    let k = t.to_f64()
+    math.Vec4.new(canal_nivel(a.x,b.x,k), canal_nivel(a.y,b.y,k),
+        canal_nivel(a.z,b.z,k), canal_nivel(a.w,b.w,k))
 }
 
 priv fn bilineal(d: Vec<u32>, t: motor.Textura, uv: math.Vec2, color: bool, nivel: u32) -> math.Vec4 {
@@ -77,9 +97,9 @@ priv fn bilineal(d: Vec<u32>, t: motor.Textura, uv: math.Vec2, color: bool, nive
     let base = d[3 + nivel.to_u64()].to_u64()
     let (x, u, a) = vecinos(uv.x, w, t.u)
     let (y, v, b) = vecinos(uv.y, h, t.v)
-    let fila0 = lee_nivel(d, base, y * w + x, color).lerp(lee_nivel(d, base, y * w + u, color), a)
-    let fila1 = lee_nivel(d, base, v * w + x, color).lerp(lee_nivel(d, base, v * w + u, color), a)
-    fila0.lerp(fila1, b)
+    let fila0 = mezcla_nivel(lee_nivel(d, base, y * w + x, color), lee_nivel(d, base, y * w + u, color), a)
+    let fila1 = mezcla_nivel(lee_nivel(d, base, v * w + x, color), lee_nivel(d, base, v * w + u, color), a)
+    mezcla_nivel(fila0, fila1, b)
 }
 
 priv fn trilineal(d: Vec<u32>, t: motor.Textura, uv: math.Vec2, color: bool, huella: math.Vec2) -> math.Vec4 {
@@ -88,7 +108,7 @@ priv fn trilineal(d: Vec<u32>, t: motor.Textura, uv: math.Vec2, color: bool, hue
     let k = nivel.to_u32_sat()
     let a = bilineal(d, t, uv, color, k)
     if k == d[2] || nivel == k.to_f32() { return a }
-    a.lerp(bilineal(d, t, uv, color, k+1), nivel - k.to_f32())
+    mezcla_nivel(a, bilineal(d, t, uv, color, k+1), nivel - k.to_f32())
 }
 
 fn mapa_nivel(tabla: MapasCPU, e: motor.Escena, t: motor.Textura, uv: math.Vec2, color: bool, huella: math.Vec2) -> math.Vec4 {
@@ -98,4 +118,14 @@ fn mapa_nivel(tabla: MapasCPU, e: motor.Escena, t: motor.Textura, uv: math.Vec2,
         if !color && tabla.datos[i].len() > 0 { return trilineal(tabla.datos[i], t, uv, false, huella) }
     }
     mapa(e, t, uv, color)
+}
+
+test "CPU: el filtro de texeles normalizados conserva el redondeo de lerp" {
+    for a in [0.0f32, 1.0/65535.0, 0.25, 0.8, 1.0] {
+        for b in [0.0f32, 1.0/255.0, 0.6, 1.0] {
+            for t in [0.0f32, 0.001, 0.33333, 0.5, 0.99999994, 1.0] {
+                assert canal_nivel(a,b,t.to_f64()) == std.f32.lerp(a,b,t)
+            }
+        }
+    }
 }
