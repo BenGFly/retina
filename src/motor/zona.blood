@@ -26,8 +26,8 @@ priv fn caja_de(e: Escena, cuales: Vec<u64>, ancho: u32, alto: u32) -> Option<Ca
             let q = o.t.transform_point3(p).sub(c.ojo)
             let z = q.dot(frente)
             if z > 0.01 {
-                let x = ancho.to_f32() * 0.5 + q.dot(lado) / z * por
-                let y = alto.to_f32() * 0.5 - q.dot(arriba) / z * por
+                let x = ancho.to_f32() * 0.5 + q.dot(lado) / z * por - desvio_seguro(c.desvio_x) * por
+                let y = alto.to_f32() * 0.5 - q.dot(arriba) / z * por + desvio_seguro(c.desvio_y) * por
                 let r = c.lente * std.f32.abs(1.0 / foco - 1.0 / z) * por + 4.0
                 x0 = std.f32.min(x0, x - r)
                 y0 = std.f32.min(y0, y - r)

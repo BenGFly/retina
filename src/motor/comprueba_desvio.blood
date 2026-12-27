@@ -1,0 +1,330 @@
+// El desvío de la lente, comprobado sin repetir aquí las cuentas del trazador: una imagen de 64 × 64 con desvío tiene que ser una
+// esquina de otra de 128 × 128, con el doble de tangente y sin desvío, porque sus píxeles salen por los mismos rayos.
+// Se mira así cada camino que va de un píxel a un rayo o al revés: el trazador, la lente con sus faroles, el plano cercano,
+// la cámara que se mueve con el obturador abierto, lo primero que ve cada píxel y los pasos del estabilizador.
+namespace motor.comprueba_desvio
+
+priv const LADO: u64 = 64
+/// El ángulo cuya media tangente es 0,5: la mitad que con 90°.
+priv const MEDIO: f32 = 53.130102
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn en(p: math.Vec3, lado: f32) -> math.Transform {
+    math.Transform.from_translation(p).mul(math.Transform.from_scale(math.Vec3.splat(lado)))
+}
+
+/// Nada se repite de una esquina a otra de la imagen: quien confunda un lado con otro, o el ancho con el alto, no acierta.
+/// Devuelve también el farol, que solo se enseña con lente y queda fuera de la imagen pequeña mientras no tenga desvío.
+priv fn escena() -> (motor.Escena, u64) {
+    let e = motor.Escena.nueva()
+    let gris = math.Vec3.splat(0.6)
+    e.cielo = motor.Cielo { cenit: gris, horizonte: gris, suelo: gris }
+    let suelo = e.malla(motor.formas.suelo(40.0, 40.0))
+    let caja = e.malla(motor.formas.caja(v3(1.0, 1.0, 1.0), 0.05, 2))
+    let bola = e.malla(motor.formas.esfera(16, 24))
+    let mate = e.material(motor.Material { base: v3(0.5, 0.5, 0.5), rugosidad: 0.9 })
+    let rojo = e.material(motor.Material { base: v3(0.8, 0.1, 0.1), rugosidad: 0.6 })
+    let verde = e.material(motor.Material { base: v3(0.1, 0.7, 0.2), rugosidad: 0.4 })
+    let azul = e.material(motor.Material { base: v3(0.1, 0.2, 0.8), rugosidad: 0.5 })
+    let ocre = e.material(motor.Material { base: v3(0.8, 0.6, 0.1), rugosidad: 0.5 })
+    let brasa = e.material(motor.Material { base: math.Vec3.ZERO, emision: v3(3.0, 2.0, 1.0) })
+    let luz = e.material(motor.Material { base: math.Vec3.ZERO, emision: math.Vec3.splat(4000.0), farol: true })
+    let _ = e.objeto(suelo, mate, math.Transform.from_translation(v3(0.0, -2.5, 0.0)))
+    let _ = e.objeto(caja, rojo, en(v3(-2.5, 1.5, 0.0), 1.5))
+    let _ = e.objeto(bola, verde, en(v3(-2.0, -1.0, 1.0), 0.8))
+    let _ = e.objeto(caja, azul, en(v3(3.0, 2.5, -2.0), 1.2).mul(math.Transform.from_rotation_y(0.6)))
+    // El plano cercano de la prueba corta esta bola por la mitad.
+    let _ = e.objeto(bola, ocre, en(v3(1.5, -1.2, 2.5), 0.5))
+    let _ = e.objeto(caja, brasa, en(v3(0.8, 0.9, 0.0), 0.4))
+    let farol = e.objeto(bola, luz, en(v3(-16.0, 14.0, -14.0), 0.05))
+    e.objetos[farol].visible = false
+    (e, farol)
+}
+
+priv fn camara(fov: f32) -> motor.Camara {
+    // Ladeada, para que el desvío tenga que seguir los ejes de la cámara y no los del mundo.
+    motor.Camara { ojo: v3(0.0, 0.0, 6.0), mira: math.Vec3.ZERO, giro: 0.2, fov }
+}
+
+/// Traza la escena con `c`, que avanza `viaje` mientras el obturador está abierto, y devuelve la luz y lo primero que ve cada píxel.
+priv fn foto(lado: u64, c: motor.Camara, viaje: math.Vec3) -> (Vec<f32>, Vec<u32>)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let (e, farol) = escena()
+    e.camara = c
+    e.objetos[farol].visible = c.lente > 0.0
+    let quieta = viaje.length() == 0.0
+    let aj = motor.Ajustes {
+        ancho: lado.to_u32(), alto: lado.to_u32(), trozos: if quieta { 1 } else { 4 }, muestras: 64, rebotes: 2, cache: 0,
+        limpiar: false, validar: true
+    }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { t, mut x =>
+        let paso = viaje.scale(t * 48.0)
+        x.camara = motor.Camara { ojo: c.ojo.add(paso), mira: c.mira.add(paso), ..c }
+    })?
+    (r.plano(.Luz)?, r.primero()?)
+}
+
+priv fn media(v: Vec<f32>, ancho: u64, x0: u64, y0: u64) -> f32 {
+    let s: f32 = 0.0
+    for y in y0..y0 + 16 {
+        for x in x0..x0 + 16 {
+            let i = (y * ancho + x) * 3
+            s += v[i] + v[i + 1] + v[i + 2]
+        }
+    }
+    s / 768.0
+}
+
+/// La mayor diferencia entre las ventanas de 16 píxeles de la imagen pequeña y las de la esquina (x0, y0) de la grande,
+/// respecto al brillo de cada una.
+priv fn difiere(chica: Vec<f32>, grande: Vec<f32>, ancho: u64, x0: u64, y0: u64) -> f32 {
+    let peor: f32 = 0.0
+    for j in 0..LADO / 16 {
+        for i in 0..LADO / 16 {
+            let a = media(chica, LADO, i * 16, j * 16)
+            let b = media(grande, ancho, x0 + i * 16, y0 + j * 16)
+            peor = std.f32.max(peor, std.f32.abs(a - b) / (0.1 + b))
+        }
+    }
+    peor
+}
+
+/// Píxeles de la imagen pequeña que no ven lo mismo que los de la esquina (x0, y0) de la grande: otro objeto, otro triángulo
+/// u otra distancia. El segundo número son los que ven algo.
+priv fn otros(chica: Vec<u32>, grande: Vec<u32>, ancho: u64, x0: u64, y0: u64) -> (u64, u64) {
+    let malos: u64 = 0
+    let llenos: u64 = 0
+    for y in 0..LADO {
+        for x in 0..LADO {
+            let a = (y * LADO + x) * 3
+            let b = ((y0 + y) * ancho + x0 + x) * 3
+            let da = std.f32.from_bits(chica[a])
+            let db = std.f32.from_bits(grande[b])
+            if da > 0.0 { llenos += 1 }
+            if chica[a + 1] != grande[b + 1] || chica[a + 2] != grande[b + 2] || std.f32.abs(da - db) > 0.001 * std.f32.abs(db) { malos += 1 }
+        }
+    }
+    (malos, llenos)
+}
+
+priv fn dice(bien: bool, texto: str) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $texto\n")?
+    if bien { 0 } else { 1 }
+}
+
+/// Una variante de la cámara, entera y en las dos esquinas opuestas. Cada esquina tiene que coincidir con la suya y no con la otra.
+priv fn esquinas(nombre: str, base: motor.Camara, viaje: math.Vec3, margen: f32) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let (grande, g1) = foto(2 * LADO, motor.Camara { fov: 90.0, ..base }, viaje)?
+    let mal: u8 = 0
+    // Con +x el encuadre va a la derecha y con +y hacia arriba; la primera fila de la imagen es la de arriba.
+    for k in 0..2u64 {
+        let derecha = k == 0
+        let x0 = if derecha { LADO } else { 0 }
+        let y0 = if derecha { LADO } else { 0 }
+        let lugar = if derecha { "abajo a la derecha" } else { "arriba a la izquierda" }
+        let c = motor.Camara { fov: MEDIO, desvio_x: if derecha { 0.5 } else { -0.5 }, desvio_y: if derecha { -0.5 } else { 0.5 }, ..base }
+        let (chica, c1) = foto(LADO, c, viaje)?
+        let d = difiere(chica, grande, 2 * LADO, x0, y0)
+        let cruzada = difiere(chica, grande, 2 * LADO, LADO - x0, LADO - y0)
+        mal += dice(d < margen && cruzada > 10.0 * margen, "$nombre, $lugar: difiere $d (margen $margen) y de la esquina contraria $cruzada")?
+        let (malos, llenos) = otros(c1, g1, 2 * LADO, x0, y0)
+        let (cruzados, _) = otros(c1, g1, 2 * LADO, LADO - x0, LADO - y0)
+        mal += dice(malos * 200 <= LADO * LADO && llenos > 256 && cruzados > 256,
+            "$nombre, $lugar, lo primero que se ve: $malos píxeles distintos de $llenos con algo, y $cruzados con la esquina contraria")?
+    }
+    mal
+}
+
+/// Un cuadro que brilla, de cara a +Z.
+priv fn cuadro() -> motor.Malla {
+    let m = motor.Malla.vacia()
+    for i in 0..4 {
+        let u = (i % 2).to_f32()
+        let v = (i / 2).to_f32()
+        motor.formas.vertice(mut m, v3(u - 0.5, v - 0.5, 0.0), math.Vec3.Z, u, v)
+    }
+    m.indices = [0, 1, 2, 2, 1, 3]
+    m
+}
+
+/// Tres cuadros en un mismo plano, a 4 m. `mueve` da la cámara de cada momento del obturador, de 0 a 1.
+priv fn plano(mueve: f32 -> motor.Camara) -> Vec<f32>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let negro = math.Vec3.ZERO
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    let m = e.malla(cuadro())
+    let brillos: [f32; 3] = [1.0, 2.0, 4.0]
+    let sitios: [math.Vec3; 3] = [v3(0.3, 0.2, 0.0), v3(-0.9, -0.5, 0.0), v3(1.2, -0.9, 0.0)]
+    for i in 0..3 {
+        let luz = e.material(motor.Material { base: negro, emision: math.Vec3.splat(brillos[i]), adorno: true })
+        let _ = e.objeto(m, luz, en(sitios[i], 0.5 + 0.2 * i.to_f32()))
+    }
+    e.camara = mueve(0.0)
+    let aj = motor.Ajustes { ancho: LADO.to_u32(), alto: LADO.to_u32(), trozos: 4, muestras: 64, rebotes: 0, cache: 0, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { t, mut x => x.camara = mueve(t * 48.0) })?
+    r.plano(.Luz)?
+}
+
+/// Cambiar el desvío con el obturador abierto barre la imagen igual que llevar la cámara de lado sin girarla, para lo que
+/// está en un plano de frente: a 4 m, una tangente de desvío son 4 m de viaje.
+priv fn barrido() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let quieta = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: MEDIO, desvio_x: 0.1, desvio_y: -0.05 }
+    let con_desvio = plano({ u => motor.Camara { desvio_x: 0.1 + 0.25 * u, desvio_y: -0.05 + 0.2 * u, ..quieta } })?
+    let con_viaje = plano({ u =>
+        let lado = v3(1.0 * u, 0.8 * u, 0.0)
+        motor.Camara { ojo: quieta.ojo.add(lado), mira: quieta.mira.add(lado), ..quieta }
+    })?
+    let parada = plano({ _ => quieta })?
+    let d = difiere(con_desvio, con_viaje, LADO, 0, 0)
+    let sin = difiere(con_desvio, parada, LADO, 0, 0)
+    dice(d < 0.02 && sin > 0.2, "desvío que cambia con el obturador abierto: difiere $d de la cámara que viaja y $sin de la quieta")?
+}
+
+/// Un cuadro de medio metro en (0,8, 0,4), a 4 m de una cámara con desvío (0,3, −0,2), y dónde cae el centro de su brillo, en
+/// píxeles. Es la única cuenta que se hace aquí a mano, y la que dice que el desvío va en tangentes también cuando la imagen no
+/// es cuadrada. Cycles (Blender 5.1) lo deja en el mismo sitio, a menos de 0,02 píxeles, con el `shift_x` y el `shift_y` que
+/// dice `Camara`: 0,2 y −0,1333 con 96 × 64, y 0,3 y −0,2 con 64 × 96.
+priv fn cuadro_suelto(ancho: u32, alto: u32, x: f32, y: f32) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let negro = math.Vec3.ZERO
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    let luz = e.material(motor.Material { base: negro, emision: math.Vec3.ONE, adorno: true })
+    let _ = e.objeto(e.malla(cuadro()), luz, en(v3(0.8, 0.4, 0.0), 0.5))
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: negro, fov: MEDIO, desvio_x: 0.3, desvio_y: -0.2 }
+    let aj = motor.Ajustes { ancho, alto, trozos: 1, muestras: 64, rebotes: 0, cache: 0, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+    let v = r.plano(.Luz)?
+    let suma: f32 = 0.0
+    let sx: f32 = 0.0
+    let sy: f32 = 0.0
+    for j in 0..alto.to_u64() {
+        for i in 0..ancho.to_u64() {
+            let b = v[(j * ancho.to_u64() + i) * 3]
+            suma += b
+            sx += b * (i.to_f32() + 0.5)
+            sy += b * (j.to_f32() + 0.5)
+        }
+    }
+    let cx = sx / std.f32.max(suma, 0.000001)
+    let cy = sy / std.f32.max(suma, 0.000001)
+    dice(std.f32.abs(cx - x) < 0.05 && std.f32.abs(cy - y) < 0.05, "el cuadro, con $ancho × $alto, cae en ($cx, $cy) y se espera en ($x, $y)")?
+}
+
+/// Un farol desenfocado en una imagen negra. `mueve` da la cámara de cada momento del obturador, de 0 a 1.
+/// Devuelve toda la luz que llega y cuántos píxeles la reciben.
+priv fn farol_solo(mueve: f32 -> motor.Camara) -> (f32, u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let negro = math.Vec3.ZERO
+    e.cielo = motor.Cielo { cenit: negro, horizonte: negro, suelo: negro }
+    let luz = e.material(motor.Material { base: negro, emision: math.Vec3.splat(4000.0), farol: true })
+    let _ = e.objeto(e.malla(motor.formas.esfera(16, 24)), luz, en(v3(0.0, 0.0, -6.0), 0.05))
+    e.camara = mueve(0.0)
+    // Un solo instante para todo el obturador: el desvío de la mitad queda a más de 11 píxeles de los dos extremos.
+    let aj = motor.Ajustes { ancho: LADO.to_u32(), alto: LADO.to_u32(), trozos: 1, muestras: 256, rebotes: 0, cache: 0, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 0, { t, mut x => x.camara = mueve(t * 48.0) })?
+    let v = r.plano(.Luz)?
+    let suma: f32 = 0.0
+    let mayor: f32 = 0.0
+    for i in 0..LADO * LADO {
+        suma += v[i * 3]
+        mayor = std.f32.max(mayor, v[i * 3])
+    }
+    let con_luz: u64 = 0
+    for i in 0..LADO * LADO { if v[i * 3] > 0.02 * mayor { con_luz += 1 } }
+    (suma, con_luz)
+}
+
+/// El desvío cambia con el obturador abierto y arrastra por la imagen el disco de un farol desenfocado, que mide unos 15 píxeles
+/// y recorre 23 por un lado de la imagen, sin salirse: ni el desvío del medio es cero ni sus extremos son iguales. La luz que llega tiene que ser toda la del farol quieto, repartida en más píxeles: la lista de
+/// faroles de cada píxel (`faroles_del_pixel`) se hace una sola vez y ha de valer para todos los momentos del obturador.
+priv fn farol_barrido() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let quieta = motor.Camara { ojo: v3(0.0, 0.0, 4.0), mira: math.Vec3.ZERO, fov: MEDIO, lente: 0.3, foco: 2.0 }
+    let (toda, disco) = farol_solo({ _ => quieta })?
+    let (queda, rastro) = farol_solo({ u => motor.Camara { desvio_x: -0.35 + 0.3 * u, desvio_y: 0.1 - 0.2 * u, ..quieta } })?
+    let parte = queda / std.f32.max(toda, 0.000001)
+    dice(toda > 0.0 && std.f32.abs(parte - 1.0) < 0.03 && rastro > 2 * disco,
+        "farol con el desvío cambiando: llega $parte de su luz, en $rastro píxeles y no en los $disco del disco quieto")?
+}
+
+priv fn de_fp16(h: u32) -> f32 {
+    let e = (h >> 10) & 31
+    let m = (h & 1023).to_f32() / 1024.0
+    let v = if e == 0 { m / 16384.0 } else { (1.0 + m) * std.f32.pow(2.0, e.to_f32() - 15.0) }
+    if (h & 0x8000u32) != 0 { -v } else { v }
+}
+
+/// Los pasos del estabilizador (estable.glsl) dicen dónde estaba cada punto en el fotograma de antes y dónde estará en el siguiente.
+/// Con todo quieto son cero aunque haya desvío, y si el desvío cambia de un fotograma a otro, lo que el encuadre se ha movido.
+priv fn pasos(cambio_x: f32, cambio_y: f32) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let (e, _) = escena()
+    let base = motor.Camara { fov: MEDIO, desvio_x: 0.3, desvio_y: -0.2, ..camara(MEDIO) }
+    e.camara = base
+    let aj = motor.Ajustes {
+        ancho: LADO.to_u32(), alto: LADO.to_u32(), trozos: 2, muestras: 8, rebotes: 2, estabiliza: 1, limpiar: true, validar: true
+    }
+    let r = motor.Render.nuevo(aj, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    let _ = r.fotograma(mut e, 1, { t, mut x =>
+        x.camara = motor.Camara { desvio_x: base.desvio_x + cambio_x * t * 24.0, desvio_y: base.desvio_y + cambio_y * t * 24.0, ..base }
+    })?
+    let d = r.vuelca_pasos(1)?
+    let v = d.view_of()
+    // Una tangente son 64 píxeles: la imagen mide 64 de alto y la media tangente es 0,5. La fila de arriba es la primera.
+    let px = cambio_x * 64.0
+    let py = -cambio_y * 64.0
+    let peor: f32 = 0.0
+    for i in 0..LADO * LADO {
+        let antes = std.bytes.load_u32_le(v, 20 * i)
+        let despues = std.bytes.load_u32_le(v, 20 * i + 4)
+        let fallo = std.f32.abs(de_fp16(antes & 0xFFFF) - px) + std.f32.abs(de_fp16(antes >> 16) - py)
+            + std.f32.abs(de_fp16(despues & 0xFFFF) + px) + std.f32.abs(de_fp16(despues >> 16) + py)
+        peor = std.f32.max(peor, fallo)
+    }
+    dice(peor < 0.05, "pasos con el desvío cambiando ($cambio_x, $cambio_y) por fotograma: fallan como mucho $peor píxeles")?
+}
+
+priv fn prueba() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let c = camara(MEDIO)
+    let nada = math.Vec3.ZERO
+    esquinas("cámara sin lente", c, nada, 0.03)?
+        + esquinas("lente abierta y farol", motor.Camara { lente: 0.08, foco: 6.0, ..c }, nada, 0.05)?
+        + esquinas("plano cercano", motor.Camara { cerca: 3.5, ..c }, nada, 0.03)?
+        + esquinas("cámara que viaja", c, v3(0.5, 0.2, -0.3), 0.03)?
+        + cuadro_suelto(96, 64, 41.6, 12.8)?
+        + cuadro_suelto(64, 96, 22.4, 19.2)?
+        + barrido()?
+        + farol_barrido()?
+        + pasos(0.0, 0.0)?
+        + pasos(0.05, -0.025)?
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    provide { std.Unsafe, std.tasks.PoolTasks } {
+        provide { motor.nativo.Win, motor.nativo.Llama } {
+            try { prueba()? } catch {
+                motor.gpu.Error { donde, codigo } => {
+                    std.sys.Stdio.eprintln("$donde ($codigo)")
+                    99
+                }
+                _ => ?
+            }
+        }
+    }
+}

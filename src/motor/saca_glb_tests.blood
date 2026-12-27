@@ -162,6 +162,8 @@ test "GLB comparte la ficha con scene.json y convierte lente, luz y humo a metro
     let _ = e.nombra_material("material_privado", a)
     e.camara.lente = 0.05
     e.camara.foco = 4.0
+    e.camara.desvio_x = 0.25
+    e.camara.desvio_y = -0.125
     e.humos.push(motor.Humo { centro: math.Vec3.ZERO, medio: math.Vec3.ONE, densidad: 0.2, color: math.Vec3.ONE })
     let archivo = provide { std.tasks.PoolTasks } { e.glb(motor.AjustesGlb { metros: 0.1, fotograma: 12, fps: 24.0, obturador: 0.5 })? }
     let n = std.bytes.load_u32_le(archivo.bytes, 12).to_u64()
@@ -180,6 +182,10 @@ test "GLB comparte la ficha con scene.json y convierte lente, luz y humo a metro
     let .Some(t) = datos.get("timeS") else { assert false; return }
     assert cerca((lente.as_f64() ?? -1.0).to_f32(), 0.005)
     assert cerca((foco.as_f64() ?? -1.0).to_f32(), 0.4)
+    // el desvío va en tangentes y no cambia con la escala
+    let .Some(desvio_x) = camara.get("lensShiftX") else { assert false; return }
+    let .Some(desvio_y) = camara.get("lensShiftY") else { assert false; return }
+    assert cerca((desvio_x.as_f64() ?? -9.0).to_f32(), 0.25) && cerca((desvio_y.as_f64() ?? -9.0).to_f32(), -0.125)
     assert cerca((t.as_f64() ?? -1.0).to_f32(), 12.25 / 24.0)
     let .Some(luces) = datos.get("lights") else { assert false; return }
     let .Some(luz) = luces.at(0) else { assert false; return }

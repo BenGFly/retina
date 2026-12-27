@@ -5,7 +5,7 @@
 // A host makes an engine, fills its scene, opens the GPU once, then renders and reads pixels:
 //
 //   retina_new -> retina_add_image / retina_add_material / retina_add_mesh / retina_add_object / retina_add_lamp
-//              -> retina_set_camera / retina_set_near / retina_set_sky / retina_set_panorama / retina_set_sun / retina_configure
+//              -> retina_set_camera / retina_set_near / retina_set_lens_shift / retina_set_sky / retina_set_panorama / retina_set_sun / retina_configure
 //              -> retina_open -> (retina_set_* , retina_render, retina_read_*)* -> retina_free
 //
 // Every call returns RETINA_OK (1) or a negative code. retina_error gives the text of the last failure.
@@ -26,7 +26,7 @@
 namespace motor
 
 @export("RETINA_API_VERSION")
-pub const C_API_VERSION: u32 = 3
+pub const C_API_VERSION: u32 = 4
 
 /// The version of the library in use. A host compares it with the RETINA_API_VERSION of the header it was compiled with.
 @export("retina_api_version")
@@ -476,6 +476,20 @@ pub fn c_set_near(h: u64, cerca: f32) -> i32 {
     con(h, { mut m =>
         if !cerca_valida(cerca) { return C_BAD_ARGUMENT }
         m.e.camara.cerca = cerca
+        C_OK
+    })
+}
+
+/// Lens shift, as on an architecture camera: moves the frame to the right (`x`) or up (`y`) without turning the camera.
+/// In tangents: 1 makes the centre of the picture look 45 degrees to the side. From USD it is the aperture offset
+/// over the focal length; from Blender with sensor fit Auto, `shift_x * 2 * tan(fov / 2) * max(width / height, 1)`.
+/// 1000 at most, either way.
+@export("retina_set_lens_shift")
+pub fn c_set_lens_shift(h: u64, x: f32, y: f32) -> i32 {
+    con(h, { mut m =>
+        if !desvio_valido(x) || !desvio_valido(y) { return C_BAD_ARGUMENT }
+        m.e.camara.desvio_x = x
+        m.e.camara.desvio_y = y
         C_OK
     })
 }

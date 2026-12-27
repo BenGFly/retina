@@ -50,9 +50,9 @@ priv struct Reparto { vk: u64, insts: u64, mats: u64, luces: u64, huesos: u64, f
 
 const MAX_LUCES: u64 = 65_536
 
-priv const TAM_TOMA: u64 = 336
+priv const TAM_TOMA: u64 = 352
 /// Lo que ocupa CamMov en comun.glsl: las dos cámaras entre las que se mueve un instante.
-priv const TAM_CAM_MOV: u64 = 88
+priv const TAM_CAM_MOV: u64 = 104
 
 /// Destinos (fotones.comp) exige una dirección múltiplo de 16 aunque CamMov acabe antes.
 /// La clave del instante solo lee los datos de las cámaras, nunca el relleno.

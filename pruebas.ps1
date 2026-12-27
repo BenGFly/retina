@@ -9,6 +9,7 @@ $todas = [ordered]@{
   vulkan = './salida/motor.comprueba_texturas.exe vulkan'
   directo = './salida/motor.comprueba_texturas.exe directo'
   alfa = './salida/motor.comprueba_alfa.exe'
+  desvio = './salida/motor.comprueba_desvio.exe'
   luces = './salida/motor.comprueba_luces.exe'
   paneles = './salida/motor.comprueba_paneles.exe'
   estable = './salida/motor.comprueba_estable.exe'

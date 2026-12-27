@@ -17,9 +17,15 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ## [Unreleased]
 
+> [!WARNING]
+> **Before you update**
+> - C API version 4 keeps the existing function signatures. To use `retina_set_lens_shift`, build with the matching header, library and shaders. ([#51])
+> - Raw frames saved before this no longer open: save them again. They now keep the near plane and the lens shift of their camera. ([#51])
+
 ### Added
 
 - [Faro](c_api/faro/README.md) shows how to render a walk in eight directions with the C API and play it offline from one PNG. ([#57])
+- `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
 
 ## [0.0.5] - 2026-12-27
 
@@ -209,6 +215,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#55]: https://github.com/BenGFly/retina/pull/55
 [#54]: https://github.com/BenGFly/retina/pull/54
 [#52]: https://github.com/BenGFly/retina/pull/52
+[#51]: https://github.com/BenGFly/retina/pull/51
 [#50]: https://github.com/BenGFly/retina/pull/50
 [#48]: https://github.com/BenGFly/retina/pull/48
 [#47]: https://github.com/BenGFly/retina/pull/47

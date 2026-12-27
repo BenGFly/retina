@@ -66,8 +66,9 @@ uint faroles_en_movimiento(vec2 pantalla, CamMov m, out uint cuales[MAX_FAROLES_
   vec3 delta = m.ojo1 - m.ojo0, ojo = m.ojo0 + .5 * delta;
   float paso = .5 * length(delta) + 2e-6 * (length(m.ojo0) + length(m.ojo1));
   float radio = max(m.lente0, m.lente1), cambio = m.tan_fov1 - m.tan_fov0;
-  vec2 s = pantalla * (m.tan_fov0 + .5 * cambio), ancho = sqrt(1. + s * s);
-  vec2 zoom = .5 * abs(pantalla * cambio) + (6. + 2e-6 * vec2(T_.res)) * (max(abs(m.tan_fov0), abs(m.tan_fov1)) / float(T_.res.y));
+  // El desvío de la lente mueve el punto de la película de cada muestra: se mira desde el del medio y se añade la mitad del viaje.
+  vec2 s = pantalla * (m.tan_fov0 + .5 * cambio) + .5 * (m.desvio0 + m.desvio1), ancho = sqrt(1. + s * s);
+  vec2 zoom = .5 * abs(pantalla * cambio) + .5 * abs(m.desvio1 - m.desvio0) + (6. + 2e-6 * vec2(T_.res)) * (max(abs(m.tan_fov0), abs(m.tan_fov1)) / float(T_.res.y));
   for (; resto < T_.n_faroles && n < MAX_FAROLES_PIXEL; resto++) {
     FarolG f = Faroles(T_.faroles).d[resto];
     vec3 v = f.p - ojo; float h = 1.01 * (f.r + paso + giro * length(v)) + .00001;
