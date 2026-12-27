@@ -33,7 +33,7 @@ Expect one JSON line with `"ok":true`, `"unique":64` and the range of frame cove
 ## Change the model
 
 1. Edit `paints` in [faro.c](faro.c) for colours or `pose` for movement. Faro has 55 rigid parts. The first call creates the meshes. Subsequent calls update only their transforms, so keep part order, material and dimensions constant across frames.
-2. Build the [C API](../../src/motor/c_api.blood) from this checkout with the [Retina build tools](../../README.md#run-it). Rendering needs a compatible Vulkan GPU. Use a fresh output folder so a failed run cannot leave old frames in a new sheet.
+2. Build the [C API](../../src/motor/c_api.blood) from this checkout with the [Retina build tools](../../README.md#run-it). Rendering needs a compatible Vulkan GPU. Use an empty output folder each time. If the renderer fails, stop and start again in a fresh folder. The packer cannot distinguish frames from different runs.
 3. Try a small pass first. Check the feet and the antenna before spending time on the full walk.
 
 ### Linux
@@ -42,20 +42,21 @@ Expect one JSON line with `"ok":true`, `"unique":64` and the range of frame cove
 sh c_api/build.sh
 lib="$PWD/salida/c_api"
 cc -std=c11 -O2 -Wall -Wextra -I"$lib" c_api/faro/faro.c -L"$lib" -lretina -Wl,-rpath,"$lib" -lm -o "$lib/faro"
-mkdir -p salida/faro/preview
-"$lib/faro" "$lib/shaders" salida/faro/preview 384 4 4 2
+mkdir -p salida/faro && mkdir salida/faro/preview &&
+"$lib/faro" "$lib/shaders" salida/faro/preview 384 4 4 2 &&
 node c_api/faro/atlas.mjs salida/faro/preview 384 192 salida/faro/preview.png 4 2
 ```
 
-### Windows · PowerShell
+### Windows · PowerShell 7
 
 ```powershell
 ./c_api/build.ps1
 . ./entorno.ps1
 $lib = "$PWD/salida/c_api_win"
 clang -std=c11 -O2 -Wall -Wextra "-I$lib" c_api/faro/faro.c "$lib/retina.lib" -o "$lib/faro.exe"
-New-Item -ItemType Directory -Force salida/faro/preview | Out-Null
-& "$lib/faro.exe" "$lib/shaders" salida/faro/preview 384 4 4 2
+New-Item -ItemType Directory -Force salida/faro | Out-Null
+New-Item -ItemType Directory -ErrorAction Stop salida/faro/preview | Out-Null
+& "$lib/faro.exe" "$lib/shaders" salida/faro/preview 384 4 4 2 &&
 node c_api/faro/atlas.mjs salida/faro/preview 384 192 salida/faro/preview.png 4 2
 ```
 
@@ -66,23 +67,23 @@ Open `salida/faro/preview.png` as an image. This pass uses four headings and two
 Keep the same shell and `lib` from above. On Linux run
 
 ```sh
-mkdir -p salida/faro/full
-"$lib/faro" "$lib/shaders" salida/faro/full 768 32 8 8
+mkdir -p salida/faro && mkdir salida/faro/full &&
+"$lib/faro" "$lib/shaders" salida/faro/full 768 32 8 8 &&
 cp c_api/faro/index.html salida/faro/
 ```
 
 On Windows run
 
 ```powershell
-New-Item -ItemType Directory -Force salida/faro/full | Out-Null
-& "$lib/faro.exe" "$lib/shaders" salida/faro/full 768 32 8 8
+New-Item -ItemType Directory -ErrorAction Stop salida/faro/full | Out-Null
+& "$lib/faro.exe" "$lib/shaders" salida/faro/full 768 32 8 8 &&
 Copy-Item c_api/faro/index.html salida/faro/
 ```
 
 On either platform, after a successful render, run
 
 ```sh
-node c_api/faro/atlas.mjs salida/faro/full 768 192 salida/faro/faro.png
+node c_api/faro/atlas.mjs salida/faro/full 768 192 salida/faro/faro.png &&
 node c_api/faro/atlas.mjs --check salida/faro/faro.png
 ```
 
