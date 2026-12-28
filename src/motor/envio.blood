@@ -47,6 +47,7 @@ priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, 
     d.push(m.n)
     d.push(m.n_formas)
     d.push(std.f32.to_bits(m.escala_formas))
+    d.push(m.puntos_tubo)
     let grupos = (m.n + 63) / 64
     let filas = (grupos + 1023) / 1024
     r.g.despacha(r.piel, d, std.num.min(grupos, 1024), filas)

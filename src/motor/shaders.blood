@@ -69,6 +69,41 @@ priv fn corresponde(b: [u8], camino: motor.gpu.Camino) -> bool {
     entrada && ser == (camino == .Ser)
 }
 
+// Piel antigua necesita los pesos repetidos por vértice. Exige las dos señales
+// de la nueva antes de mandar una sola copia por anillo, incluso con SPIR-V sin nombres.
+priv fn admite_puntos_tubo(b: [u8]) -> bool {
+    if !corresponde(b, .Calculo) { return false } // comprueba también el tamaño de cada instrucción
+    let i: u64 = 20
+    let constante: u32 = 0
+    let bloque: u32 = 0
+    let entero: u32 = 0
+    let anillo = false
+    let puntos = false
+    while i < b.len() {
+        let op = palabra_le(b, i)
+        let codigo = op & 65535
+        let n = op >> 16
+        if codigo == 54 { return anillo && puntos } // OpFunction, ya pasaron las declaraciones
+        if codigo == 71 && n == 4 && palabra_le(b, i + 8) == 1 && palabra_le(b, i + 12) == 0 {
+            constante = palabra_le(b, i + 4) // OpDecorate SpecId 0
+        }
+        if codigo == 72 && n == 5 && palabra_le(b, i + 8) == 9 && palabra_le(b, i + 12) == 35 && palabra_le(b, i + 16) == 60 {
+            bloque = palabra_le(b, i + 4) // OpMemberDecorate, décimo campo en el byte 60
+        }
+        if codigo == 21 && n == 4 && palabra_le(b, i + 8) == 32 && palabra_le(b, i + 12) == 0 {
+            entero = palabra_le(b, i + 4) // OpTypeInt 32 sin signo
+        }
+        if codigo == 50 && n == 4 && constante != 0 && entero != 0 && palabra_le(b, i + 4) == entero && palabra_le(b, i + 8) == constante {
+            anillo = palabra_le(b, i + 12) == 1 // OpSpecConstant uint VERTS_TUBO = 1
+        }
+        if codigo == 32 && n == 4 && bloque != 0 && palabra_le(b, i + 8) == 9 && palabra_le(b, i + 12) == bloque {
+            puntos = true // OpTypePointer PushConstant
+        }
+        i += n.to_u64() * 4
+    }
+    false
+}
+
 // Solo se guarda el trazador efectivo para adaptar la escena o calcular su clave.
 priv fn programas_para(spv: Shaders, camino: motor.gpu.Camino, archivar: bool) -> Shaders fails { motor.gpu.Error } {
     let s = if spv.luces_blender { "_luces" } else { "" }

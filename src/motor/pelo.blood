@@ -185,12 +185,9 @@ priv fn tubos_vertices_tramo(mv: [f32], ini: u64, fin: u64, cs: [f32; 6], sn: [f
     }
 }
 
-priv fn tubos_sin_indices(m: Malla) -> Malla needs { std.tasks.Tasks } {
-    let n = LADOS_PELO
-    let n1 = (n + 1).to_u64()
+priv fn vertices_tubos(m: Malla) -> Vec<f32> needs { std.tasks.Tasks } {
+    let n1 = (LADOS_PELO + 1).to_u64()
     let nv = m.n_vertices()
-    let a = Malla.vacia()
-    let total = nv * n1
     let cs: [f32; 6] = [
         std.f32.cos(0.0),
         std.f32.cos(6.2831853 * 1.0 / 6.0),
@@ -208,20 +205,30 @@ priv fn tubos_sin_indices(m: Malla) -> Malla needs { std.tasks.Tasks } {
         std.f32.sin(6.2831853 * 5.0 / 6.0)
     ]
     let mv = m.vertices.view_of()
-    let con_h = m.con_huesos()
-    a.vertices = Vec.filled(total * 8, 0.0)
+    let vertices: Vec<f32> = Vec.filled(nv * n1 * 8, 0.0)
     if nv >= 4096 {
         let paso = std.num.max(1024u64, nv / 64)
         let floats_por_v = n1 * 8
-        std.tasks.par_for_chunks_mut(mut a.vertices, paso * floats_por_v, { ci, mut trozo =>
+        std.tasks.par_for_chunks_mut(mut vertices, paso * floats_por_v, { ci, mut trozo =>
             let ini = ci * paso
             let fin = ini + trozo.len() / floats_por_v
             tubos_vertices_tramo(mv, ini, fin, cs, sn, mut trozo)
         })
     } else {
-        tubos_vertices_tramo(mv, 0, nv, cs, sn, mut a.vertices)
+        tubos_vertices_tramo(mv, 0, nv, cs, sn, mut vertices)
     }
-    if con_h {
+    vertices
+}
+
+// El GLB y los programas de piel anteriores necesitan un dato por vértice.
+priv fn tubos_sin_indices(m: Malla) -> Malla needs { std.tasks.Tasks } {
+    let n = LADOS_PELO
+    let n1 = (n + 1).to_u64()
+    let nv = m.n_vertices()
+    let total = nv * n1
+    let a = Malla.vacia()
+    a.vertices = vertices_tubos(m)
+    if m.con_huesos() {
         a.huesos = Vec.filled(total, 0)
         a.pesos = Vec.filled(total, 0)
         let mh = m.huesos.view_of()

@@ -71,3 +71,21 @@ test "los programas con luces de Blender solo se leen si se piden" {
         assert especial.luces_blender && especial.trazador[0] == 1 && especial.movimiento[0] == 3 && especial.piel[0] == 4
     }
 }
+
+test "piel solo admite datos por anillo si declara la especialización y el nuevo campo" {
+    let base = codigo_calculo()
+    assert !admite_puntos_tubo(base.view_of())
+    let b = std.bytes.Bytes.with_capacity(160)
+    b.push_bytes(base.view_of())
+    for x in [0x0004_0047u32, 2, 1, 0, 0x0005_0048, 3, 9, 35, 60,
+              0x0004_0015, 4, 32, 0, 0x0004_0020, 5, 9, 3,
+              0x0004_0032, 4, 2, 1, 0x0005_0036, 6, 1, 0, 7] { b.push_u32_le(x) }
+    let datos = std.bytes.Bytes.into_vec(move b)
+    assert admite_puntos_tubo(datos.view_of())
+    for i in [52u64, 72, 100, 116, 120] {
+        datos[i] += 1
+        assert !admite_puntos_tubo(datos.view_of())
+        datos[i] -= 1
+    }
+    assert !admite_puntos_tubo(datos.view_of()[0..datos.len() - 4])
+}

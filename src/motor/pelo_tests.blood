@@ -283,3 +283,27 @@ test "los índices de tubos se comparten solo entre hebras de igual largo y hast
         for j in 0..propios.len() { assert propios[j] == todos[j] }
     }
 }
+
+test "el centro y los seis lados usan los pesos y las expresiones de su anillo" {
+    let m = Malla.vacia()
+    let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.02, 0.01)
+    let _ = m.hebra([math.Vec3.X, math.Vec3.Z, math.Vec3.Y], 0.03, 0.0)
+    let nv = m.n_vertices()
+    for i in 0..nv { m.huesos.push(i.to_u32()); m.pesos.push((255 - i).to_u32()) }
+    m.n_formas = 3
+    for i in 0..3 * nv * m.n_formas.to_u64() { m.formas.push((i + 1).to_u32()) }
+    comprueba_hebras(m)?
+    let a = provide { std.tasks.PoolTasks } { tubos_sin_indices(m) }
+    let v = provide { std.tasks.PoolTasks } { vertices_tubos(m) }
+    let anillo = (LADOS_PELO + 1).to_u64()
+    assert v == a.vertices && a.n_vertices() == nv * anillo
+    for i in 0..a.n_vertices() {
+        let punto = i / anillo
+        assert a.huesos[i] == m.huesos[punto] && a.pesos[i] == m.pesos[punto]
+        for k in 0..m.n_formas.to_u64() {
+            for j in 0..3u64 {
+                assert a.formas[3 * (k * a.n_vertices() + i) + j] == m.formas[3 * (k * nv + punto) + j]
+            }
+        }
+    }
+}
