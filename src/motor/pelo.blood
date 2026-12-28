@@ -185,7 +185,7 @@ priv fn tubos_vertices_tramo(mv: [f32], ini: u64, fin: u64, cs: [f32; 6], sn: [f
     }
 }
 
-priv fn tubos(m: Malla) -> Malla needs { std.tasks.Tasks } {
+priv fn tubos_sin_indices(m: Malla) -> Malla needs { std.tasks.Tasks } {
     let n = LADOS_PELO
     let n1 = (n + 1).to_u64()
     let nv = m.n_vertices()
@@ -255,23 +255,6 @@ priv fn tubos(m: Malla) -> Malla needs { std.tasks.Tasks } {
             }
         }
     }
-    // Cada tramo lleva 36 índices, y 18 más si es raíz o punta: 48 bastan desde tres tramos por hebra
-    let cap_idx = m.indices.len() * 48
-    a.indices = Vec.with_capacity(cap_idx)
-    for k in m.indices {
-        let ini = k * (n + 1)
-        let fin = ini + n + 1
-        let raiz = mv[8 * k.to_u64() + 7] == 0.0
-        let punta = mv[8 * (k.to_u64() + 1) + 7] < 0.0
-        for j in 0..n {
-            let u = 1 + j
-            let v = 1 + (j + 1) % n
-            a.indices.push(ini + u); a.indices.push(ini + v); a.indices.push(fin + u)
-            a.indices.push(ini + v); a.indices.push(fin + v); a.indices.push(fin + u)
-            if raiz { a.indices.push(ini); a.indices.push(ini + v); a.indices.push(ini + u) }
-            if punta { a.indices.push(fin); a.indices.push(fin + u); a.indices.push(fin + v) }
-        }
-    }
     a.n_formas = m.n_formas
     a.escala_formas = m.escala_formas
     if m.formas.len() > 0 {
@@ -287,5 +270,36 @@ priv fn tubos(m: Malla) -> Malla needs { std.tasks.Tasks } {
             }
         }
     }
+    a
+}
+
+// Cada tramo lleva dos triángulos por lado. Las dos tapas de cada hebra suman
+// otro tramo, así que el total depende solo del número de puntos.
+priv fn n_indices_tubos(m: Malla) -> u64 { m.n_vertices() * 6 * LADOS_PELO.to_u64() }
+
+priv fn indices_tubos(m: Malla) -> Vec<u32> {
+    let n = LADOS_PELO
+    let mv = m.vertices.view_of()
+    let indices: Vec<u32> = Vec.with_capacity(n_indices_tubos(m))
+    for k in m.indices {
+        let ini = k * (n + 1)
+        let fin = ini + n + 1
+        let raiz = mv[8 * k.to_u64() + 7] == 0.0
+        let punta = mv[8 * (k.to_u64() + 1) + 7] < 0.0
+        for j in 0..n {
+            let u = 1 + j
+            let v = 1 + (j + 1) % n
+            indices.push(ini + u); indices.push(ini + v); indices.push(fin + u)
+            indices.push(ini + v); indices.push(fin + v); indices.push(fin + u)
+            if raiz { indices.push(ini); indices.push(ini + v); indices.push(ini + u) }
+            if punta { indices.push(fin); indices.push(fin + u); indices.push(fin + v) }
+        }
+    }
+    indices
+}
+
+priv fn tubos(m: Malla) -> Malla needs { std.tasks.Tasks } {
+    let a = tubos_sin_indices(m)
+    a.indices = indices_tubos(m)
     a
 }

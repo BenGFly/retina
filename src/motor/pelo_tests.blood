@@ -258,3 +258,28 @@ test "los tubos salen como con el código en serie de a8b18c8, con hebras de 2, 
     }
     assert h == 1367062668172727347
 }
+
+test "los índices de tubos se comparten solo entre hebras de igual largo y hasta la última tapa" {
+    let e = Escena.nueva()
+    for largos in [[3u32, 3], [2, 4], [4, 2], [3, 3], [2, 3], [2, 2]] {
+        let m = Malla.vacia()
+        for n in largos {
+            let puntos: Vec<math.Vec3> = [math.Vec3.Y.scale(k.to_f32()) for k in 0..n]
+            let _ = m.hebra(puntos, 0.02, 0.01)
+        }
+        comprueba_hebras(m)?
+        let _ = e.malla(m)
+    }
+    let m = Malla.vacia()
+    for _ in 0..3 { let _ = m.hebra([math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y], 0.05, 0.0) }
+    let _ = e.malla(m)
+    let _ = e.malla(formas.suelo(1.0, 1.0))
+    let modelos = modelos_tubos(e.mallas.view_of())
+    assert modelos == [6, 1, 2, 6, 4, 5, 6, 7]
+    for i in 0..7u64 {
+        let propios = indices_tubos(e.mallas[i])
+        let todos = indices_tubos(e.mallas[modelos[i]])
+        assert propios.len() == n_indices_tubos(e.mallas[i]) && propios.len() <= todos.len()
+        for j in 0..propios.len() { assert propios[j] == todos[j] }
+    }
+}

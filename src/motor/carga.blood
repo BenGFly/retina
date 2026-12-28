@@ -350,7 +350,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     for m in e.mallas {
         let mult_tubos: u64 = if m.curvas && !g.barridas { 7 } else { 1 }
         total_subida += m.vertices.len() * 4 * mult_tubos
-        total_subida += m.indices.len() * 4 * (if mult_tubos > 1 { 48 } else { 1 })
+        total_subida += (if mult_tubos > 1 { n_indices_tubos(m) } else { m.indices.len() }) * 4
         if imagenes.len() > 0 { total_subida += m.uv.len() * 4 }
         total_subida += m.mats.len() * 4 + m.huesos.len() * 8 * mult_tubos + m.formas.len() * 4 * mult_tubos
     }
@@ -360,9 +360,22 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     {
         let sub = subidor_nuevo(mut g, total_subida)?
         defer g.suelta(sub.bufer)
+        let modelos = if pelo && !g.barridas { modelos_tubos(e.mallas.view_of()) } else { [] }
+        let subidos: Map<u64, motor.gpu.Trozo> = Map.new()
         for m in e.mallas {
-            let mg = if m.curvas && !g.barridas { sube_malla(mut g, mut almacen, mut sub, tubos(m), imagenes.len() > 0)? }
-                     else { sube_malla(mut g, mut almacen, mut sub, m, imagenes.len() > 0)? }
+            let mg = if m.curvas && !g.barridas {
+                let modelo = modelos[mallas.len()]
+                let todos = if subidos.lookup(modelo) is .Some(tr) { tr } else {
+                    let indices = indices_tubos(e.mallas[modelo])
+                    let tr = subidor_sube_u32(mut sub, mut g, mut almacen, indices.view_of())?
+                    subidos.insert(modelo, tr)
+                    tr
+                }
+                let tam = n_indices_tubos(m) * 4
+                assert tam <= todos.tam
+                let propios = motor.gpu.Trozo { tam, ..todos }
+                sube_malla(mut g, mut almacen, mut sub, tubos_sin_indices(m), false, .Some(propios))?
+            } else { sube_malla(mut g, mut almacen, mut sub, m, imagenes.len() > 0)? }
             if mg.acel.id != 0 {
                 mayor_est = std.num.max(mayor_est, mg.acel.taller_construir)
                 suma_estatico += mult(mg.acel.taller_construir, 256)
@@ -526,10 +539,36 @@ priv fn mira_caras(por_caras: [Vec<u32>], materiales: [Material]) -> Vec<Caras> 
     todas
 }
 
-priv fn sube_malla(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, mut sub: Subidor, m: Malla, imagenes: bool) -> MallaGpu
+// Después de comprueba_hebras hay una punta por hebra. Si están todas en
+// los múltiplos de la longitud media, los tramos y las tapas se repiten.
+priv fn puntos_por_hebra(m: Malla) -> u64 {
+    let n = m.n_vertices()
+    let hebras = n - m.n_tramos()
+    if n % hebras != 0 { return 0 }
+    let largo = n / hebras
+    for i in 1..=hebras { if m.vertices[8 * i * largo - 1] >= 0.0 { return 0 } }
+    largo
+}
+
+// Para un mismo largo, los índices de cada malla son un prefijo de los
+// de la mayor. Las hebras de largos mezclados conservan su lista propia.
+priv fn modelos_tubos(mallas: [Malla]) -> Vec<u64> {
+    let mayor: Map<u64, u64> = Map.new()
+    let modelos: Vec<u64> = Vec.with_capacity(mallas.len())
+    for i in 0..mallas.len() {
+        let m = mallas[i]
+        let largo = if m.curvas { puntos_por_hebra(m) } else { 0u64 }
+        modelos.push(largo)
+        if largo != 0 && m.n_vertices() >= mallas[mayor.lookup(largo) ?? i].n_vertices() { mayor.insert(largo, i) }
+    }
+    for i in 0..modelos.len() { modelos[i] = mayor.lookup(modelos[i]) ?? i }
+    modelos
+}
+
+priv fn sube_malla(mut g: motor.gpu.Gpu, mut al: motor.gpu.Almacen, mut sub: Subidor, m: Malla, imagenes: bool, compartidos: Option<motor.gpu.Trozo> = .None) -> MallaGpu
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let v = subidor_sube_f32(mut sub, mut g, mut al, m.vertices.view_of())?
-    let i = subidor_sube_u32(mut sub, mut g, mut al, m.indices.view_of())?
+    let i = if compartidos is .Some(tr) { tr } else { subidor_sube_u32(mut sub, mut g, mut al, m.indices.view_of())? }
     let uv: u64 = 0
     if imagenes && m.uv.len() != 0 {
         if m.uv.len() != m.n_vertices() * 2 { fail motor.gpu.Error { donde: "faltan coordenadas de textura en la malla", codigo: 0 } }
@@ -539,7 +578,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let pesos: u64 = if m.con_huesos() { subidor_sube_pares_u32(mut sub, mut g, mut al, m.huesos.view_of(), m.pesos.view_of())?.dir } else { 0 }
     let formas: u64 = if m.n_formas > 0 { subidor_sube_u32(mut sub, mut g, mut al, m.formas.view_of())?.dir } else { 0 }
     let n = m.n_vertices().to_u32()
-    let primitivas = if m.curvas { m.n_tramos().to_u32() } else { m.n_triangulos().to_u32() }
+    let primitivas = if compartidos.is_some() { (i.tam / 12).to_u32() } else if m.curvas { m.n_tramos().to_u32() } else { m.n_triangulos().to_u32() }
     let acel = if m.cambia() { motor.gpu.SIN_ACEL }
                else if m.curvas { g.acel_curvas_en(mut al, v.dir, 32, n, i.dir, primitivas, false)? }
                else { g.acel_malla_en(mut al, v.dir, 32, n, i.dir, primitivas, false)? }

@@ -31,6 +31,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Changed
 
 - GLB scenes with hair and many materials open faster. ([#58])
+- Hair meshes with matching strand lengths share triangle indices, using less GPU memory on cards that render hair as tubes. ([#60])
 
 ## [0.0.5] - 2026-12-27
 
@@ -215,6 +216,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#60]: https://github.com/BenGFly/retina/pull/60
 [#59]: https://github.com/BenGFly/retina/pull/59
 [#58]: https://github.com/BenGFly/retina/pull/58
 [#57]: https://github.com/BenGFly/retina/pull/57
