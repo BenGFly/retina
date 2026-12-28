@@ -89,3 +89,18 @@ test "piel solo admite datos por anillo si declara la especialización y el nuev
     }
     assert !admite_puntos_tubo(datos.view_of()[0..datos.len() - 4])
 }
+
+test "el paso de los vecinos depende del bloque de envío de ambos programas" {
+    let b = std.bytes.Bytes.with_capacity(128)
+    b.push_bytes(codigo_calculo().view_of())
+    // Un bloque ajeno anuncia el campo 10. Solo el 3 es el de envío.
+    for x in [0x0005_0048u32, 7, 10, 35, 64, 0x0005_0048, 3, 6, 35, 40, 0x0004_0020, 5, 9, 3] { b.push_u32_le(x) }
+    let datos = std.bytes.Bytes.into_vec(move b)
+    assert campo_de_envio(datos.view_of(), 6, 40)
+    assert !campo_de_envio(datos.view_of(), 6, 44)
+    assert !campo_de_envio(datos.view_of(), 10, 64)
+    assert !campo_de_envio(datos.view_of()[0..datos.len() - 4], 6, 40)
+    datos[92] = 7
+    assert campo_de_envio(datos.view_of(), 10, 64)
+    assert !campo_de_envio(datos.view_of(), 6, 40)
+}

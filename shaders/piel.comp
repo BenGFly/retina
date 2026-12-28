@@ -11,7 +11,7 @@ layout(buffer_reference, scalar) readonly buffer Huesos { vec4 d[]; };
 layout(buffer_reference, scalar) readonly buffer Formas { uvec3 d[]; };
 layout(buffer_reference, scalar) readonly buffer Cuanto { float d[]; };
 layout(buffer_reference, scalar) writeonly buffer Salida { Vert d[]; };
-layout(push_constant, scalar) uniform P { uint64_t reposo, pesos, huesos, salida, formas, cuanto; uint n, n_formas; float escala; uint puntos; } pc;
+layout(push_constant, scalar) uniform P { uint64_t reposo, pesos, huesos, salida, formas, cuanto; uint n, n_formas; float escala; uint puntos, solo_posicion; } pc;
 void main() {
   uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * 64u * 1024u; if (i >= pc.n) return;
   Vert v = Verts(pc.reposo).d[i];
@@ -33,6 +33,8 @@ void main() {
     // normales: cofactores de la parte 3x3
     v.n = v.n.x * cross(vec3(a.y, b.y, c.y), vec3(a.z, b.z, c.z)) + v.n.y * cross(vec3(a.z, b.z, c.z), vec3(a.x, b.x, c.x)) + v.n.z * cross(vec3(a.x, b.x, c.x), vec3(a.y, b.y, c.y));
   }
+  // Los vecinos del estabilizador solo necesitan la posición, sin la normal ni el color.
+  if (pc.solo_posicion != 0u) { Vec3s(pc.salida).d[i] = v.p; return; }
   if (any(notEqual(v.n, vec3(0.)))) v.n = normalize(v.n);
   Salida(pc.salida).d[i] = v;
 }

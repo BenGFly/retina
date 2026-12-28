@@ -25,5 +25,5 @@ layout(buffer_reference, scalar) buffer Pasos { Paso d[]; };
 uint64_t en_pasos(uint64_t hueco, uvec2 res) { return hueco + 8ul * uint64_t(res.x) * uint64_t(res.y); }
 struct CamaraG { vec3 ojo; float tan_fov; vec3 x; float desvio_x; vec3 y; float desvio_y; vec3 z; float cerca; };
 layout(buffer_reference, scalar) readonly buffer Camaras { CamaraG d[2]; };
-struct Postura { vec4 a, b, c; uint64_t verts, _libre; };
+struct Postura { vec4 a, b, c; uint64_t verts, doblada; };
 layout(buffer_reference, scalar) readonly buffer Posturas { Postura d[]; };

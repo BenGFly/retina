@@ -12,7 +12,13 @@ Toma T_;
 // Solo si algo de la escena se mueve. Sin esto el programa es el de siempre.
 layout(constant_id = 1) const uint VIVOS = 0u;
 const bool CON_VIVOS = VIVOS != 0u;
-layout(push_constant, scalar) uniform P { uint64_t toma, posturas, sale; uint n, fases; uint64_t mapa; } pc;
+layout(push_constant, scalar) uniform P { uint64_t toma, posturas, sale; uint n, fases; uint64_t mapa; uint compactas; } pc;
+
+// Las mallas rígidas apuntan a los vértices de reposo y las que se doblan a la postura de ese lado.
+vec3 posicion_de(Postura m, uint i) {
+  if (pc.compactas != 0u && m.doblada != 0ul) return Vec3s(m.verts).d[i];
+  return Verts(m.verts).d[i].p;
+}
 
 vec3 coloca(Postura m, vec3 p) { vec4 q = vec4(p, 1.); return vec3(dot(m.a, q), dot(m.b, q), dot(m.c, q)); }
 
@@ -49,8 +55,8 @@ bool choca(vec3 o, vec3 d, out Toque g) {
 }
 // Lo que avanza ese punto hasta el fotograma anterior (0) o el siguiente (1). Lo quieto da cero: son las mismas cuentas en los dos.
 vec3 avanza(Toque g, int lado) {
-  Postura m = Posturas(pc.posturas + 128ul).d[uint(lado) * pc.n + uint(g.i)]; Verts y = Verts(m.verts);
-  return coloca(m, g.w.x * y.d[g.v.x].p + g.w.y * y.d[g.v.y].p + g.w.z * y.d[g.v.z].p + g.resto) - g.p;
+  Postura m = Posturas(pc.posturas + 128ul).d[uint(lado) * pc.n + uint(g.i)];
+  return coloca(m, g.w.x * posicion_de(m, g.v.x) + g.w.y * posicion_de(m, g.v.y) + g.w.z * posicion_de(m, g.v.z) + g.resto) - g.p;
 }
 // La superficie que ve la cámara: el triángulo, las normales de sus esquinas, la del reflejo (con su relieve) y lo que hace falta de su material
 struct Cara { vec3 w, a, b, na, nb, nc, n; float abre, ior; bool vidrio, fino; };
@@ -208,9 +214,9 @@ void main() {
       }
     }
     for (int l = 0; l < 2; l++) {
-      Postura m = Posturas(pc.posturas + 128ul).d[uint(l) * pc.n + uint(i)]; Verts vs = Verts(m.verts);
+      Postura m = Posturas(pc.posturas + 128ul).d[uint(l) * pc.n + uint(i)];
       // El radio acompaña el giro del objeto. En las barridas solo pesan a y b. En un triángulo resto es cero.
-      vec3 a = coloca(m, vs.d[v.x].p + resto), b = coloca(m, vs.d[v.y].p + resto), c = coloca(m, vs.d[v.z].p);
+      vec3 a = coloca(m, posicion_de(m, v.x) + resto), b = coloca(m, posicion_de(m, v.y) + resto), c = coloca(m, posicion_de(m, v.z));
       p[l] = w.x * a + w.y * b + w.z * c;
       vec3 n = barrida ? b - a : cross(b - a, c - a);
       float tam = dot(n, n) * dot(cara, cara); if (tam > 0.) giro[l] = acos(clamp(dot(n, cara) * inversesqrt(tam), -1., 1.));

@@ -21,6 +21,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 > **Before you update**
 > - C API version 4 keeps the existing function signatures. To use `retina_set_lens_shift`, build with the matching header, library and shaders. ([#51])
 > - Raw frames saved before this no longer open: save them again. They now keep the near plane and the lens shift of their camera. ([#51])
+> - Rebuild the shaders to use the memory savings. After that, render any saved raw frames again. ([#61])
 
 ### Added
 
@@ -32,6 +33,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 - GLB scenes with hair and many materials open faster. ([#58])
 - Hair meshes with matching strand lengths share triangle indices, using less GPU memory on cards that render hair as tubes. ([#60])
+- Animated hair tubes store skinning data once per point. For motion, neighbouring poses can keep just the vertex positions. ([#61])
 
 ## [0.0.5] - 2026-12-27
 
@@ -216,6 +218,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#61]: https://github.com/BenGFly/retina/pull/61
 [#60]: https://github.com/BenGFly/retina/pull/60
 [#59]: https://github.com/BenGFly/retina/pull/59
 [#58]: https://github.com/BenGFly/retina/pull/58

@@ -35,9 +35,9 @@ test "las direcciones que siguen a la ronda empiezan en el byte 40 del trazador"
 }
 
 /// Apunta la orden de doblar la malla del objeto `i` con los huesos y las expresiones que se le digan.
-priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, sale: u64) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, sale: u64, solo_posicion: bool = false) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
     let m = r.mallas[e.objetos[i].malla]
-    let d: Vec<u32> = Vec.with_capacity(16)
+    let d: Vec<u32> = Vec.with_capacity(17)
     par(mut d, m.vertices.dir)
     par(mut d, m.pesos)
     par(mut d, huesos + r.objetos[i].hueso.to_u64() * 48)
@@ -48,6 +48,7 @@ priv fn dobla_malla(mut r: Render, e: Escena, i: u64, huesos: u64, formas: u64, 
     d.push(m.n_formas)
     d.push(std.f32.to_bits(m.escala_formas))
     d.push(m.puntos_tubo)
+    d.push(if solo_posicion { 1u32 } else { 0u32 })
     let grupos = (m.n + 63) / 64
     let filas = (grupos + 1023) / 1024
     r.g.despacha(r.piel, d, std.num.min(grupos, 1024), filas)

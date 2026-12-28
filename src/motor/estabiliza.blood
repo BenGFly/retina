@@ -36,6 +36,8 @@ priv struct Estable {
     posturas: motor.gpu.Bufer
     /// Mallas dobladas en el fotograma anterior y en el siguiente: primero todos los objetos de uno y luego los del otro.
     dobladas: Vec<u64>
+    /// Solo posiciones de 12 bytes en las mallas deformadas de los vecinos.
+    compactas: bool
     huesos: u64
     formas: u64
     n_huesos: u64
@@ -57,6 +59,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let tras = if a.limpiar { std.num.min(a.estabiliza, MAX_ESTABLE).to_u64() } else { 0u64 }
     let previos = if tras > 0 && !a.archivar { std.num.min(a.previos.to_u64(), MAX_ESTABLE.to_u64() - tras) } else { 0u64 }
     let radio = tras + previos
+    // No cambiar el paso si falta una mitad del par que escribe y lee las posiciones.
+    // Con esferas barridas, mantén los vértices completos de la ruta nativa.
+    let compactas = radio > 0 && !g.barridas && (n_huesos > 0 || n_pesos > 0) &&
+        campo_de_envio(spv.piel.view_of(), 10, 64) && campo_de_envio(spv.movimiento.view_of(), 6, 40)
+    let paso = if compactas { 12u64 } else { 32u64 }
     let no = objetos.len()
     let huesos = mult(CAMARAS + 2 * no * 64, 64)
     let formas = mult(huesos + 2 * n_huesos * 48, 64)
@@ -75,7 +82,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         for _ in 0..2 {
             for i in 0..objetos.len() {
                 let m = mallas[e.objetos[i].malla]
-                dobladas.push(if objetos[i].dobla { al.reserva(mut g, m.n.to_u64() * 32, 32)?.dir } else { m.vertices.dir })
+                dobladas.push(if objetos[i].dobla { al.reserva(mut g, m.n.to_u64() * paso, 32)?.dir } else { m.vertices.dir })
             }
         }
         for _ in 0..2 * radio + 1 {
@@ -92,7 +99,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         radio, previos, limpio, vivos: Vec.filled(huecos.len(), false), fases: Vec.filled(huecos.len(), 1), mapas_paso: Vec.filled(huecos.len(), 0)
         movimiento
         junta
-        subida, posturas, dobladas, huesos, formas, n_huesos, n_pesos, huecos, tiene, camaras, revelados
+        subida, posturas, dobladas, compactas, huesos, formas, n_huesos, n_pesos, huecos, tiene, camaras, revelados
     }
 }
 
@@ -136,7 +143,7 @@ priv fn escribe_postura(r: Render, e: Escena, lado: u64) needs { std.Unsafe } {
     for i in 0..r.objetos.len() {
         escribe_filas(mut zo, e.objetos[i].t)
         zo.u64(r.estable.dobladas[lado * no + i])
-        zo.u64(0)
+        zo.u64(if r.objetos[i].dobla { 1u64 } else { 0u64 })
         if r.objetos[i].dobla {
             for h in e.objetos[i].huesos { escribe_filas(mut zh, h) }
             for w in e.objetos[i].pesos_formas { zf.f32(w) }
@@ -153,7 +160,7 @@ priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64, fuera: bool) nee
     for lado in 0u64..2 {
         for i in 0..r.objetos.len() {
             if !r.objetos[i].dobla || !e.objetos[i].visible { continue }
-            dobla_malla(mut r, e, i, s.dir + r.estable.huesos + lado * r.estable.n_huesos * 48, s.dir + r.estable.formas + lado * r.estable.n_pesos * 4, r.estable.dobladas[lado * no + i])
+            dobla_malla(mut r, e, i, s.dir + r.estable.huesos + lado * r.estable.n_huesos * 48, s.dir + r.estable.formas + lado * r.estable.n_pesos * 4, r.estable.dobladas[lado * no + i], r.estable.compactas)
         }
     }
     r.g.barrera()
@@ -164,6 +171,7 @@ priv fn apunta_movimiento(mut r: Render, e: Escena, hueco: u64, fuera: bool) nee
     d.push(no.to_u32())
     d.push(if fuera { 1u32 } else { r.estable.fases[hueco] })
     par(mut d, r.estable.mapas_paso[hueco])
+    d.push(if r.estable.compactas { 1u32 } else { 0u32 })
     // Mira las fotos para saber dónde está recortada una hoja. Al recuperar un crudo no se ha trazado nada y nadie las ha puesto aún.
     r.g.vincula(r.banco)
     r.g.despacha(if r.estable.vivos[hueco] { r.estable.movimiento_vivo } else { r.estable.movimiento }, d, (r.a.ancho + 7) / 8, (r.a.alto + 7) / 8)
