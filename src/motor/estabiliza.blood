@@ -267,6 +267,11 @@ pub fn lote(primero: u32, ultimo: u32, toma: (u32) -> u32) -> Option<Lote> {
     .Some(Lote { primero: a, ultimo: b, desde, hasta })
 }
 
+// Los crudos y las zonas necesitan la ventana completa. El entrelazado puede cambiar el último instante.
+priv fn permite_recorte(a: Ajustes, crudos: u64, zona: bool) -> bool {
+    !a.archivar && crudos == 0 && !zona && !(a.detalle == 2 && a.entrelazar)
+}
+
 /// Traza los fotogramas de alrededor que falten y deja en los planos el `n`, junto con sus vecinos y listo para revelar.
 /// Al pedirlos seguidos solo hay que trazar uno cada vez. El resultado no depende de en cuántas partes se haga la toma.
 priv fn fotograma_estable(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> (), lote: Option<Lote>) -> (Tiempos, Revelado)
@@ -277,9 +282,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     let suma = Tiempos { trazado: 0.0, limpieza: 0.0, revelado: 0.0, total: 0.0, luces: 0 }
     let j = if yo > radio { yo - radio } else { 0u64 }
     let fin = yo + radio
-    // Los crudos y las zonas necesitan la ventana completa. El entrelazado puede cambiar el último instante.
-    if lote is .Some(l) && yo >= l.primero && yo <= l.ultimo && !r.a.archivar && r.crudos.len() == 0
-        && r.zona is .None && !(r.a.detalle == 2 && r.a.entrelazar) {
+    if lote is .Some(l) && yo >= l.primero && yo <= l.ultimo && permite_recorte(r.a, r.crudos.len(), r.zona is .Some(_)) {
         j = std.num.max(j, l.desde)
         fin = std.num.min(fin, l.hasta)
     }
@@ -373,6 +376,16 @@ priv fn inserto(n: u32) -> u32 { if n >= 12 && n < 15 { 1 } else { 0 } }
 priv fn abarca(lote: Option<Lote>, desde: u64, hasta: u64) -> bool {
     if lote is .Some(l) { return l.desde == desde && l.hasta == hasta }
     false
+}
+
+test "los crudos, las zonas y el detalle entrelazado conservan todos los vecinos" {
+    let a = Ajustes { estabiliza: 3 }
+    assert permite_recorte(a, 0, false)
+    assert permite_recorte(Ajustes { detalle: 2, entrelazar: false, ..a }, 0, false)
+    assert !permite_recorte(Ajustes { detalle: 2, entrelazar: true, ..a }, 0, false)
+    assert !permite_recorte(Ajustes { archivar: true, ..a }, 0, false)
+    assert !permite_recorte(a, 1, false)
+    assert !permite_recorte(a, 0, true)
 }
 
 test "un lote solo recorta los extremos, aunque cruce un corte" {
