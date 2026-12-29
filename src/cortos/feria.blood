@@ -29,6 +29,20 @@ fn plano_en(t: f32) -> (u64, f32, f32) {
     (i, u, vela[i] + u)
 }
 
+fn toma(cual: u64) -> u32 { 10 + cual.to_u32() }
+
+fn toma_de(n: u32) -> u32 {
+    let (cual, _, _) = plano_en(n.to_f32() / FPS)
+    toma(cual)
+}
+
+test "la consulta de toma de Feria coincide con la cámara hasta el final del obturador" {
+    for n in 0u32..FOTOGRAMAS + motor.MAX_ESTABLE {
+        let (cual, _, _) = plano_en((n.to_f32() + 0.499) / FPS)
+        assert toma_de(n) == toma(cual)
+    }
+}
+
 @derive(Copy)
 struct Feria {
     vela: cortos.vela.Reparto
@@ -397,7 +411,7 @@ fn camara(cual: u64, u: f32, vt: f32, canica: f32, mut e: motor.Escena) {
         _ => (v3(0.55, 1.75, 8.3), v3(-0.10, 2.10, 9.5), v3(-0.15, 1.05, 0.0), v3(-0.10, 1.0, 1.20), 27.0f32, 0.060f32)
     }
     let ojo = a.lerp(b, w).add(mano)
-    e.camara = motor.Camara { ojo, mira: mira.add(mano.scale(0.4)), fov, lente, foco: ojo.distance(foco), toma: 10 + cual.to_u32() }
+    e.camara = motor.Camara { ojo, mira: mira.add(mano.scale(0.4)), fov, lente, foco: ojo.distance(foco), toma: toma(cual) }
     // al apagarse la vela, el ojo se acostumbra a la oscuridad
     let ev = if cual == 5 { anim.pista([k(5.0, 0.0), k(5.7, 1.0)], vt) } else if cual == 6 { anim.pista([k(11.35, 0.9), k(11.7, 0.0)], vt) } else { 0.0 }
     let total = (FOTOGRAMAS - 1).to_f32() / FPS
@@ -460,13 +474,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     return 0
                 }
                 std.sys.Stdio.write_out("{\"version\":$VERSION,\"grafica\":\"${m.g.nombre}\",\"camino\":\"${m.g.camino.nombre()}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":${a.trozos},\"muestras\":${a.muestras},\"cristal\":${a.cristal},\"vecinos\":${a.estabiliza},\"triangulos\":$tri,\"hebras\":$tramos,\"objetos\":${e.objetos.len()},\"carga_ms\":${(std.perf.now_ns() - t0) / 1000000}}\n")?
+                // Varios tramos en el mismo proceso pueden ir seguidos y aprovechar lo ya trazado.
+                let independiente = a.limpiar && a.estabiliza > 0 && !tramos_f.contains(",")
                 for tramo in tramos_f.split(",") {
                     let lados: Vec<str> = [x.clone() for x in tramo.split("-")]
                     let f = std.num.parse_u64(lados[0]) ?? 0
                     let ultimo = std.num.min(if lados.len() > 1 { std.num.parse_u64(lados[1]) ?? f } else { f }, FOTOGRAMAS.to_u64() - 1)
+                    if f > ultimo { continue }
+                    let lote: Option<motor.Lote> = if independiente { motor.lote(f.to_u32(), ultimo.to_u32(), toma_de) } else { .None }
                     while f <= ultimo {
                         let t1 = std.perf.now_ns()
-                        let t = m.fotograma(mut e, f.to_u32(), { s, mut x => pose(s, r, mut x) })?
+                        let t = m.fotograma(mut e, f.to_u32(), { s, mut x => pose(s, r, mut x) }, lote)?
                         let hecho = std.perf.now_ns()
                         std.sys.Fs.write("$carpeta/${10000 + f}.png", m.png()?)?
                         std.sys.Stdio.write_out("{\"n\":$f,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"revelado\":${t.revelado},\"todo\":${(hecho - t1).to_f32() / 1000000.0},\"png\":${(std.perf.now_ns() - hecho).to_f32() / 1000000.0},\"mb\":${m.g.pico_local / 1048576}}\n")?

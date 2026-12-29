@@ -4,7 +4,8 @@ namespace motor
 priv fn ms_desde(t: u64) -> f32 { (std.perf.now_ns() - t).to_f32() / 1.0e6 }
 
 /// Traza el fotograma `n`. `pose` coloca la escena en un instante, en segundos.
-pub fn Render.fotograma(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> ()) -> Tiempos
+/// Con `motor.lote` puede ahorrarse vecinos de otro plano en los extremos de un trabajo independiente.
+pub fn Render.fotograma(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> (), lote: Option<Lote> = .None) -> Tiempos
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let t0 = std.perf.now_ns()
     if r.solo_lectura {
@@ -17,7 +18,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.cuenta.envio_mayor = 0.0
     let _ = r.firma_viva()
     if r.estable.radio > 0 {
-        let (t, v) = fotograma_estable(mut r, mut e, n, pose)?
+        let (t, v) = fotograma_estable(mut r, mut e, n, pose, lote)?
         let revelado = revela(mut r, v, n)?
         r.mostrado = n.to_u64()
         return Tiempos { revelado, total: ms_desde(t0), ..t }

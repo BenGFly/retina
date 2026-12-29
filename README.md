@@ -70,6 +70,12 @@ Not about noise: compiled GPU programs are now kept on disk. On a cloud T4, open
 <p align="center"><img src="docs/caustics.jpg" width="100%" alt="A water drop on a leaf and a glass ball, three times each: without photons, with photons, and the reference"></p>
 <p align="center"><sub>Without photons, with photons, reference.</sub></p>
 
+### Independent frame ranges
+
+When splitting a film between workers, compute `let lote = motor.lote(first, last, shot)` once per inclusive range. Pass it to `r.fotograma(mut e, n, pose, lote)` for each output frame. The pure function `shot(n: u32) -> u32` must match `Camara.toma` throughout that frame, including up to four frames beyond the range. Leave out the argument if a cut falls inside the shutter or the shot is unknown.
+
+The stabilizer can then skip neighbours from other shots at the two ends of the range. It still prepares the next shot on a continuous run. Raw frame storage, region renders and interlaced detail 2 keep the full window. See [the Fair](src/cortos/feria.blood) for an example.
+
 ### Sharper edges on stills
 
 In Blood, set `auxiliares_nitidos: true` in `Ajustes` for an opaque scene with `obturador: 0.0` and `lente: 0.0`. Retina averages the surface normal at the centre of each pixel with the normal from all its samples, giving each half the weight. It still filters the material colour and skips the normal filter. This can save time and bring out corners. Fine edges may show more noise or shimmer in motion.

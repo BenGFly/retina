@@ -123,12 +123,88 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
+priv fn toma_de(n: u32) -> u32 { if n < CORTE { 0 } else { 1 } }
+
+// Reflejos vivos ante una cámara fija en la toma 0. En la otra también se mueve la cámara.
+priv fn refleja(s: f32, mut e: motor.Escena) {
+    let n = 24.0 * s
+    let toma = toma_de(n.to_u32())
+    let x = if toma == 0 { 0.0f32 } else { 0.3 + n * 0.02 }
+    e.camara = motor.Camara { ojo: v3(x, 0.9, 3.4), mira: v3(x, 0.35, 0.0), fov: 34.0, toma }
+    for i in 0u32..9 {
+        let q = i.to_f32()
+        let p = v3(-1.1 + 0.3 * q + 0.1 * std.f32.sin(n * 0.37 + q), 0.28, 1.2 - 0.9 * q)
+        e.objetos[1 + i.to_u64()].t = math.Transform.from_translation(p).mul(math.Transform.from_scale(math.Vec3.splat(0.28)))
+    }
+}
+
+priv fn lotes(spv: motor.Shaders, previos: u32) -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena(false)
+    let suelo = e.objetos[0].material.to_u64()
+    e.materiales[suelo].rugosidad = 0.055
+    e.materiales[suelo].metal = 0.85
+    refleja(0.0, mut e)
+    let a = motor.Ajustes { ancho: 240, alto: 100, trozos: 8, muestras: 2, rebotes: 4, estabiliza: VECINOS, previos, validar: true }
+    let r = motor.Render.nuevo(a, e, spv)?
+    defer r.cierra()
+    let radio = VECINOS + previos
+    let desde = CORTE - VECINOS
+    let hasta = CORTE + VECINOS
+    let fotos: Vec<Vec<u8>> = []
+    for n in desde..hasta {
+        let _ = r.fotograma(mut e, n, refleja)?
+        fotos.push(r.imagen.clone())
+    }
+    // Los pasos de la última imagen de la toma fija deben contener algún reflejo que se mueva.
+    let pasos = r.vuelca_pasos(CORTE - 1)?
+    let d = pasos.view_of()
+    let vivos = 0u64
+    for i in 0..d.len() / 20 {
+        let espera = std.bytes.load_u32_le(d, 20 * i + 8)
+        let giro = std.bytes.load_u32_le(d, 20 * i + 16)
+        if (giro & 255) == 255 && (espera & 0x7FFF) != 0 { vivos += 1 }
+    }
+    let mal = di(vivos > 0, "lotes con $previos previos: $vivos píxeles de reflejo vivo")?
+    for largo in [2 * VECINOS, VECINOS, 1u32] {
+        let antes = r.cuenta.enteros
+        let bien = true
+        for n in desde..hasta {
+            let primero = n - (n - desde) % largo
+            if n == primero { r.calidad(a.trozos, a.muestras, a.cristal, VECINOS) }
+            let lote = motor.lote(primero, primero + largo - 1, toma_de)
+            let _ = r.fotograma(mut e, n, refleja, lote)?
+            bien = bien && r.imagen == fotos[(n - desde).to_u64()]
+            // Ni siquiera el primer fotograma de la segunda toma debe pagar trabajo atrasado.
+            if largo == 2 * VECINOS { bien = bien && r.cuenta.enteros - antes == 2 * radio + 1 + n - desde }
+        }
+        let hechos = r.cuenta.enteros - antes
+        let esperados = if largo == 1 { VECINOS * (2 * radio + VECINOS + 1) } else { 2 * (VECINOS + radio) }
+        mal += di(bien && hechos == esperados, "lotes de $largo con $previos previos: $hechos trazados, se esperaban $esperados y las mismas imágenes")?
+    }
+    // Volver en desorden deja huecos sin ocupar o con otro número de fotograma en la misma ranura.
+    for n in [CORTE - 1, CORTE + 2, CORTE - 3, CORTE, CORTE - 1] {
+        let _ = r.fotograma(mut e, n, refleja, motor.lote(n, n, toma_de))?
+        mal += di(r.imagen == fotos[(n - desde).to_u64()], "vuelta al $n con reflejos y huecos, $previos previos")?
+    }
+    r.guarda_crudos(20)?
+    r.calidad(a.trozos, a.muestras, a.cristal, VECINOS)
+    let antes = r.cuenta.enteros
+    let _ = r.fotograma(mut e, CORTE, refleja, motor.lote(CORTE, CORTE, toma_de))?
+    mal += di(r.cuenta.enteros - antes == 2 * radio + 1, "con crudos se guarda la ventana completa, $previos previos")?
+    mal
+}
+
 priv fn pruebas(solo: u32, carpeta: str) -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error, image.Error } {
     let spv = motor.Shaders.lee("shaders")?
     if carpeta.len() > 0 { std.sys.Fs.make_dir_all(carpeta)? }
     let normal = Plano { lente: 0.03 }
     let mal: u8 = 0
+    if solo != 2 {
+        mal += lotes(spv, 0)?
+        mal += lotes(spv, 1)?
+    }
     for detalle in 1u32..3 {
         if solo != 0 && solo != detalle { continue }
         mal += prueba(spv, "apertura", normal, Plano { lente: 0.0, ..normal }, detalle, carpeta)?

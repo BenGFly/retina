@@ -34,6 +34,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - GLB scenes with hair and many materials open faster. ([#58])
 - Hair meshes with matching strand lengths share triangle indices, using less GPU memory on cards that render hair as tubes. ([#60])
 - Animated hair tubes store skinning data once per point. For motion, neighbouring poses can keep just the vertex positions. ([#61])
+- With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
 
 ## [0.0.5] - 2026-12-27
 
@@ -218,6 +219,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#62]: https://github.com/BenGFly/retina/pull/62
 [#61]: https://github.com/BenGFly/retina/pull/61
 [#60]: https://github.com/BenGFly/retina/pull/60
 [#59]: https://github.com/BenGFly/retina/pull/59
