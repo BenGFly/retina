@@ -55,4 +55,4 @@ These findings are intentional and remain visible. The manual [Blood scan](https
 checks the selected branch or tag and attaches the full JSON report. Check the
 commit, coverage and gate. A completed scan can still require manual review.
 To reproduce a run, check out its commit in a clean directory and run
-`blood-scanner scan . --format json` with version 0.6.1.
+`blood-scanner scan . --format json` with version 0.17.0.
