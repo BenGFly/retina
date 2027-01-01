@@ -28,6 +28,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - [Faro](c_api/faro/README.md) shows how to render a walk in eight directions with the C API and play it offline from one PNG. ([#57])
 - `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
+- [Check continuity](docs/continuity.md) in projected motion or video. The CLI and MCP flag jumps, flashes and framing issues without using the GPU. ([#64])
 
 ### Changed
 
@@ -35,6 +36,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - Hair meshes with matching strand lengths share triangle indices, using less GPU memory on cards that render hair as tubes. ([#60])
 - Animated hair tubes store skinning data once per point. For motion, neighbouring poses can keep just the vertex positions. ([#61])
 - With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
+- CI and the [security policy](SECURITY.md) now use blood-scanner 0.17.0. ([#63])
 
 ## [0.0.5] - 2026-12-27
 
@@ -219,6 +221,8 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#64]: https://github.com/BenGFly/retina/pull/64
+[#63]: https://github.com/BenGFly/retina/pull/63
 [#62]: https://github.com/BenGFly/retina/pull/62
 [#61]: https://github.com/BenGFly/retina/pull/61
 [#60]: https://github.com/BenGFly/retina/pull/60

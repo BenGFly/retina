@@ -1,0 +1,144 @@
+// Pistas de continuidad a partir de las poses y la cámara de la escena, solo en CPU.
+namespace anim
+
+pub struct Sujeto {
+    pub nombre: str
+    pub objeto: u64
+    /// Punto local en reposo. Si se indica un hueso, lo sigue antes de aplicar la transformación del objeto.
+    pub centro: math.Vec3 = math.Vec3.ZERO
+    pub hueso: Option<u64> = .None
+    /// Diámetro de referencia en unidades del mundo, medido en un plano paralelo a la imagen.
+    pub diametro: f32
+}
+
+pub struct ErrorPistas { pub que: str }
+
+// El lector de pistas de JavaScript también recorta espacios Unicode y la marca de orden de bytes.
+priv fn tiene_nombre(nombre: str) -> bool {
+    for c in nombre.chars() {
+        if c != 0xFEFF && !std.text.is_whitespace(c) { return true }
+    }
+    false
+}
+
+/// Desde el primer fotograma hasta el último, ambos incluidos. La escena queda en la última pose.
+/// Con medios se intercala una muestra entre fotogramas. La pose recibe el número de fotograma dividido por los fps.
+/// Se proyecta por el centro de la lente. Las referencias ocultas o recortadas en profundidad dan null.
+/// Conserva las coordenadas fuera del encuadre. No calcula oclusiones ni el contorno de la malla.
+pub fn pistas(mut e: motor.Escena, a: motor.Ajustes, sujetos: [Sujeto], primero: u32, ultimo: u32,
+              pose: (f32, mut motor.Escena) -> (), medios: bool = false) -> str fails { ErrorPistas } {
+    let por = if medios { 2u32 } else { 1u32 }
+    if a.ancho == 0 || a.alto == 0 || !std.f32.is_finite(a.fps) || a.fps <= 0.0 ||
+       !std.f32.is_finite(ultimo.to_f32() / a.fps) {
+        fail ErrorPistas { que: "revisa el tamaño de imagen y los fotogramas por segundo" }
+    }
+    // Los índices enteros hasta 2^24 son exactos en f32, también al dividirlos entre dos.
+    if ultimo > 16777216 / por || ultimo < primero || (ultimo - primero) * por < 2 {
+        fail ErrorPistas { que: "se necesitan al menos tres muestras en un intervalo representable" }
+    }
+    if sujetos.len() == 0 { fail ErrorPistas { que: "falta un sujeto que seguir" } }
+    let muestras = ((ultimo - primero) * por + 1).to_u64()
+    if sujetos.len() > 1000000 / muestras {
+        fail ErrorPistas { que: "más de un millón de muestras de sujeto, divide el plano" }
+    }
+    let nombres: Set<str> = Set.new()
+    for s in sujetos {
+        if !tiene_nombre(s.nombre) || !nombres.insert(s.nombre.clone()) {
+            fail ErrorPistas { que: "los sujetos necesitan nombres no vacíos y sin repetir" }
+        }
+        if !s.centro.is_finite() || !std.f32.is_finite(s.diametro) || s.diametro <= 0.0 {
+            fail ErrorPistas { que: "revisa el centro y el diámetro de «${s.nombre}»" }
+        }
+    }
+
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("width", a.ancho.to_u64())
+    w.field_u64("height", a.alto.to_u64())
+    w.field_f32("fps", a.fps)
+    w.key("frames")
+    w.begin_array()
+    let antes: Vec<bool> = [false for _i in 0..sujetos.len()]
+    let hay_par = false
+    for i in (primero * por)..=(ultimo * por) {
+        let f = i.to_f32() / por.to_f32()
+        pose(f / a.fps, mut e)
+        let c = e.camara
+        let (lado, arriba, frente, focal) = motor.encuadre_pistas(c, a.alto, f)?
+        let cerca = motor.cerca_segura(c.cerca)
+        let cx = a.ancho.to_f32() * 0.5 - motor.desvio_seguro(c.desvio_x) * focal
+        let cy = a.alto.to_f32() * 0.5 + motor.desvio_seguro(c.desvio_y) * focal
+        w.begin_object()
+        w.field_f32("frame", f)
+        w.key("subjects")
+        w.begin_object()
+        for j in 0..sujetos.len() {
+            let s = sujetos[j]
+            w.key(s.nombre)
+            let p = punto_visible(e, s, frente, cerca, f)?
+            if p is .Some(q) {
+                let escala = focal / q.dot(frente)
+                let x = cx + q.dot(lado) * escala
+                let y = cy - q.dot(arriba) * escala
+                let d = s.diametro * escala
+                if !std.f32.is_finite(x) || !std.f32.is_finite(y) || !std.f32.is_finite(d) || d <= 0.0 {
+                    fail ErrorPistas { que: "proyección inválida de «${s.nombre}» en el fotograma $f" }
+                }
+                w.begin_array()
+                w.f32(x); w.f32(y); w.f32(d)
+                w.end_array()
+                if antes[j] { hay_par = true }
+            } else { w.null() }
+            antes[j] = p is .Some(_)
+        }
+        w.end_object()
+        w.end_object()
+        // El límite del lector de continuidad incluye los dos cierres pendientes.
+        if w.len() + 2 > 32 * 1024 * 1024 { fail ErrorPistas { que: "las pistas superan 32 MiB, acorta el intervalo" } }
+    }
+    if !hay_par { fail ErrorPistas { que: "ningún sujeto aparece en dos muestras consecutivas" } }
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+// Posición respecto al ojo. El plano cercano se mide sobre el eje, el alcance sobre el rayo.
+priv fn punto_visible(e: motor.Escena, s: Sujeto, frente: math.Vec3, cerca: f32, f: f32) -> Option<math.Vec3> fails { ErrorPistas } {
+    if s.objeto >= e.objetos.len() { fail ErrorPistas { que: "falta el objeto de «${s.nombre}» en el fotograma $f" } }
+    let o = e.objetos[s.objeto]
+    if !o.visible || !o.en_camara { return .None }
+    let p = s.centro
+    if s.hueso is .Some(h) {
+        if h >= o.huesos.len() { fail ErrorPistas { que: "falta el hueso de «${s.nombre}» en el fotograma $f" } }
+        p = o.huesos[h].transform_point3(p)
+    }
+    let q = o.t.transform_point3(p).sub(e.camara.ojo)
+    let z = q.dot(frente)
+    if !q.is_finite() || !std.f32.is_finite(z) { fail ErrorPistas { que: "posición inválida de «${s.nombre}» en el fotograma $f" } }
+    if z <= 0.0 || z < cerca { return .None }
+    // Igual que sale_del_plano en comun.glsl, el rayo gana su alcance a partir del plano.
+    let distancia = q.length()
+    let inicio: f32 = 0.0
+    if cerca > 0.0 {
+        let avance = std.f32.min(z / distancia, 1.0)
+        if cerca >= motor.CERCA_MAX * avance { return .None }
+        inicio = cerca / avance
+        if inicio >= motor.CERCA_MAX { return .None }
+    }
+    if distancia > inicio + motor.CERCA_MAX { return .None }
+    .Some(q)
+}
+
+// En este espacio de nombres se pueden usar los mismos ejes que en instante.blood, incluido el giro.
+namespace motor
+
+priv fn encuadre_pistas(c: Camara, alto: u32, f: f32) -> (math.Vec3, math.Vec3, math.Vec3, f32) fails { anim.ErrorPistas } {
+    let frente = c.mira.sub(c.ojo).normalize_or_zero()
+    let (lado, arriba) = ejes_de(c)
+    if !frente.is_finite() || !lado.is_finite() || lado.length_sq() == 0.0 ||
+       !std.f32.is_finite(c.fov) || c.fov <= 0.0 || c.fov >= 180.0 {
+        fail anim.ErrorPistas { que: "dirección, giro o ángulo de cámara inválido en el fotograma $f" }
+    }
+    let focal = alto.to_f32() * 0.5 / std.f32.tan(c.fov * 0.5 * 0.017453292)
+    (lado, arriba, frente, focal)
+}

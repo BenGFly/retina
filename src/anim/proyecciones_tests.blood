@@ -1,0 +1,184 @@
+// Cámara de 90° verticales y 500 píxeles de alto: la focal mide 250 píxeles.
+namespace anim.proyecciones_tests
+
+priv fn escena() -> motor.Escena {
+    let e = motor.Escena.nueva()
+    e.camara = motor.Camara { ojo: math.Vec3.ZERO, mira: math.Vec3.NEG_Z, fov: 90.0 }
+    let m = e.malla(motor.Malla.vacia())
+    let a = e.material(motor.Material {})
+    let _ = e.objeto(m, a, math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -5.0)))
+    e
+}
+
+priv fn ajustes() -> motor.Ajustes { motor.Ajustes { ancho: 1000, alto: 500, fps: 24.0 } }
+priv fn quieta(_t: f32, mut _e: motor.Escena) {}
+priv fn sujeto(nombre: str) -> anim.Sujeto { anim.Sujeto { nombre: nombre.clone(), objeto: 0, diametro: 2.0 } }
+
+priv fn comprueba(p: std.json.Value, x: f32, y: f32, d: f32) fails { NotFound } {
+    assert p.is_array() && p.len() == 3
+    for (i, v) in [(0u64, x), (1, y), (2, d)] {
+        let n = p.at(i)?
+        assert n.is_number() && std.f32.abs((n.as_f64() ?? 0.0).to_f32() - v) < 0.001
+    }
+}
+
+test "pistas con giro y ambos desvíos, nombres escapados y medios fotogramas" {
+    let e = escena()
+    e.camara = motor.Camara { ojo: math.Vec3.new(1.0, 2.0, 3.0), mira: math.Vec3.new(1.0, 2.0, 2.0),
+        giro: 1.57079633, desvio_x: 0.1, desvio_y: -0.1, fov: 90.0 }
+    let nombre = "lámpara \"A\"\\B\n\t"
+    let texto = anim.pistas(mut e, ajustes(), [sujeto(nombre)], 100, 101, { t, mut x =>
+        let z = -2.0 - 5.0 * (24.0 * t - 100.0)
+        x.objetos[0].t = math.Transform.from_translation(math.Vec3.new(2.0, 4.0, z))
+    }, true)?
+    let datos = std.json.Value.parse(texto)?
+    assert datos.len() == 4 && (datos.get("width")?.as_u64() ?? 0) == 1000
+    assert (datos.get("height")?.as_u64() ?? 0) == 500 && (datos.get("fps")?.as_f64() ?? 0.0) == 24.0
+    let lista = datos.get("frames")?
+    assert lista.len() == 3
+    for i in 0..3 {
+        let muestra = lista.at(i)?
+        assert muestra.len() == 2 && (muestra.get("frame")?.as_f64() ?? 0.0) == 100.0 + 0.5 * i.to_f64()
+        let sujetos = muestra.get("subjects")?
+        assert sujetos.len() == 1
+        // El giro lleva la derecha a +Y y la vertical a -X. El eje cae en (475, 225).
+        let k = 250.0 / (5.0 + 2.5 * i.to_f32())
+        comprueba(sujetos.get(nombre)?, 475.0 + 2.0 * k, 225.0 + k, 2.0 * k)?
+    }
+}
+
+test "pistas aplican el hueso antes del objeto y conservan el diámetro en mundo con cámara móvil" {
+    let e = escena()
+    e.objetos[0].t = e.objetos[0].t.mul(math.Transform.from_scale(math.Vec3.new(2.0, 3.0, 1.0)))
+    e.objetos[0].huesos = [math.Transform.from_translation(math.Vec3.X)]
+    let s = anim.Sujeto { nombre: "cera", objeto: 0, centro: math.Vec3.Y, hueso: .Some(0), diametro: 2.0 }
+    let texto = anim.pistas(mut e, ajustes(), [s], 0, 2, { t, mut x =>
+        x.camara.ojo.z = 60.0 * t
+    })?
+    let lista = std.json.Value.parse(texto)?.get("frames")?
+    assert lista.len() == 3 && (lista.at(1)?.get("frame")?.as_f64() ?? 0.0) == 1.0
+    comprueba(lista.at(0)?.get("subjects")?.get("cera")?, 600.0, 100.0, 100.0)?
+    comprueba(lista.at(2)?.get("subjects")?.get("cera")?, 550.0, 175.0, 50.0)?
+}
+
+test "pistas recalculan la focal vertical al cambiar de plano con una cámara oblicua" {
+    let e = escena()
+    e.camara.ojo = math.Vec3.new(2.0, -3.0, 4.0)
+    e.camara.mira = math.Vec3.new(5.0, 1.0, 4.0)
+    // Desde el ojo, cinco unidades al frente, dos a la derecha y una arriba.
+    e.objetos[0].t = math.Transform.from_translation(math.Vec3.new(4.2, 1.6, 6.0))
+    let texto = anim.pistas(mut e, ajustes(), [sujeto("aro")], 0, 2, { t, mut x =>
+        x.camara.fov = if t == 0.0 { 90.0 } else { 60.0 }
+        x.camara.toma = if t == 0.0 { 1 } else { 2 }
+    })?
+    let lista = std.json.Value.parse(texto)?.get("frames")?
+    comprueba(lista.at(0)?.get("subjects")?.get("aro")?, 600.0, 200.0, 100.0)?
+    comprueba(lista.at(1)?.get("subjects")?.get("aro")?, 673.20508, 163.39746, 173.20508)?
+}
+
+test "pistas distinguen ocultación, plano cercano, alcance y salida del encuadre" {
+    let e = escena()
+    e.camara.cerca = 2.0
+    let k = e.objeto(0, 0, math.Transform.IDENTITY)
+    let segundo = anim.Sujeto { nombre: "otro", objeto: k, diametro: 2.0 }
+    let texto = anim.pistas(mut e, motor.Ajustes { fps: 1.0, ..ajustes() }, [sujeto("fijo"), segundo], 0, 8, { t, mut x =>
+        x.objetos[k].visible = t != 0.0
+        x.objetos[k].en_camara = t != 1.0
+        let z = [5.0f32, 5.0, -1.0, 0.0, 1.9, 2.0, 1000004.0, 5.0, 1000001.0]
+        x.objetos[k].t = math.Transform.from_translation(math.Vec3.new(if t == 7.0 { 20.0 } else { 1.0 }, 0.0, -z[t.to_u64()]))
+    })?
+    let lista = std.json.Value.parse(texto)?.get("frames")?
+    for i in 0..9 {
+        let sujetos = lista.at(i)?.get("subjects")?
+        comprueba(sujetos.get("fijo")?, 500.0, 250.0, 100.0)?
+        let p = sujetos.get("otro")?
+        if i == 5 { comprueba(p, 625.0, 250.0, 250.0)? }
+        else if i == 7 { comprueba(p, 1500.0, 250.0, 100.0)? }
+        else if i == 8 { assert (p.at(2)?.as_f64() ?? 0.0) > 0.0 }
+        else { assert p.is_null() }
+    }
+}
+
+test "pistas usan la vertical y los límites de la cámara de Retina" {
+    let e = escena()
+    e.camara.mira = math.Vec3.Y
+    e.camara.desvio_x = std.f32.from_bits(0x7FC00000)
+    e.camara.desvio_y = std.f32.from_bits(0x7F800000)
+    e.camara.cerca = -3.0
+    e.objetos[0].t = math.Transform.from_translation(math.Vec3.new(1.0, 5.0, 2.0))
+    let texto = anim.pistas(mut e, ajustes(), [sujeto("cenit")], 0, 2, quieta)?
+    let p = std.json.Value.parse(texto)?.get("frames")?.at(0)?.get("subjects")?.get("cenit")?
+    comprueba(p, 550.0, 150.0, 100.0)?
+}
+
+priv fn rechaza(mut e: motor.Escena, a: motor.Ajustes, sujetos: [anim.Sujeto], primero: u32 = 0, ultimo: u32 = 2) -> bool {
+    try { let _ = anim.pistas(mut e, a, sujetos, primero, ultimo, quieta)?; false } catch {
+        anim.ErrorPistas { que } => que.len() > 0
+    }
+}
+
+test "pistas rechazan intervalos, tamaños, nombres y referencias inválidos" {
+    let e = escena()
+    let a = ajustes()
+    let s = [sujeto("uno")]
+    assert rechaza(mut e, a, s, 2, 1) && rechaza(mut e, a, s, 4, 5)
+    assert rechaza(mut e, a, s, 16777216, 16777218)
+    assert rechaza(mut e, motor.Ajustes { ancho: 0 }, s) && rechaza(mut e, motor.Ajustes { alto: 0 }, s)
+    assert rechaza(mut e, motor.Ajustes { fps: 0.0 }, s) && rechaza(mut e, motor.Ajustes { fps: std.f32.from_bits(0x7F800000) }, s)
+    assert rechaza(mut e, a, []) && rechaza(mut e, a, [sujeto(" \t")])
+    assert rechaza(mut e, a, [sujeto("\u{00a0}\u{2003}")])
+    assert rechaza(mut e, a, [sujeto("\u{feff}")])
+    assert rechaza(mut e, a, [sujeto("uno"), sujeto("uno")])
+    assert rechaza(mut e, a, [anim.Sujeto { nombre: "dos", objeto: 1, diametro: 1.0 }])
+    assert rechaza(mut e, a, [anim.Sujeto { nombre: "dos", objeto: 0, hueso: .Some(0), diametro: 1.0 }])
+    for d in [0.0f32, -1.0, 3.0e38, std.f32.from_bits(0x7FC00000), std.f32.from_bits(0x7F800000)] {
+        assert rechaza(mut e, a, [anim.Sujeto { nombre: "dos", objeto: 0, diametro: d }])
+    }
+}
+
+test "pistas rechazan una cámara degenerada y las posiciones no finitas" {
+    let e = escena()
+    let s = [sujeto("uno")]
+    let nada = std.f32.from_bits(0x7FC00000)
+    for fov in [0.0f32, 180.0, nada] {
+        e.camara.fov = fov
+        assert rechaza(mut e, ajustes(), s)
+    }
+    e.camara.fov = 90.0
+    e.camara.mira = e.camara.ojo
+    assert rechaza(mut e, ajustes(), s)
+    e.camara.mira = math.Vec3.NEG_Z
+    e.camara.giro = nada
+    assert rechaza(mut e, ajustes(), s)
+    e.camara.giro = 0.0
+    e.objetos[0].t.translation.x = nada
+    assert rechaza(mut e, ajustes(), s)
+}
+
+test "pistas limitan el total de sujetos por muestras antes de evaluar la pose" {
+    let e = escena()
+    for fin in [249999u32, 250000u32] {
+        let exceso = try {
+            let _ = anim.pistas(mut e, ajustes(), [sujeto("uno"), sujeto("dos")], 0, fin, { _t, mut x =>
+                // Si la petición cabe, una cámara inválida interrumpe enseguida el barrido.
+                x.camara.mira = x.camara.ojo
+            }, true)?
+            false
+        } catch { anim.ErrorPistas { que } => que.contains("millón") }
+        assert exceso == (fin == 250000)
+    }
+}
+
+test "pistas necesitan dos apariciones consecutivas del mismo sujeto" {
+    let e = escena()
+    let k = e.objeto(0, 0, e.objetos[0].t)
+    let sujetos = [sujeto("uno"), anim.Sujeto { nombre: "dos", objeto: k, diametro: 1.0 }]
+    let error = try {
+        let _ = anim.pistas(mut e, ajustes(), sujetos, 0, 2, { t, mut x =>
+            x.objetos[0].visible = t != 1.0 / 24.0
+            x.objetos[k].visible = !x.objetos[0].visible
+        })?
+        false
+    } catch { anim.ErrorPistas { que } => que.contains("consecutivas") }
+    assert error
+}
