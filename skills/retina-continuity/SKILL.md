@@ -17,7 +17,7 @@ node herramientas/retina.mjs continuity tracks="$d/fixed.json" before="$d/wheel.
 
 Expect the findings to disappear after correcting x from 300 to 220. A successful exit means the analysis ran. Read total, omitted and findings, including neighbouring frames. For your own film, export projected subjects as in [Vela’s tracks](https://github.com/BenGFly/retina/blob/main/src/cortos/pistas_vela.blood). Keep IDs and frame numbering stable across revisions.
 
-For an edit with FFmpeg and ffprobe available, use absolute paths for your clip and a fresh sheet. The MCP continuity tool accepts the same inputs.
+For an edit with FFmpeg and ffprobe available, use absolute paths for your clip and a fresh sheet. For MCP continuity, omit `out` and pass `"sheet": true` to request the contact sheet. MCP rejects output paths.
 
 ```sh
 node herramientas/retina.mjs continuity video="$clip" frame=120 count=48 out="$sheet"

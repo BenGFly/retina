@@ -18,6 +18,11 @@ mkdir -p salida
 blood build cortos.vela.main --release -o salida/vela
 r() { node herramientas/retina.mjs "$@" session=velatest; }
 r open vela width=96 exe=salida/vela --cpu
+```
+
+Check the JSON before continuing. If `already_open` is true, leave that session untouched, choose another name and repeat the open step. Only edit or close a session you started.
+
+```sh
 r list
 r look material=wax
 r render frame=130 out=salida/base.png
