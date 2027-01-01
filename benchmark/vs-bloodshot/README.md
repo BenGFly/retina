@@ -113,7 +113,13 @@ This generates `patron.esc`, `sala.esc`, `sala1.esc`, `mov00.esc`–`mov11.esc`,
 
 ### 2. Build & run both engines on the exact same scene
 
-**Retina (`910a65e`, Blood 0.0.23 + Vulkan):**
+**Retina (Vulkan)**
+
+For current `main`, use Blood 0.0.30, the current adapter and shaders. From the repository root, copy `benchmark/vs-bloodshot/adapters/retina/duelo.blood` to `src/cortos/duelo.blood`, run `blood build cortos.duelo.main --release -o duelo` and use the commands below.
+
+**Historical reproduction (`910a65e`, Blood 0.0.23)**
+
+Use the adapter from the original benchmark so the reported compiler version matches.
 Place `adapters/retina/duelo.blood` in `src/cortos/duelo.blood`, compile with Blood 0.0.23 against the repository shaders, validate on CPU with `python3 -B adapters/retina/cpu.py`, and run:
 
 ```bash

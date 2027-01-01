@@ -19,7 +19,9 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 > [!WARNING]
 > **Before you update**
-> - Blood 0.0.30 changes vector math and checksums. Regenerate Vulkan and CPU working frames (CNDL 3 and RCPU 2) before resuming a session.
+> - With Blood 0.0.30, regenerate `.crudo` (CNDL 3) and `.rcpu` (RCPU 2) frames before resuming. Retina rebuilds `.vkcache` automatically. ([#70])
+> - JPEG 4:4:4 output can differ slightly because rounding changed in Blood 0.0.24. ([#70])
+> - Rebuild the C library because the `std.hot` ABI changed. ([#70])
 > - C API version 4 keeps the existing function signatures. To use `retina_set_lens_shift`, build with the matching header, library and shaders. ([#51])
 > - Raw frames saved before this no longer open: save them again. They now keep the near plane and the lens shift of their camera. ([#51])
 > - Rebuild the shaders to use the memory savings. After that, render any saved raw frames again. ([#61])
@@ -41,6 +43,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
 - CI and the [security policy](SECURITY.md) now use blood-scanner 0.17.0. ([#63])
 - Mesh lights can produce less noise in `exacto` mode, especially on untextured diffuse surfaces. ([#53])
+- Build Retina with Blood 0.0.30. Thanks to @maxffarrell. ([#70])
 
 ### Fixed
 
@@ -229,6 +232,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#70]: https://github.com/BenGFly/retina/pull/70
 [#64]: https://github.com/BenGFly/retina/pull/64
 [#63]: https://github.com/BenGFly/retina/pull/63
 [#62]: https://github.com/BenGFly/retina/pull/62
