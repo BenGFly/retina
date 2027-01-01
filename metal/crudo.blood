@@ -13,8 +13,9 @@ needs { std.sys.Fs } fails { std.sys.IoError } {
 // El llamador conoce la versión Metal, los ajustes y el resumen de todas las
 // instantáneas. La reserva se limita con la resolución de la sesión.
 pub fn archivo_metal(modo: str, origen: str, destino: str, ancho: u64, alto: u64, numero: u64,
-                     version: u64, firma: u64, vecinas: u64, pasos: bool)
+                     version: u64, firma: u64, vecinas: u64, marcas: u64)
 needs { std.sys.Fs } fails { ErrorCrudo, std.sys.IoError } {
+    let pasos = (marcas & CON_PASOS.to_u64()) != 0
     if ancho == 0 || alto == 0 || ancho > 32768 || alto > 32768 || numero > 0xFFFF_FFFF {
         fail ErrorCrudo { que: "resolución o fotograma fuera de rango" }
     }

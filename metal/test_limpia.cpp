@@ -15,6 +15,8 @@ int main(int argc, char** argv) {
             assert(std::string(e.what()).find(texto) != std::string::npos);
         }
     };
+    setenv("METAL_OIDN", "./local.dylib", 1);
+    rechaza("ruta absoluta");
     setenv("METAL_OIDN", "/no-existe-oidn.dylib", 1);
     rechaza("METAL_OIDN");
     setenv("METAL_OIDN", argv[1], 1);

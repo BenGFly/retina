@@ -28,9 +28,14 @@ def prueba(tmp):
     assert not (tmp/"mov.rtm.1.antes").exists()
     # El primer fotograma no retrocede a un tiempo negativo.
     args.fija = True
+    args.trozos = 4
+    env["METAL_TROZOS"] = "4"
     imagen.exporta(args, tmp/"inicio", 0, env)
     assert (tmp/"inicio").read_bytes() == (tmp/"inicio.antes").read_bytes()
     assert (tmp/"inicio").read_bytes() != (tmp/"inicio.despues").read_bytes()
+
+    assert not (tmp/"inicio.2.antes").exists()
+    env["METAL_TROZOS"] = "2"
 
     # El bit de caché cambia de uso en modo exacto. Con ruleta no se
     # comparte la memoria aunque no haya bastantes pasos para aprender.

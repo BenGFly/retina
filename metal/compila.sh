@@ -20,7 +20,7 @@ trap 'rm -rf "$tmp"' EXIT
 "$out/test_temporal"
 "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror -shared -fPIC metal/limpia_simulada.cpp -o "$out/limpia_simulada.so"
 "${CXX:-c++}" -std=c++17 -O2 -Wall -Wextra -Werror metal/test_limpia.cpp -ldl -o "$out/test_limpia"
-"$out/test_limpia" "$out/limpia_simulada.so"
+"$out/test_limpia" "$PWD/$out/limpia_simulada.so"
 python3 metal/prueba.py "$out"
 python3 metal/genera.py "$out"
 if [ "${1:-}" = "--portable" ]; then exit 0; fi

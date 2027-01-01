@@ -18,6 +18,18 @@ Blood runs as part of your program. Native code has the permissions of that
 process. Run it as an ordinary user and keep untrusted directories out of the
 library search path.
 
+### Metal on macOS
+
+Only use RTM1 snapshots and sidecars from the same trusted build. They contain
+offsets that the host turns into GPU addresses. Validation does not make them
+a safe interchange format. Keep the working directory private and never modify
+snapshots during rendering.
+
+The Metal loader opens compiled `.metallib` files from the library directory
+passed to the host. Build them from trusted shader sources. Denoising also
+loads native code through the system loader or Homebrew. If you override
+`METAL_OIDN`, use an absolute path to a trusted OIDN 2 library.
+
 ## Blood scanner findings
 
 ### UNSAFE_CODE
@@ -28,6 +40,10 @@ capability. A `provide` block grants it, including in examples, benchmarks
 and tests that render a frame. A finding at a call site can therefore lead
 to the same native operation as a finding inside the engine.
 
+- The [Metal exporter](metal/exporta.blood), session and scene entry points
+  use the same native buffers to serialize RTM1. The shared camera writer
+  in [instante.blood](src/motor/instante.blood) writes the shutter endpoints.
+  Check buffer sizes against both the shader layout and the Metal reader.
 - [Native helpers](src/motor/nativo.blood) call function pointers and copy
   bytes between Blood slices and native buffers. [Vulkan](src/motor/gpu.blood)
   supplies driver entry points. The engine [maps buffers](src/motor/bufer.blood)
@@ -51,7 +67,7 @@ Blood cannot establish those properties for arbitrary native addresses.
 ### FFI_SELF
 
 [The package manifest](package.blood) declares the native symbols. On Windows,
-Retina uses Kernel32. On Linux, [a small adapter](src/motor/linux.c) supplies
+Retina uses Kernel32. On Linux and macOS, [a small adapter](src/motor/linux.c) supplies
 the corresponding loader, memory, file locking and sleep functions. The
 `@indirect` calls reach Vulkan and Open Image Denoise at run time. The
 `retina_*` and `RETINA_*` names belong to the C interface.

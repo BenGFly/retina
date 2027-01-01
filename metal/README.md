@@ -97,10 +97,13 @@ The portable build runs C++17 tests for layout, relocation, error handling, sche
 After the native build and exporter checks, run the hardware tests from the repository root.
 
 ```sh
-python3 metal/prueba_mac.py --feria --oidn
+mkdir -p salida/metal/pruebas
+set -o pipefail
+blood test 2>&1 | tee salida/metal/pruebas/blood-test.log
+python3 metal/prueba_mac.py --feria --oidn 2>&1 | tee salida/metal/pruebas/metal.log
 ```
 
-Omit `--oidn` if Open Image Denoise is unavailable. The suite exercises native textures, both hair paths, caustics, adaptive sampling, interleaved shutter and deformed meshes. The optional tests cover isolated highlights, both temporal cleaning orders and a sequence compared to an independently traced frame. `--feria` runs each of the seven Fair centers four times at width 512, four shutter steps, four samples per step and no denoising. The CSV at `salida/metal/pruebas/tiempos.csv` reports the median of runs 2–4 for each timing and the full wall time including export and all four runs. Each run opens a new process. Supply `--referencias DIR` with matching linear PFM files named `ojos.pfm`, `cristal.pfm`, `pelo.pfm`, `piel.pfm`, `texturas.pfm`, `humo.pfm` and `todo.pfm` to print errors. These diagnostics complement the upstream Fair benchmark.
+Omit `--oidn` if Open Image Denoise is unavailable. The suite exercises native textures, both hair paths, caustics, adaptive sampling, interleaved shutter and deformed meshes. The optional tests cover isolated highlights, both temporal cleaning orders and a sequence compared to an independently traced frame. `--feria` runs each of the seven Fair centers four times at width 512, four shutter steps, four samples per step and no denoising. The CSV at `salida/metal/pruebas/tiempos.csv` reports the median of runs 2–4 for each timing and the full wall time including export and all four runs. Each run opens a new process. The CSV includes the seed, per-frame pixel seed, sampling settings and maximum renderer process RSS in bytes across all four runs. RSS excludes the separate exporter and is not a GPU allocation measurement. Keep the CSV, logs and corresponding PNGs together with the commit, hardware and OS version. Supply `--referencias DIR` with matching linear PFM files named `ojos.pfm`, `cristal.pfm`, `pelo.pfm`, `piel.pfm`, `texturas.pfm`, `humo.pfm` and `todo.pfm` to print errors. These diagnostics complement the upstream Fair benchmark.
 
 ## Paired Vulkan and Metal checks
 

@@ -36,6 +36,88 @@ int main(int argc, char** argv) {
             std::memset(mala.data() + pos, 255, 4);
             rechaza(mala);
         }
+        auto pon = [](auto& datos, size_t pos, auto valor) {
+            assert(pos + sizeof valor <= datos.size());
+            std::memcpy(datos.data()+pos, &valor, sizeof valor);
+        };
+        auto solapada = b;
+        pon(solapada, 488, 512ull); // vértices dentro de Inst
+        rechaza(solapada);
+
+        auto piel = b;
+        piel.resize(1008);
+        pon(piel, 40, uint64_t(piel.size()));
+        pon(piel, 64, 920ull);
+        pon(piel, 928, 1u);
+        pon(piel, 936, 1u);
+        pon(piel, 488, 784ull);
+        pon(piel, 944, Piel{656,0,0,784,880,916,3,1,1.f,0});
+        analiza(piel.data(), piel.size());
+        pon(piel, 944+24, 748ull); // salida parcial sobre reposo e índices
+        rechaza(piel);
+        pon(piel, 944+24, 784ull);
+        pon(piel, 944+32, 800ull); // lectura de formas en la salida
+        rechaza(piel);
+
+        auto pelo = b;
+        pon(pelo, 4, 64u);
+        pon(pelo, 524, 0xfffffffeu);
+        analiza(pelo.data(), pelo.size());
+        pon(pelo, 656+28, 1.f); // A pide un vecino antes del primer centro
+        rechaza(pelo);
+        pon(pelo, 656+28, 0.f);
+        pon(pelo, 752, 1u); // B pide un vecino después del último
+        rechaza(pelo);
+        pon(pelo, 656+64+28, -1.f);
+        analiza(pelo.data(), pelo.size());
+        pon(pelo, 4, 64u | 128u);
+        pon(pelo, 656+28, -1.f); // tapa de tubo sin tramo previo
+        rechaza(pelo);
+
+        auto foto = b;
+        foto.resize(976);
+        pon(foto, 40, uint64_t(foto.size()));
+        pon(foto, 4, 1u);
+        pon(foto, 80, 784ull);
+        pon(foto, 896, 952ull);
+        pon(foto, 952, 1u);
+        pon(foto, 956, 1u);
+        pon(foto, 964, 4u);
+        analiza(foto.data(), foto.size());
+        for (auto pos : {952, 956, 960, 964}) {
+            auto mala = foto;
+            pon(mala, pos, 0xffffffffu);
+            rechaza(mala);
+        }
+        pon(foto, 952, 2u); // caben la cabecera y el primer texel, falta el segundo
+        rechaza(foto);
+        pon(foto, 952, 1u);
+        pon(foto, 4, 1u | (1u << 30));
+        pon(foto, 896+36, 2u << 17);
+        pon(foto, 964, 16u);
+        analiza(foto.data(), foto.size());
+        pon(foto, 964, 32u);
+        rechaza(foto);
+
+        // La lista de capas parece válida, pero apunta al campo reubicable Inst.verts.
+        auto nativa = b;
+        nativa.resize(1024);
+        pon(nativa, 40, uint64_t(nativa.size()));
+        pon(nativa, 4, 1025u);
+        pon(nativa, 80, 784ull);
+        pon(nativa, 64, 992ull);
+        pon(nativa, 1000, 1u);
+        pon(nativa, 1008, 952ull);
+        pon(nativa, 952, 1u);
+        pon(nativa, 960, LoteMetal{1,1,0,1,37,1,768});
+        pon(nativa, 768, 656ull);
+        analiza(nativa.data(), nativa.size());
+        pon(nativa, 984, 488ull);
+        rechaza(nativa);
+        pon(nativa, 984, 768ull);
+        pon(nativa, 768, 488ull);
+        rechaza(nativa);
+
         auto corta = b;
         corta.pop_back();
         rechaza(corta);

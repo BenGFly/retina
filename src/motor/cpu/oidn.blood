@@ -12,12 +12,26 @@ needs { std.Unsafe, motor.nativo.Llama } fails { motor.gpu.Error } {
     if c != 0 { fail motor.gpu.Error { donde: "OIDN CPU: $donde", codigo: c } }
 }
 
+priv fn biblioteca_oidn(os: std.os.Os) -> Option<std.ffi.CStr> {
+    if os is .Windows { return .Some(c"OpenImageDenoise.dll") }
+    if os is .Linux { return .Some(c"libOpenImageDenoise.so.2") }
+    if os is .MacOs { return .Some(c"libOpenImageDenoise.2.dylib") }
+    .None
+}
+
+test "CPU: OIDN solo carga la biblioteca de su plataforma" {
+    assert (biblioteca_oidn(.Windows) ?? c"").to_str()? == "OpenImageDenoise.dll"
+    assert (biblioteca_oidn(.Linux) ?? c"").to_str()? == "libOpenImageDenoise.so.2"
+    assert (biblioteca_oidn(.MacOs) ?? c"").to_str()? == "libOpenImageDenoise.2.dylib"
+    assert biblioteca_oidn(.Wasm) is .None
+}
+
 priv fn ejecuta_oidn(mut color: Vec<math.Vec3>, albedo: Vec<math.Vec3>, normal: Vec<math.Vec3>, w: u64, h: u64)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    let windows = std.os.target() is .Windows
-    let dll = motor.nativo.Win.carga_dll(if windows { c"OpenImageDenoise.dll" } else { c"libOpenImageDenoise.so.2" })
-    if dll == 0 && !windows { dll = motor.nativo.Win.carga_dll(c"libOpenImageDenoise.so.1") }
-    if dll == 0 && !windows { dll = motor.nativo.Win.carga_dll(c"libOpenImageDenoise.2.dylib") }
+    let os = std.os.target()
+    let dll = 0u64
+    if biblioteca_oidn(os) is .Some(nombre) { dll = motor.nativo.Win.carga_dll(nombre) }
+    if dll == 0 && os is .Linux { dll = motor.nativo.Win.carga_dll(c"libOpenImageDenoise.so.1") }
     if dll == 0 { fail motor.gpu.Error { donde: "falta OpenImageDenoise en PATH o LD_LIBRARY_PATH", codigo: 0 } }
     let nuevo = motor.nativo.Win.busca(dll, c"oidnNewDevice")
     let activa = motor.nativo.Win.busca(dll, c"oidnCommitDevice")

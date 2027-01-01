@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <stdexcept>
 #include <vector>
+#include <map>
+#include <cmath>
 #include "texturas_plan.hpp"
 
 struct Cabecera {
@@ -111,19 +113,28 @@ inline Escena analiza(const void* blob, size_t bytes) {
     exige(c.magic == 0x314d5452 && c.total_bytes == bytes, "Versión o tamaño RTM1 incorrectos");
     exige(c.n_objetos && c.n_objetos <= 0x1000000 && c.n_materiales && c.n_mallas, "Escena vacía o demasiado grande");
     exige(!(c.opciones & 1024u) || (c.opciones & 1u), "Faltan los mapas");
-    auto rango = [&](uint64_t pos, uint64_t n, uint64_t paso) {
+    // Inst y Mat se reubican en el propio búfer. La piel escribe únicamente
+    // vértices completos. Ninguna otra lectura puede compartir esas regiones.
+    struct Region { uint64_t inicio, fin; bool escritura; };
+    std::vector<Region> regiones;
+    std::map<uint64_t, const Piel*> deformadas;
+    enum class Uso { lectura, escritura, vertices };
+    auto rango = [&](uint64_t pos, uint64_t n, uint64_t paso, Uso uso = Uso::lectura) {
         exige(pos >= 416 && !(pos % 4) && pos <= bytes && n <= (bytes - pos) / paso, "Tabla RTM1 fuera de rango");
+        // piel.comp produce exactamente esta lectura de vértices.
+        if (uso == Uso::vertices && deformadas.count(pos)) return;
+        if (n) regiones.push_back({pos, pos + n*paso, uso == Uso::escritura});
     };
     auto u32 = [&](uint64_t pos) {
         uint32_t v;
         std::memcpy(&v, p + pos, 4);
         return v;
     };
-    auto enlace = [&](uint64_t campo, uint64_t n, uint64_t paso, bool opcional = false) {
+    auto enlace = [&](uint64_t campo, uint64_t n, uint64_t paso, bool opcional = false, Uso uso = Uso::lectura) {
         uint64_t pos;
         std::memcpy(&pos, p + campo, 8);
         if (pos || (n && !opcional)) {
-            rango(pos, n, paso);
+            rango(pos, n, paso, uso);
             e.enlaces.push_back({campo, pos});
         }
         return pos;
@@ -160,6 +171,12 @@ inline Escena analiza(const void* blob, size_t bytes) {
         uint64_t tabla;
         std::memcpy(&tabla, p+campo, 8);
         e.fotos = analiza_fotos(blob, bytes, tabla);
+        rango(tabla, 1, 8 + sizeof(LoteMetal)*e.fotos.size());
+        for (const auto& lote : e.fotos) {
+            rango(lote.offsets, lote.capas, 8);
+            const PiramideMetal piramide(lote);
+            for (auto inicio : lote.inicios) rango(inicio, 1, piramide.bytes);
+        }
     }
     if (reloj) {
         auto campo = reloj + 16 + 4*e.baldosas.size() + (e.fotos.empty() ? 0 : 8);
@@ -174,6 +191,7 @@ inline Escena analiza(const void* blob, size_t bytes) {
         auto fin = campo + 8 + n*sizeof(Piel);
         if (fin < bytes) {
             exige(bytes-fin == 4 && u32(fin) <= 1, "Marca de reflejos incorrecta");
+            rango(fin, 1, 4);
             e.vivos = u32(fin) != 0;
         }
         e.piel.resize(n);
@@ -181,7 +199,8 @@ inline Escena analiza(const void* blob, size_t bytes) {
         for (auto& m : e.piel) {
             exige(m.n && (m.pesos || m.n_formas) && m.reposo != m.salida, "Deformación incorrecta");
             rango(m.reposo, m.n, 32);
-            rango(m.salida, m.n, 32);
+            rango(m.salida, m.n, 32, Uso::escritura);
+            deformadas.emplace(m.salida, &m);
             if (m.pesos) {
                 rango(m.pesos, m.n, 8);
                 rango(m.huesos, m.n_huesos, 48);
@@ -206,8 +225,8 @@ inline Escena analiza(const void* blob, size_t bytes) {
     exige(!u32(t+136) && !u32(t+160) && e.muestras && e.trozos &&
           uint64_t(e.muestras)*u32(t+164) <= UINT32_MAX / std::max(e.cristal, e.reparto), "Muestreo no admitido");
     exige(c.n_materiales == u32(t+172), "Número de materiales incorrecto");
-    const auto inst = enlace(t+8, c.n_objetos, 48);
-    const auto mats = enlace(t+16, c.n_materiales, 112 + (c.opciones & 1 ? 56 : 0) + (c.opciones & 2 ? 8 : 0));
+    const auto inst = enlace(t+8, c.n_objetos, 48, false, Uso::escritura);
+    const auto mats = enlace(t+16, c.n_materiales, 112 + (c.opciones & 1 ? 56 : 0) + (c.opciones & 2 ? 8 : 0), false, Uso::escritura);
     if (c.reservado2) {
         rango(c.reservado2, 1, sizeof(Revelado));
         std::memcpy(&e.revelado, p + c.reservado2, sizeof(Revelado));
@@ -247,11 +266,44 @@ inline Escena analiza(const void* blob, size_t bytes) {
     if (c.opciones & 1) {
         for (uint64_t i = 0; i < c.n_materiales; ++i) {
             auto mapa = mats + 112ull*c.n_materiales + i*56;
+            const bool juntos = (u32(mapa+36) & 65536) && e.fotos.empty();
+            uint64_t base = 0;
             for (auto k : {0, 8, 16, 24, 40}) {
                 // La alta precisión sigue usando una dirección, incluso con muestreo nativo.
                 uint32_t modo = k == 40 ? u32(mapa+52) >> 4 : u32(mapa+36) >> (17+3*(k/8));
+                modo = (c.opciones & (1u << 30)) ? modo & 7 : 0;
+                exige(modo != 4, "Modo de textura incorrecto");
                 if (e.fotos.empty() || (modo & 3) == 2) {
-                    enlace(mapa+k, 1, 16, true);
+                    auto dir = enlace(mapa+k, 1, 16, true);
+                    if (juntos && k <= 16) {
+                        exige(dir && !modo, "Falta una pirámide del filtro común");
+                        if (!k) base = dir;
+                        exige(!std::memcmp(p+base, p+dir, 12), "Pirámides incompatibles");
+                    }
+                    if (!dir) continue;
+                    uint64_t w = u32(dir), h = u32(dir+4);
+                    exige(w && h && w*h <= INT32_MAX, "Dimensiones de textura incorrectas");
+                    if (modo) {
+                        auto bits = u32(dir+12);
+                        exige((modo & 1) || bits == 16 || bits == 32, "Precisión incorrecta");
+                        uint64_t palabras = w*h*((modo & 1) ? 1 : bits/8);
+                        exige(palabras <= UINT32_MAX-4, "Imagen demasiado grande");
+                        rango(dir+16, palabras, 4);
+                    } else {
+                        auto ultimo = u32(dir+8);
+                        exige(ultimo < 31, "Demasiados niveles");
+                        rango(dir+12, ultimo+1, 4);
+                        uint64_t inicio = 4 + ultimo;
+                        for (uint32_t j = 0; j <= ultimo; ++j) {
+                            exige(u32(dir+12+j*4) == inicio, "Desplazamiento de nivel incorrecto");
+                            auto palabras = w*h*((k == 0 || k == 24) ? 2 : 1);
+                            exige(inicio + palabras <= UINT32_MAX, "Pirámide demasiado grande");
+                            rango(dir+inicio*4, palabras, 4);
+                            inicio += palabras;
+                            w = std::max<uint64_t>(1, w/2);
+                            h = std::max<uint64_t>(1, h/2);
+                        }
+                    }
                 } else {
                     uint64_t id;
                     std::memcpy(&id, p + mapa+k, 8);
@@ -272,15 +324,43 @@ inline Escena analiza(const void* blob, size_t bytes) {
         const uint32_t nv = u32(tam), nt = u32(tam+4);
         exige(nv && nt && nt <= UINT32_MAX/3, "Malla vacía o demasiado grande");
         const auto a = inst + i*48;
-        auto v = enlace(a, nv, 32);
-        enlace(a+8, nv, 32);
-        bool curva = (c.opciones & (64u | 128u)) == 64u && u32(a+36) == 0xfffffffeu;
+        auto v = enlace(a, nv, 32, false, Uso::vertices);
+        auto piel = deformadas.find(v);
+        auto reposo = enlace(a+8, nv, 32);
+        if (piel != deformadas.end())
+            exige(piel->second->n == nv && piel->second->reposo == reposo, "Salida de piel incompatible");
+        bool pelo = u32(a+36) == 0xfffffffeu;
+        exige(!pelo || (c.opciones & 64u), "Falta la opción de pelo");
+        bool curva = pelo && !(c.opciones & 128u);
         auto ix = enlace(a+16, nt, curva ? 4 : 12);
         auto ids = enlace(a+24, nt, 4, true);
         enlace(a+40, nv, 8, true);
         exige(u32(a+32) < c.n_materiales, "Material incorrecto");
         if (ids) for (uint64_t k = 0; k < nt; ++k)
             exige(u32(ids + k*4) < c.n_materiales, "Material de triángulo incorrecto");
+        if (pelo) {
+            // piel.comp conserva v del vértice en reposo. pelo.glsl usa su
+            // signo para la tapa y para los dos vecinos de la tangente.
+            const auto fuente = piel == deformadas.end() ? v : reposo;
+            const uint64_t salto = curva ? 1 : 7;
+            auto marca = [&](uint64_t j) {
+                exige(j < nv, "Centro de hebra fuera de rango");
+                float valor;
+                std::memcpy(&valor, p + fuente + j*32 + 28, 4);
+                exige(std::isfinite(valor), "Marca de hebra incorrecta");
+                return valor;
+            };
+            for (uint64_t k = 0; k < nt; ++k) {
+                uint64_t j = u32(ix + k*(curva ? 4 : 12));
+                j -= j % salto;
+                if (!curva && marca(j) < 0) {
+                    exige(j >= salto, "Tapa sin tramo anterior");
+                    j -= salto;
+                }
+                exige(marca(j) <= 0 || j >= salto, "Falta el tramo anterior");
+                exige(marca(j+salto) < 0 || j+2*salto < nv, "Falta el tramo siguiente");
+            }
+        }
         auto& m = e.mallas[o.malla];
         if (!m.vertices) {
             for (uint64_t k = 0; k < (curva ? nt : 3ull*nt); ++k)
@@ -305,6 +385,15 @@ inline Escena analiza(const void* blob, size_t bytes) {
         auto id = u32(pos);
         exige(id < c.n_objetos && u32(pos+4) == e.mallas[e.objetos[id].malla].triangulos,
               "Destino de fotones incorrecto");
+    }
+    std::sort(regiones.begin(), regiones.end(), [](const Region& a, const Region& b) {
+        return a.inicio < b.inicio;
+    });
+    uint64_t fin = 0, fin_escritura = 0;
+    for (auto r : regiones) {
+        exige(r.inicio >= (r.escritura ? fin : fin_escritura), "Regiones RTM1 solapadas");
+        fin = std::max(fin, r.fin);
+        if (r.escritura) fin_escritura = r.fin;
     }
     return e;
 }

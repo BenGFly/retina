@@ -40,7 +40,7 @@ public:
             vistas[i] = [gpu newTextureWithDescriptor:d];
             if (!vistas[i]) falla("No se pudo crear la textura de Metal");
             for (uint32_t k = 0; k < l.capas; ++k) {
-                const auto* capa = origen + inicio_capa(l, origen, k);
+                const auto* capa = origen + l.inicios[k];
                 for (uint32_t j = 0; j < piramide.cantidad; ++j) {
                     auto nivel = piramide.niveles[j];
                     [vistas[i] replaceRegion:MTLRegionMake2D(0, 0, nivel.ancho, nivel.alto)

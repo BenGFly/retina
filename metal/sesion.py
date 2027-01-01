@@ -129,7 +129,7 @@ class Sesion:
     def archivo(self, modo, origen, destino, cab, ajustes, firma):
         # El resumen de las instantáneas incluye también .antes y .despues.
         w, h, n, marcas = struct.unpack_from("<4I", cab, 8)
-        claves = [int(ajustes[:16], 16), int(firma[:16], 16), int(firma[16:32], 16) if marcas else 0]
+        claves = [int(ajustes[:16], 16), int(firma[:16], 16), int(firma[16:32], 16) if marcas & 1 else 0]
         r = subprocess.run([self.binarios / "exporta", "--crudo", modo, origen, destino,
                             *map(str, (w, h, n, *claves, marcas))], capture_output=True, text=True)
         if r.returncode:
@@ -250,7 +250,7 @@ class Sesion:
                 if not archivo.is_file():
                     archivo = leido
                 w, h, _, marcas = struct.unpack_from("<4I", plantillas[j], 8)
-                if not archivo.is_file() or archivo.stat().st_size != w*h*(56 if marcas else 36):
+                if not archivo.is_file() or archivo.stat().st_size != w*h*(56 if marcas & 1 else 36):
                     raise ValueError("Faltan los planos del trazador")
                 listos[j] = archivo
             for j, archivo in listos.items():

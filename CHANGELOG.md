@@ -18,6 +18,10 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ## [Unreleased]
 
+### Added
+
+- An optional [Metal renderer](metal/README.md) for Apple Silicon supports stills, animation and live sessions. Thanks to @maxffarrell. ([#72])
+
 ## [0.0.6] - 2027-01-01
 
 Retina now renders USD stages through Hydra, opens animated GLB scenes, runs an opt-in native Blood CPU tracer, checks motion and video continuity offline and ships five portable agent skills. Hair uses less GPU memory, batch cuts skip unrelated neighbours and exact mode keeps last-bounce light energy.
@@ -30,7 +34,6 @@ Retina now renders USD stages through Hydra, opens animated GLB scenes, runs an 
 
 ### Added
 
-- An optional [Metal renderer](metal/README.md) for Apple Silicon supports stills, animation and live sessions.
 - [Faro](c_api/faro/README.md) shows how to render a walk in eight directions with the C API and play it offline from one PNG. ([#57])
 - `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
@@ -237,6 +240,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
 [#71]: https://github.com/BenGFly/retina/pull/71
+[#72]: https://github.com/BenGFly/retina/pull/72
 [#69]: https://github.com/BenGFly/retina/pull/69
 [#66]: https://github.com/BenGFly/retina/pull/66
 [#65]: https://github.com/BenGFly/retina/pull/65

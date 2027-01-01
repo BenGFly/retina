@@ -17,26 +17,38 @@ def prepara(copia):
     # La estructura de aceleración, en cambio, es un argumento del núcleo.
     extension = "#extension GL_EXT_ray_query : require"
     argumento = "layout(set = 0, binding = 1) uniform accelerationStructureEXT retinaAS;"
+    consultas = {"fotones.comp": 3, "lente.glsl": 1, "luz_directa.glsl": 2,
+                 "movimiento.comp": 2, "piel_luz.glsl": 1, "trazador.comp": 3}
+    pendientes = set(consultas) | {"texturas.glsl"}
     for ruta in FUENTES.rglob("*"):
         if ruta.suffix not in {".glsl", ".comp"}:
             continue
         texto = ruta.read_text(encoding="utf-8")
-        texto = texto.replace("accelerationStructureEXT(T_.acel)", "retinaAS")
+
+        def cambia(antes, despues, cantidad=1):
+            if texto.count(antes) != cantidad:
+                raise ValueError(f"{ruta}: se esperaban {cantidad} apariciones de {antes!r}")
+            return texto.replace(antes, despues)
+
+        pendientes.discard(ruta.name)
+        texto = cambia("accelerationStructureEXT(T_.acel)", "retinaAS", consultas.get(ruta.name, 0))
         if ruta.stem in RAYOS and ruta.suffix == ".comp":
-            texto = texto.replace(extension, extension + "\n" + argumento)
+            texto = cambia(extension, extension + "\n" + argumento)
         if ruta.name == "texturas.glsl":
             # Dos interfaces separadas: en la directa se eliminan las nueve
             # vistas y sus muestreadores. En la otra se conservan las capas.
-            texto = texto.replace("CON_IMAGENES_VK = (OPCIONES & 1024u) != 0u",
-                                  "CON_IMAGENES_VK = METAL_FOTOS")
+            texto = cambia("CON_IMAGENES_VK = (OPCIONES & 1024u) != 0u",
+                           "CON_IMAGENES_VK = METAL_FOTOS")
             # glslang genera un salto fuera del bloque al especializar este &&
             # global. Los dos bits juntos dan la misma condición sin el salto.
             mascara = "(1048576u | 16384u)"
-            texto = texto.replace("EXACTO && (OPCIONES & 16384u) != 0u",
-                                  f"(OPCIONES & {mascara}) == {mascara}")
+            texto = cambia("EXACTO && (OPCIONES & 16384u) != 0u",
+                           f"(OPCIONES & {mascara}) == {mascara}")
         salida = copia / ruta.relative_to(FUENTES)
         salida.parent.mkdir(parents=True, exist_ok=True)
         salida.write_text(texto, encoding="utf-8")
+    if pendientes:
+        raise ValueError(f"Faltan fuentes GLSL: {sorted(pendientes)}")
 
 
 def comprueba(nombre, msl):

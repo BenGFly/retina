@@ -26,6 +26,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <sys/resource.h>
 
 namespace {
 using Reloj = std::chrono::steady_clock;
@@ -561,7 +562,7 @@ void traza(id<MTLCommandQueue> cola, Programas& programas, const std::string& en
                                         MTLSizeMake((1u << m.exponente) / 256, 1, 1), MTLSizeMake(256, 1, 1));
         }
         if (temporal && e.central(envio)) {
-            const auto archivo = envio ? entrada + "." + std::to_string(envio) : entrada;
+            const auto archivo = e.paso && envio ? entrada + "." + std::to_string(envio) : entrada;
             temporal->movimiento(e, datos, escena, mallas, fotos, archivo+".antes", archivo+".despues",
                                  e.fases, mapa, ronda == 22);
         }
@@ -667,6 +668,11 @@ int main(int argc, char **argv) {
         }
         try {
             render(argv[1], argv[2], argc >= 4 ? argv[3] : ".", argc == 5 ? argv[4] : nullptr);
+            if (std::getenv("METAL_MEDIR")) {
+                struct rusage uso{};
+                if (getrusage(RUSAGE_SELF, &uso) != 0) falla("No se pudo medir la memoria");
+                std::fprintf(stderr, "RSS máximo (bytes): %ld\n", uso.ru_maxrss);
+            }
         } catch (const std::exception &error) {
             std::fprintf(stderr, "retina-metal: %s\n", error.what());
             return 1;

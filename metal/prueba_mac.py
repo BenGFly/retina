@@ -21,15 +21,19 @@ PLANOS = dict(ojos=20, cristal=59, pelo=95, piel=131, texturas=167, humo=203, to
 TIEMPOS = re.compile(r"BLAS/TLAS inicial ([\d.]+) ms .*?exposición ([\d.]+) ms .*?GPU ([\d.]+) ms")
 
 
-def ejecuta(nombre, salida, *opciones, **ajustes):
+def ejecuta(nombre, salida, *opciones, memoria=None, **ajustes):
     env = {k: v for k, v in os.environ.items() if not k.startswith("METAL_") or k == "METAL_OIDN"}
     env.update({"METAL_"+k: str(v) for k, v in ajustes.items()})
+    if memoria is not None:
+        env["METAL_MEDIR"] = "1"
     inicio = time.perf_counter()
     orden = [sys.executable, str(Path(__file__).with_name("imagen.py")), nombre, salida, *map(str, opciones)]
     r = subprocess.run(orden, env=env, text=True, stderr=subprocess.PIPE)
     duracion = time.perf_counter() - inicio
     sys.stderr.write(r.stderr)
     r.check_returncode()
+    if memoria is not None:
+        memoria.extend(map(int, re.findall(r"RSS máximo \(bytes\): (\d+)", r.stderr)))
     return TIEMPOS.findall(r.stderr), duracion
 
 
@@ -230,6 +234,9 @@ def main():
             ejecuta("rapido", salida, "--estabiliza", 1, "--previos", previos,
                     "--ancho", 512, "--trozos", 2, ENTRELAZAR=1, DETALLE=2)
             comprueba(salida)
+        fija = destino / "fija"
+        ejecuta("rapido", fija, "--fija", "--trozos", 4, "--estabiliza", 1)
+        comprueba(fija)
         serie = destino / "secuencia"
         tiempos, _ = ejecuta("rapido", serie, "--fotograma", 0, "--hasta", 2,
                               "--estabiliza", 1, "--ancho", 128, "--trozos", 2)
@@ -245,16 +252,22 @@ def main():
         return
     with (destino / "tiempos.csv").open("w", newline="") as f:
         tabla = csv.writer(f)
-        tabla.writerow(["plano", "fotograma", "construccion_ms", "exposicion_ms", "gpu_ms", "total_4_s"])
+        tabla.writerow(["plano", "fotograma", "construccion_ms", "exposicion_ms", "gpu_ms", "total_4_s",
+                        "rss_max_bytes", "semilla", "semilla_pixel", "ancho", "alto", "trozos", "muestras",
+                        "rebotes", "obturador", "guia", "ruleta", "cache", "limpiar"])
         for nombre, n in PLANOS.items():
             salida = destino / nombre
+            memoria = []
             tiempos, total = ejecuta("feria", salida, "--fotograma", n, "--ancho", 512,
                                       "--muestras", 4, "--trozos", 4, "--repeticiones", 4,
-                                      GUIA=1, RULETA=1, CACHE=16)
-            if len(tiempos) != 4:
+                                      memoria=memoria, GUIA=1, RULETA=1, CACHE=16, SEMILLA=0,
+                                      REBOTES=12, OBTURADOR=50, ALTO=214)
+            if len(tiempos) != 4 or len(memoria) != 4:
                 raise ValueError("Faltan tiempos del trazador")
             medianas = [statistics.median(map(float, serie)) for serie in zip(*tiempos[1:])]
-            tabla.writerow([nombre, n, *medianas, round(total, 3)])
+            semilla_pixel = (n * 2654435761 + 77) & 0xffffffff
+            tabla.writerow([nombre, n, *medianas, round(total, 3), max(memoria), 0, semilla_pixel,
+                            512, 214, 4, 4, 12, 0.5, 1, 1, 16, 0])
             f.flush()
             comprueba(salida)
             if args.referencias:

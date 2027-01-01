@@ -13,7 +13,10 @@ struct LoteMetal {
     uint64_t offsets;
 };
 static_assert(sizeof(LoteMetal) == 32 && offsetof(LoteMetal, offsets) == 24);
-using DatosFotos = std::vector<LoteMetal>;
+struct LoteValidado : LoteMetal {
+    std::vector<uint64_t> inicios;
+};
+using DatosFotos = std::vector<LoteValidado>;
 
 struct NivelMetal {
     uint32_t ancho, alto, fila;
@@ -42,16 +45,9 @@ struct PiramideMetal {
     }
 };
 
-// El lector ya comprobó la lista de desplazamientos en analiza_fotos.
-inline uint64_t inicio_capa(const LoteMetal& l, const void* datos, uint32_t capa) {
-    uint64_t pos;
-    std::memcpy(&pos, static_cast<const uint8_t*>(datos) + l.offsets + 8ull*capa, 8);
-    return pos;
-}
-
 inline DatosFotos analiza_fotos(const void* datos, size_t bytes, uint64_t tabla) {
     auto rango = [&](uint64_t pos, uint64_t n) {
-        if (!datos || pos < 400 || (pos & 3) || pos > bytes || n > bytes - pos)
+        if (!datos || pos < 416 || (pos & 3) || pos > bytes || n > bytes - pos)
             throw std::runtime_error("Textura RTM1 fuera de rango");
     };
     const auto* p = static_cast<const uint8_t*>(datos);
@@ -61,12 +57,14 @@ inline DatosFotos analiza_fotos(const void* datos, size_t bytes, uint64_t tabla)
     if (!cab[0] || cab[0] > 9 || cab[1]) throw std::runtime_error("Tabla de texturas RTM1 incorrecta");
     rango(tabla + 8, cab[0] * sizeof(LoteMetal));
     DatosFotos fotos(cab[0]);
-    std::memcpy(fotos.data(), p + tabla + 8, fotos.size() * sizeof(LoteMetal));
-    for (const auto& lote : fotos) {
+    for (size_t i = 0; i < fotos.size(); ++i) {
+        auto& lote = fotos[i];
+        std::memcpy(static_cast<LoteMetal*>(&lote), p + tabla + 8 + i*sizeof(LoteMetal), sizeof(LoteMetal));
         const PiramideMetal piramide(lote);
         rango(lote.offsets, lote.capas * 8);
-        for (uint32_t k = 0; k < lote.capas; ++k)
-            rango(inicio_capa(lote, datos, k), piramide.bytes);
+        lote.inicios.resize(lote.capas);
+        std::memcpy(lote.inicios.data(), p + lote.offsets, lote.capas * 8);
+        for (auto inicio : lote.inicios) rango(inicio, piramide.bytes);
     }
     return fotos;
 }

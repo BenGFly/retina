@@ -18,6 +18,7 @@ class Limpiador {
 
     static Biblioteca abre() {
         const char* ruta = std::getenv("METAL_OIDN");
+        if (ruta && ruta[0] != '/') throw std::runtime_error("METAL_OIDN requiere una ruta absoluta");
         constexpr int modo = RTLD_NOW | RTLD_LOCAL;
         Biblioteca dll(dlopen(ruta ? ruta : "libOpenImageDenoise.2.dylib", modo));
         if (!dll && !ruta) dll.reset(dlopen("/opt/homebrew/lib/libOpenImageDenoise.2.dylib", modo));

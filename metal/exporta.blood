@@ -195,6 +195,7 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
     if a.cache != 0 && !a.exacto && !a.archivar && a.trozos >= 2 { opciones = opciones | CACHE }
     if limpia_puntos(calculo) { opciones = opciones | PUNTOS }
     if usa_fotones(e, a) { opciones = opciones | FOTONES }
+    opciones = especializa_lisos(opciones, e)
     let blender = e.luces_blender()
 
     // Se reserva el máximo de luces solo en memoria auxiliar.
@@ -379,11 +380,15 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
     z.f32(blanco_de(e.revelado.exposicion))
     z.f32(a.fallo)
     assert z.uso == 320
+    let dir_cam_mov = 0u64
     if mov is .Some((c0, c1)) {
-        let zc = motor.nativo.Zona { base: base + cam_mov, uso: 0, tam: TAM_CAM_MOV }
-        escribe_cam_mov(mut zc, c0, c1)
-        z.u64(cam_mov)
-    } else { z.u64(0) }
+        if !camara_igual(c0, c1) {
+            let zc = motor.nativo.Zona { base: base + cam_mov, uso: 0, tam: TAM_CAM_MOV }
+            escribe_tramo(mut zc, c, c0, c1)
+            dir_cam_mov = cam_mov
+        }
+    }
+    z.u64(dir_cam_mov)
     z.f32(cerca_segura(c.cerca))
     z.u32(partes - 1)
     z.f32(desvio_seguro(c.desvio_x))

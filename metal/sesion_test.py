@@ -31,7 +31,7 @@ def simula(entrada, pfm, directorio, png):
     if "METAL_PLANOS" in os.environ:
         for ruta in entrada.parent.glob("toma.rtm*.cab"):
             n, marcas = struct.unpack_from("<II", ruta.read_bytes(), 16)
-            carga = bytes((n+1,)) * (ancho * alto * (56 if marcas else 36))
+            carga = bytes((n+1,)) * (ancho * alto * (56 if marcas & 1 else 36))
             anterior = os.environ.get("METAL_LEER_PLANOS")
             if anterior and Path(f"{anterior}.{n}").exists():
                 assert Path(f"{anterior}.{n}").read_bytes() == carga
@@ -129,6 +129,19 @@ def prueba_crudos(tmp, env):
         assert datos[160:] == b"\x04" * (64*26*(56 if temporal else 36))
         z = Path(comprimido).read_bytes()
         assert len(z) < len(datos) and struct.unpack_from("<I", z, 20)[0] == 2 + int(temporal)
+        if temporal:
+            plantilla = tmp / "vivos.bin"
+            plantilla.write_bytes(datos[:20] + struct.pack("<I", 5) + datos[24:])
+            for modo, marcas in (("directo", 5), ("zstd", 7)):
+                ruta = tmp / "vivos.crudo"
+                planos = tmp / "vivos.planos"
+                def crudo(op, origen, destino, flags):
+                    subprocess.run([tmp / "exporta", "--crudo", op, origen, destino,
+                                    "64", "26", "3", "11", "22", "33", str(flags)], env=env, check=True)
+                crudo(modo, plantilla, ruta, 5)
+                assert struct.unpack_from("<I", ruta.read_bytes(), 20)[0] == marcas
+                crudo("abrir", ruta, planos, marcas)
+                assert planos.read_bytes() == datos[160:]
         malo = tmp / "cortado.crudo"
         malo.write_bytes(z[:-1])
         abre = dict(orden="recupera", de=comprimido, **opciones)
