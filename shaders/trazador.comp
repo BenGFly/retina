@@ -588,7 +588,7 @@ void main() {
     }
   }
   if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma + T_.desvio, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
-  g_todas = EXACTO && cubre_mallas();
+  g_todas = cubre_mallas();
   g_otra_fuente = EXACTO && (g_todas || T_.n_luces == 0u) && busca_otra_fuente();
   for (uint j = 0u; j < cuantas; j++) {
     uint m = m0 + j;
