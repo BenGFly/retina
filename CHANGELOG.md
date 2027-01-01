@@ -39,10 +39,11 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - Animated hair tubes store skinning data once per point. For motion, neighbouring poses can keep just the vertex positions. ([#61])
 - With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
 - CI and the [security policy](SECURITY.md) now use blood-scanner 0.17.0. ([#63])
+- In `exacto` mode, Russian roulette starts at bounce four on opaque surfaces. ([#53])
 
 ### Fixed
 
-- In `exacto` mode, lights keep their energy at the last bounce. Shadows through thin glass now use the colour map and vertex colours consistently across mesh light triangulations. Opaque surfaces use Russian roulette from bounce four. ([#53])
+- In `exacto` mode, lights keep their energy at the last bounce. Shadows through thin glass respect colour maps and vertex colours. ([#53])
 
 ## [0.0.5] - 2026-12-27
 
