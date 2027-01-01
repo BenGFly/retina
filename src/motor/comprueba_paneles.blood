@@ -174,6 +174,22 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
                 e.materiales[0].ior = 1.5
                 let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
                 let brillo = r.pfm()?
+                // La misma superficie con brillo recibe la misma energía con
+                // cero y con un rebote. No hay un tercer objeto que refleje luz.
+                for rugosidad in [1.0f32, 0.18] {
+                    e.materiales[0].rugosidad = rugosidad
+                    r.a.rebotes = 0
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    let directa = r.luz_en(0, 0, 64)?.x
+                    r.a.rebotes = 1
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    let otra = r.luz_en(0, 0, 64)?.x
+                    let igual = directa > 0.5 && std.f32.abs(directa - otra) < 0.003
+                    if !igual { mal += 1 }
+                    std.sys.Stdio.write_out("${if igual { "bien" } else { "MAL" }} rugosidad $rugosidad, luz con cero rebotes $directa y con uno $otra\n")?
+                }
+                r.a.rebotes = 0
+                e.materiales[0].rugosidad = 1.0
                 e.materiales[0].ior = 1.0
                 let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
                 let despues = r.pfm()?
@@ -193,7 +209,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
 }
 
 // El rayo de sombra y la conexión final tienen que atravesar la misma
-// lámina, tanto si el muestreo cubre los dos triángulos como si usa MIS.
+// lámina, se parta el panel en dos o en cuatro triángulos.
 priv fn lamina() -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let c = Caso { nombre: "lamina", centro: math.Vec3.Z, u: p(4.0, 0.0, 0.0), v: p(0.0, 4.0, 0.0) }
