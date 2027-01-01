@@ -206,32 +206,44 @@ priv const DENTRO: u64 = 2147483648
 priv const METAL_RUGOSO: u64 = 4u64 << 32
 /// Solo los renders que piden esta opción compilan el rayo adicional.
 priv const NORMAL_CENTRAL: u64 = 8u64 << 32
-/// Todos los materiales en uso son lisos, opacos y solo difusos. Una pose puede invalidarlo.
+// Solo los materiales lisos y opacos cuya luz se reparte en un lóbulo
+// ancho pueden cerrar el último rebote con el muestreo del emisor.
 priv const SOLO_MATE: u64 = 16u64 << 32
+priv const BRILLO_ANCHO: u64 = 32u64 << 32
 
-priv fn mate_liso(m: Material) -> bool {
-    m.ior == 1.0 && m.metal == 0.0 && m.cristal == 0.0 && m.patron == .Liso && m.cara_emisora == .Ambas &&
-        !(m.pelo is .Some(_)) && funciones_de(m) == 0
+priv fn clase_lisa(m: Material) -> u64 {
+    if m.metal != 0.0 || m.cristal != 0.0 || m.patron != .Liso || m.cara_emisora != .Ambas ||
+       (m.pelo is .Some(_)) || funciones_de(m) != 0 { return 0 }
+    if m.ior == 1.0 { return SOLO_MATE }
+    // Con un reflejo más estrecho se conserva la muestra adicional del material.
+    if m.ior > 1.0 && m.rugosidad >= 0.5 { return BRILLO_ANCHO }
+    0
 }
 
 priv fn especializa_mate(opciones: u64, e: Escena) -> u64 {
     // Las capacidades añadidas se conservan, pero la elección del estimador
     // depende de la pose actual. Una misma pose ha de dar las mismas muestras.
-    let base = opciones ^ (opciones & SOLO_MATE)
+    let base = opciones ^ (opciones & (SOLO_MATE | BRILLO_ANCHO))
     let otras = IMAGENES | ALFA | HUMO | PELO | LAMPARAS | BUSCA_CIELO | GUIA | FOTONES | FAROLES
     if (base & (EXACTO | otras)) != EXACTO || e.materiales.len() == 0 { return base }
-    for m in e.materiales {
-        if mate_liso(m) { continue }
-        // Un material reservado para otra toma no cambia la luz. Si la malla
-        // elige por triángulo, evitamos recorrer todas las caras en cada pose
-        // y solo especializamos cuando la tabla entera es mate.
-        if e.objetos.len() == 0 { return base }
-        for o in e.objetos {
-            if !mate_liso(e.materiales[o.material.to_u64()]) || e.mallas[o.malla].mats.len() > 0 { return base }
+    let clase = clase_lisa(e.materiales[0])
+    if clase != 0 {
+        for m in e.materiales {
+            if clase_lisa(m) != clase { clase = 0; break }
         }
-        break
+        if clase != 0 { return base | clase }
     }
-    base | SOLO_MATE
+    // Un material reservado para otra toma no cambia la luz. Si la malla elige
+    // por triángulo, solo especializamos cuando toda la tabla es de la misma
+    // clase. Así no se recorren todas las caras en cada pose.
+    if e.objetos.len() == 0 { return base }
+    clase = SOLO_MATE
+    for o in e.objetos {
+        let tipo = clase_lisa(e.materiales[o.material.to_u64()])
+        if tipo == 0 || e.mallas[o.malla].mats.len() > 0 { return base }
+        if tipo == BRILLO_ANCHO { clase = BRILLO_ANCHO }
+    }
+    base | clase
 }
 
 /// Lo que un material necesita que lleve el trazador.

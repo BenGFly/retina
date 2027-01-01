@@ -151,3 +151,26 @@ test "un metal sin asignar conserva la luz mate hasta que lo usa un objeto o una
     e.materiales[metal.to_u64()] = Material { ior: 1.0 }
     assert opciones_de_pose(EXACTO, e) == mate
 }
+
+test "el brillo ancho se revisa cuando se anima la rugosidad de un dieléctrico" {
+    let e = Escena.nueva()
+    let pared = e.material(Material { ior: 1.0 })
+    let suelo = e.material(Material { ior: 1.5, rugosidad: 0.5 })
+    let malla = e.malla(Malla.vacia())
+    let _ = e.objeto(malla, pared, math.Transform.IDENTITY)
+    let _ = e.objeto(malla, suelo, math.Transform.IDENTITY)
+    let amplia = EXACTO | BRILLO_ANCHO
+    let mate = EXACTO | SOLO_MATE
+    assert especializa_mate(0, e) == 0
+    assert especializa_mate(EXACTO, e) == amplia
+    assert opciones_de_pose(amplia | ALFA, e) == (EXACTO | ALFA)
+    assert opciones_de_pose(amplia | GUIA, e) == (EXACTO | GUIA)
+    e.materiales[1].rugosidad = 0.49
+    assert opciones_de_pose(amplia, e) == EXACTO
+    e.materiales[1].ior = 1.0
+    assert opciones_de_pose(amplia, e) == mate
+    e.materiales[1] = Material { ior: 1.5, rugosidad: 1.0 }
+    assert opciones_de_pose(mate, e) == amplia
+    e.materiales[1].metal = 0.1
+    assert opciones_de_pose(amplia, e) == EXACTO
+}
