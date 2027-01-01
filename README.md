@@ -115,6 +115,8 @@ This runs automatically with an open shutter, `detalle: 2` and 2–15 steps (`tr
 
 ## Built for agents
 
+[Agent skills](skills/) include runnable examples for scenes, continuity, GLB imports, sprite sheets and engine changes.
+
 Most renderers were designed for a person looking at a window. Retina was designed for an agent in a loop: change something, get an answer it can read, go again.
 
 <p align="center"><img src="docs/agent.webp" width="100%" alt="An agent turns a caterpillar into glass and a spinning top into brass; only those objects are traced again"></p>

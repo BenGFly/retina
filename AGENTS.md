@@ -2,6 +2,8 @@
 
 You are probably here to make or change a film, or to improve the engine. This page is all you need for the first one.
 
+Using Retina from another project? [Portable skills](skills/) cover live scenes, continuity, GLB imports, sprite sheets and engine work.
+
 ## The loop
 
 A scene takes seconds to load and stays on the GPU afterwards. Open it once, then iterate:

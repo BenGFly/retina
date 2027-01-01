@@ -31,6 +31,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - [Check continuity](docs/continuity.md) in projected motion or video. The CLI and MCP flag jumps, flashes and framing issues without using the GPU. ([#64])
 - Render animated GLBs from the CLI or live session with imported lights, a named camera or automatic framing. Thanks to @jlmarting. ([#49])
 - Experimental native Blood path tracing with `--cpu`. Vulkan stays the default. Thanks to @maxffarrell. ([#21])
+- Five portable agent skills cover scene editing, continuity, rendering and engine workflows. Thanks to @maxffarrell. ([#71])
 
 ### Changed
 
@@ -228,6 +229,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#71]: https://github.com/BenGFly/retina/pull/71
 [#64]: https://github.com/BenGFly/retina/pull/64
 [#63]: https://github.com/BenGFly/retina/pull/63
 [#62]: https://github.com/BenGFly/retina/pull/62
