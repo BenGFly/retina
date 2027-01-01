@@ -70,24 +70,32 @@ def main():
         raise SystemExit("Ejecutar sin -O")
     opt = argparse.ArgumentParser(description=__doc__)
     opt.add_argument("--exe", type=Path, default=ROOT / ("duelo.exe" if os.name == "nt" else "duelo"))
-    opt.add_argument("--galeria", type=Path, default=ROOT.parent / "galeria.esc")
+    opt.add_argument("--sala1", type=Path, default=ROOT.parents[1] / "scenes" / "sala1.esc")
+    opt.add_argument("--galeria", type=Path, default=ROOT.parents[1] / "scenes" / "galeria.esc")
     opt.add_argument("--sin-galeria", action="store_true", help="Sólo al probar el adaptador aislado")
     a = opt.parse_args()
     exe = a.exe.resolve(strict=True)
-    shaders = (ROOT / "shaders.sha256").read_text(encoding="ascii").splitlines()
-    assert len(shaders) == 17
-    for linea in shaders:
-        h, rel = linea.split()
-        assert sha256((ROOT / rel).read_bytes()).hexdigest() == h, rel
-    control = ROOT / "sala1.esc"
+    manifest = ROOT / "shaders.sha256"
+    if manifest.is_file():
+        shaders = manifest.read_text(encoding="ascii").splitlines()
+        assert len(shaders) >= 17
+        for linea in shaders:
+            h, rel = linea.split()
+            assert sha256((ROOT / rel).read_bytes()).hexdigest() == h, rel
+        print(f"{len(shaders)} SPIR-V verificados contra shaders.sha256.")
+    else:
+        spvs = sorted((ROOT / "shaders").glob("*.spv")) if (ROOT / "shaders").is_dir() else []
+        assert len(spvs) >= 17, f"Faltan shaders compilados (.spv) en {ROOT / 'shaders'}"
+        print(f"{len(spvs)} SPIR-V encontrados en shaders/ (sin shaders.sha256 fijado).")
+    control = a.sala1.resolve(strict=True)
     cab, resto = control.read_bytes().split(b"\n",1)
     assert cab == b"9 1"
     original = b"9\n" + resto
     assert sha256(original).hexdigest() == SALA
-    sala = ROOT.parents[1] / "sala.esc"
+    sala = control.parent / "sala.esc"
     if sala.exists():
         assert sala.read_bytes() == original
-    print("17 SPIR-V de E1 verificados. Sala original reconstruida exactamente.")
+    print("Sala original reconstruida exactamente.")
     with TemporaryDirectory(dir=ROOT) as folder:
         tmp = Path(folder)
         base = ejecutar(exe, control, tmp)

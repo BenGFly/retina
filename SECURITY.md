@@ -34,6 +34,11 @@ to the same native operation as a finding inside the engine.
   and [reads uploaded frame data](src/motor/clave.blood) for cache keys.
 - [Open Image Denoise](src/motor/limpia.blood) uses shared GPU memory. The
   driver and the denoiser must agree on the allocation, format and lifetime.
+- The optional [CPU denoiser loader](src/motor/cpu/oidn.blood) and
+  [CPU archive reader](src/motor/cpu/archivo.blood) call native OIDN symbols
+  and host memory helpers, and scene entry points such as
+  [`src/cortos/glb.blood`](src/cortos/glb.blood) provide `std.Unsafe` to run
+  the renderer.
 - The [C API](src/motor/c_api.blood) accepts buffers owned by its caller.
   Supply valid pointers for the stated lengths and keep them alive during the
   call. Keep mutable output buffers disjoint. Make one call at a time per
@@ -55,4 +60,4 @@ These findings are intentional and remain visible. The manual [Blood scan](https
 checks the selected branch or tag and attaches the full JSON report. Check the
 commit, coverage and gate. A completed scan can still require manual review.
 To reproduce a run, check out its commit in a clean directory and run
-`blood-scanner scan . --format json` with version 0.17.0.
+`blood-scanner scan . --format json` with version 0.20.1.
