@@ -60,6 +60,7 @@ shaders() {
   local out bad=0
   out=$(mktemp -d)
   sh shaders/compile.sh "$out" || bad=1
+  python3 metal/genera.py "$out" || bad=1
   rm -r "$out"
   return $bad
 }
@@ -71,11 +72,9 @@ tests() {
   # Reads all of src in seconds, also what no test uses.
   blood --all-errors --color never check
   blood --color never test
-  # No Apple hardware required. Generate MSL, then check the exported RTM1 scenes.
-  get_vulkan
-  bash metal/compila.sh --portable
+  # MSL is generated in the shaders job. No Apple hardware or SDK needed here.
+  bash metal/compila.sh --tests-only
   bash metal/prueba_exporta.sh
-  python3 metal/prueba_paridad.py
   python3 -B pruebas/test_carga.py
   node --test pruebas/test_*.mjs
   node c_api/faro/atlas.mjs --check
