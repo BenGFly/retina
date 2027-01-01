@@ -39,6 +39,11 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - Animated hair tubes store skinning data once per point. For motion, neighbouring poses can keep just the vertex positions. ([#61])
 - With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
 - CI and the [security policy](SECURITY.md) now use blood-scanner 0.17.0. ([#63])
+- Mesh lights can produce less noise in `exacto` mode, especially on untextured diffuse surfaces. ([#53])
+
+### Fixed
+
+- In `exacto` mode, lights keep their energy at the last bounce. Shadows through thin glass respect colour maps and vertex colours. ([#53])
 
 ## [0.0.5] - 2026-12-27
 
@@ -234,6 +239,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#56]: https://github.com/BenGFly/retina/pull/56
 [#55]: https://github.com/BenGFly/retina/pull/55
 [#54]: https://github.com/BenGFly/retina/pull/54
+[#53]: https://github.com/BenGFly/retina/pull/53
 [#52]: https://github.com/BenGFly/retina/pull/52
 [#51]: https://github.com/BenGFly/retina/pull/51
 [#50]: https://github.com/BenGFly/retina/pull/50

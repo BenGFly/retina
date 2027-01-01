@@ -133,9 +133,169 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     (std.f64.abs(suma / n.to_f64() - 1.0).to_f32(), pico)
 }
 
+// Con una sola superficie reflectante, la luz es la misma con cero o con un rebote.
+// El panel emite por las dos caras. Se invierte un triángulo para descubrir picos
+// al elegir la sombra y se parte en cuatro para probar también el cierre con MIS.
+priv fn ultimo() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let c = Caso { nombre: "ultimo", centro: math.Vec3.Z, u: p(4.0, 0.0, 0.0), v: p(0.0, 4.0, 0.0) }
+    let radiancia = (PI / exacta(c)).to_f32() / BLANCO
+    let a = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 128, rebotes: 0, exacto: true, limpiar: false, validar: true }
+    let mal: u8 = 0
+    for forma in ["par", "invertida", "cuatro", "cinco", "mitad"] {
+        let e = escena()
+        e.lamparas = []
+        let g = e.mallas[0].clone()
+        // El triángulo sin área no puede anular el que sí ilumina.
+        if forma == "mitad" { g.indices = [0, 1, 2, 0, 2, 2] }
+        if forma == "invertida" { g.indices = [0, 1, 2, 0, 3, 2] }
+        // Cinco áreas distintas obligan a recorrer tramos pares e impares
+        // de la distribución acumulada. El panel sigue siendo el mismo.
+        if forma == "cinco" {
+            motor.formas.vertice(mut g, p(0.2, -0.25, 0.0), math.Vec3.Z, 0.0, 0.0)
+            motor.formas.vertice(mut g, p(-0.4, -1.0, 0.0), math.Vec3.Z, 0.0, 0.0)
+            g.indices = [0, 5, 4, 5, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
+        }
+        if forma == "cuatro" {
+            motor.formas.vertice(mut g, math.Vec3.ZERO, math.Vec3.Z, 0.0, 0.0)
+            g.indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
+        }
+        let m = e.material(motor.Material { base: math.Vec3.ZERO, ior: 1.0, emision: math.Vec3.splat(radiancia) })
+        let _ = e.objeto(e.malla(g), m, math.Transform.from_translation(c.centro).mul(math.Transform.from_scale(math.Vec3.splat(2.0))))
+        let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+        defer r.cierra()
+        for rebotes in [0u32, 1] {
+            r.a.rebotes = rebotes
+            let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+            let media = r.luz_en(0, 0, 64)?.x
+            let pico = 0.0f32
+            for x in r.plano(.Luz)? { pico = std.num.max(pico, x) }
+            let esperada = if forma == "mitad" { 0.5f32 } else { 1.0 }
+            let bien = std.f32.abs(media - esperada) < MARGEN && pico < PICO
+            if !bien { mal += 1 }
+            std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} malla emisora con $rebotes rebotes ($forma), media $media y máximo $pico respecto al valor analítico\n")?
+            if (forma == "par" || forma == "cuatro") && rebotes == 0 {
+                // Una pose deja de ser mate. Volver a la pose anterior tiene
+                // que reproducir hasta la última muestra, sin reiniciar la escena.
+                let antes = r.pfm()?
+                e.materiales[0].ior = 1.5
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let brillo = r.pfm()?
+                // La misma superficie con brillo recibe la misma energía con
+                // cero y con un rebote. No hay un tercer objeto que refleje luz.
+                for rugosidad in [1.0f32, 0.5, 0.25, 0.18] {
+                    e.materiales[0].rugosidad = rugosidad
+                    r.adapta(e)?
+                    r.a.rebotes = 0
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    let directa = r.luz_en(0, 0, 64)?.x
+                    r.a.rebotes = 1
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    let otra = r.luz_en(0, 0, 64)?.x
+                    let igual = directa > 0.5 && std.f32.abs(directa - otra) < 0.003
+                    if !igual { mal += 1 }
+                    std.sys.Stdio.write_out("${if igual { "bien" } else { "MAL" }} rugosidad $rugosidad ($forma), luz con cero rebotes $directa y con uno $otra\n")?
+                }
+                // Un panel grande cubre casi todo el lóbulo del reflejo
+                // frontal. El negro elimina la luz difusa. Solo con propuestas
+                // de área se recuperaba la media, pero aparecían puntos blancos.
+                r.a.rebotes = 0
+                e.materiales[0].base = math.Vec3.ZERO
+                for rugosidad in [0.18f32, 0.25] {
+                    e.materiales[0].rugosidad = rugosidad
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    let frontal = radiancia * 0.04 // Fresnel a incidencia normal para IOR 1,5
+                    let media_negro = r.luz_en(0, 0, 64)?.x / frontal
+                    let max_negro = 0.0f32
+                    for x in r.plano(.Luz)? { max_negro = std.num.max(max_negro, x / frontal) }
+                    let liso = std.f32.abs(media_negro - 1.0) < 0.02 && max_negro < 1.5
+                    if !liso { mal += 1 }
+                    std.sys.Stdio.write_out("${if liso { "bien" } else { "MAL" }} reflejo sobre negro $rugosidad ($forma), media $media_negro y máximo $max_negro respecto a Fresnel\n")?
+                }
+                e.materiales[0].base = math.Vec3.splat(BLANCO)
+                e.materiales[0].rugosidad = 1.0
+                e.materiales[0].ior = 1.0
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let despues = r.pfm()?
+                let distintas = 0u64
+                let cambian = 0u64
+                for i in 0..antes.len() {
+                    if antes[i] != despues[i] { distintas += 1 }
+                    if antes[i] != brillo[i] { cambian += 1 }
+                }
+                let vuelve = distintas == 0 && cambian > 0
+                if !vuelve { mal += 1 }
+                std.sys.Stdio.write_out("${if vuelve { "bien" } else { "MAL" }} mate, brillo y mate: $cambian bytes cambiados, $distintas distintos al volver\n")?
+            }
+        }
+    }
+    mal
+}
+
+// El rayo de sombra y la conexión final tienen que atravesar la misma
+// lámina, se parta el panel en dos o en cuatro triángulos.
+priv fn lamina() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let c = Caso { nombre: "lamina", centro: math.Vec3.Z, u: p(4.0, 0.0, 0.0), v: p(0.0, 4.0, 0.0) }
+    let radiancia = (PI / exacta(c)).to_f32() / BLANCO
+    let a = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 128, rebotes: 0, exacto: true, limpiar: false, validar: true }
+    let mal: u8 = 0
+    for inclinada in [false, true] {
+        let control: f32 = 0.0
+        for cuatro in [false, true] {
+            let e = escena()
+            e.lamparas = []
+            let g = e.mallas[0].clone()
+            if cuatro {
+                motor.formas.vertice(mut g, math.Vec3.ZERO, math.Vec3.Z, 0.0, 0.0)
+                g.indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
+            }
+            let m = e.material(motor.Material { base: math.Vec3.ZERO, ior: 1.0, emision: math.Vec3.splat(radiancia) })
+            let _ = e.objeto(e.malla(g), m, math.Transform.from_translation(c.centro).mul(math.Transform.from_scale(math.Vec3.splat(2.0))))
+            let negro = e.imagen(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })
+            let blanco = e.imagen(image.Image { w: 1, h: 1, pixels: [255, 255, 255, 255] })
+            let vidrio = e.material(motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0, mapa_base: negro })
+            let claro = e.material(motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0, mapa_base: blanco })
+            let pintado = e.material(motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0, mapa_base: blanco, patron: .Vertices })
+            let hoja = e.mallas[0].clone()
+            for i in 0..4u64 {
+                hoja.uv.push(hoja.vertices[8 * i + 3])
+                hoja.uv.push(hoja.vertices[8 * i + 7])
+                hoja.vertices[8 * i + 3] = 0.0 // negro en los vértices
+                if inclinada { hoja.vertices[8 * i + 4] = 0.6; hoja.vertices[8 * i + 6] = 0.8 }
+            }
+            let id = e.objeto(e.malla(hoja), vidrio, math.Transform.from_translation(p(0.0, 0.0, 0.75)).mul(math.Transform.from_scale(math.Vec3.splat(3.0))))
+            let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+            defer r.cierra()
+            for ior in [1.0f32, 1.5] {
+                e.materiales[vidrio.to_u64()].ior = ior
+                e.objetos[id].material = vidrio
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let oscura = r.luz_en(0, 0, 64)?.x
+                e.materiales[claro.to_u64()].ior = ior
+                e.objetos[id].material = claro
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let clara = r.luz_en(0, 0, 64)?.x
+                e.materiales[pintado.to_u64()].ior = ior
+                e.objetos[id].material = pintado
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let vertices = r.luz_en(0, 0, 64)?.x
+                let esperada = if ior == 1.0 { 1.0f32 } else if cuatro { control } else { clara }
+                let bien = oscura == 0.0 && vertices == 0.0 && clara > 0.25 && clara < 1.01 && std.f32.abs(clara - esperada) < 0.003
+                if !cuatro { control = clara }
+                if !bien { mal += 1 }
+                std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} lámina con mapa, cuatro $cuatro, inclinada $inclinada, ior $ior, negro $oscura, por vértice $vertices y blanco $clara\n")?
+            }
+        }
+    }
+    mal
+}
+
 priv fn pruebas(pedidos: Vec<str>) -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal: u8 = 0
+    if pedidos.len() == 0 || pedidos.contains("ultimo") { mal += ultimo()? }
+    if pedidos.len() == 0 || pedidos.contains("lamina") { mal += lamina()? }
     // Los programas de siempre y los de las luces de Blender. Sin importancia múltiple solo se puede con los segundos.
     for blender in [false, true] {
         let e = escena()

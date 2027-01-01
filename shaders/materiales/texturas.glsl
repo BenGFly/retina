@@ -237,6 +237,26 @@ float alfa_vertices(Inst I, uvec3 t, vec2 b) {
   return dot(vec3(1. - b.x - b.y, b), a);
 }
 
+// La sombra y el camino deben leer la misma zona de la textura, también
+// cuando el color de los vértices deja las UV en un búfer aparte.
+vec2 uv_candidata(rayQueryEXT q, Inst I, uvec3 t, vec2 b, out vec2 huella) {
+  Verts vs = Verts(I.verts);
+  Vert A = vs.d[t.x], B = vs.d[t.y], C = vs.d[t.z];
+  vec2 u = vec2(A.u, A.v), v = vec2(B.u, B.v), w = vec2(C.u, C.v);
+  if (I.uv != 0ul) {
+    Coordenadas uv = Coordenadas(I.uv);
+    u = uv.d[t.x]; v = uv.d[t.y]; w = uv.d[t.z];
+  }
+  vec3 d = rayQueryGetWorldRayDirectionEXT(q);
+  mat3 M = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, false));
+  Golpe g;
+  g.p = rayQueryGetWorldRayOriginEXT(q) + rayQueryGetIntersectionTEXT(q, false) * d;
+  g.e1 = M * (B.p - A.p); g.e2 = M * (C.p - A.p);
+  g.dt1 = v - u; g.dt2 = w - u;
+  huella = huella_uv(g, d);
+  return (1. - b.x - b.y) * u + b.x * v + b.y * w;
+}
+
 // Los rayos de sombra y del camino deciden sobre la misma cobertura. La normal y
 // los demás canales solo se necesitan cuando se ha confirmado el impacto.
 float opacidad(rayQueryEXT q, Inst I, uint k, uint mat, Mat m) {
@@ -256,20 +276,9 @@ float opacidad(rayQueryEXT q, Inst I, uint k, uint mat, Mat m) {
   if (CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
     Mapas mapas = mapas_de(mat);
     if (mapas.color != 0ul) {
-      Verts vs = Verts(I.verts);
-      Vert A = vs.d[t.x], B = vs.d[t.y], C = vs.d[t.z];
-      vec2 u = vec2(A.u, A.v), v = vec2(B.u, B.v), w = vec2(C.u, C.v);
-      if (I.uv != 0ul) {
-        Coordenadas uv = Coordenadas(I.uv);
-        u = uv.d[t.x]; v = uv.d[t.y]; w = uv.d[t.z];
-      }
-      vec3 d = rayQueryGetWorldRayDirectionEXT(q);
-      mat3 M = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, false));
-      Golpe g;
-      g.p = rayQueryGetWorldRayOriginEXT(q) + rayQueryGetIntersectionTEXT(q, false) * d;
-      g.e1 = M * (B.p - A.p); g.e2 = M * (C.p - A.p);
-      g.dt1 = v - u; g.dt2 = w - u;
-      a *= alfa_mapa(mapas, (1. - b.x - b.y) * u + b.x * v + b.y * w, huella_uv(g, d));
+      vec2 h;
+      vec2 uv = uv_candidata(q, I, t, b, h);
+      a *= alfa_mapa(mapas, uv, h);
     }
   }
   return recorta(mat, a);

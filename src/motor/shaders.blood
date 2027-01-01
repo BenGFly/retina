@@ -206,6 +206,45 @@ priv const DENTRO: u64 = 2147483648
 priv const METAL_RUGOSO: u64 = 4u64 << 32
 /// Solo los renders que piden esta opción compilan el rayo adicional.
 priv const NORMAL_CENTRAL: u64 = 8u64 << 32
+// Con materiales lisos y opacos, el trazador puede cerrar el camino
+// al muestrear el emisor o seguir un último reflejo de la microcara.
+priv const SOLO_MATE: u64 = 16u64 << 32
+priv const DIELECTRICOS_LISOS: u64 = 32u64 << 32
+
+priv fn clase_lisa(m: Material) -> u64 {
+    if m.metal != 0.0 || m.cristal != 0.0 || m.patron != .Liso || m.cara_emisora != .Ambas ||
+       (m.pelo is .Some(_)) || funciones_de(m) != 0 { return 0 }
+    if m.ior == 1.0 { return SOLO_MATE }
+    // El trazador decide en cada choque si el reflejo necesita su propia muestra.
+    if m.ior > 1.0 { return DIELECTRICOS_LISOS }
+    0
+}
+
+priv fn especializa_lisos(opciones: u64, e: Escena) -> u64 {
+    // Las capacidades añadidas se conservan, pero la elección del estimador
+    // depende de la pose actual. Una misma pose ha de dar las mismas muestras.
+    let base = opciones ^ (opciones & (SOLO_MATE | DIELECTRICOS_LISOS))
+    let otras = IMAGENES | ALFA | HUMO | PELO | LAMPARAS | BUSCA_CIELO | GUIA | FOTONES | FAROLES
+    if (base & (EXACTO | otras)) != EXACTO || e.materiales.len() == 0 { return base }
+    let clase = clase_lisa(e.materiales[0])
+    if clase != 0 {
+        for m in e.materiales {
+            if clase_lisa(m) != clase { clase = 0; break }
+        }
+        if clase != 0 { return base | clase }
+    }
+    // Un material reservado para otra toma no cambia la luz. Si la malla elige
+    // por triángulo, solo especializamos cuando toda la tabla es de la misma
+    // clase. Así no se recorren todas las caras en cada pose.
+    if e.objetos.len() == 0 { return base }
+    clase = SOLO_MATE
+    for o in e.objetos {
+        let tipo = clase_lisa(e.materiales[o.material.to_u64()])
+        if tipo == 0 || e.mallas[o.malla].mats.len() > 0 { return base }
+        if tipo == DIELECTRICOS_LISOS { clase = DIELECTRICOS_LISOS }
+    }
+    base | clase
+}
 
 /// Lo que un material necesita que lleve el trazador.
 priv fn funciones_de(m: Material, anteriores: u64 = 0) -> u64 {
@@ -265,20 +304,26 @@ priv fn opciones_adaptadas(actuales: u64, pedidas: u64) -> u64 {
     actuales | (pedidas & ADAPTABLES)
 }
 
-/// Rehace el trazador si la escena `e` usa algo que no llevaba. No quita nada: volver atrás no cuesta.
+/// Prepara el trazador para la escena editada, conservando las capacidades anteriores.
+/// Si una animación en modo exacto alterna materiales mates y brillantes, llama a
+/// `r.adapta(e)` tras el último fotograma para guardar también esas variantes en disco.
 pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { motor.gpu.Error } {
-    let todas = opciones_adaptadas(r.r.opciones, funciones(e))
-    if todas == r.r.opciones { return }
+    let todas = especializa_lisos(opciones_adaptadas(r.r.opciones, funciones(e)), e)
+    if todas == r.r.opciones && !r.variantes_nuevas { return }
     let t0 = std.perf.now_ns()
-    rehace(mut r, todas)?
-    guarda_cache_disco(mut r.g, mut r.cache_tub)
+    let cambia_capacidad = !solo_final(r.r.opciones ^ todas)
+    if todas != r.r.opciones { rehace(mut r, todas)? }
+    if cambia_capacidad || r.variantes_nuevas {
+        guarda_cache_disco(mut r.g, mut r.cache_tub)
+        r.variantes_nuevas = false
+    }
     r.cuenta.adapta_ms = ms_desde(t0)
 }
 
 // Una pose puede dar barniz o luz interior a un material que no los tenía al abrir.
-priv fn amplia_capas(mut r: Render, materiales: [Material])
+priv fn amplia_capas(mut r: Render, e: Escena)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    let todas = con_capas(r.r.opciones, materiales)
+    let todas = opciones_de_pose(r.r.opciones, e)
     if todas == r.r.opciones { return }
     let t0 = std.perf.now_ns()
     rehace(mut r, todas)?
@@ -291,8 +336,62 @@ priv fn con_capas(opciones: u64, materiales: [Material]) -> u64 {
     todas
 }
 
+priv fn opciones_de_pose(opciones: u64, e: Escena) -> u64 {
+    especializa_lisos(con_capas(opciones, e.materiales.view_of()), e)
+}
+
+@derive(Copy)
+priv struct VarianteTrazador {
+    opciones: u64
+    programa: motor.gpu.Tuberia
+}
+
+priv fn intercambia(mut alternos: Vec<VarianteTrazador>, actual: VarianteTrazador, opciones: u64) -> Option<motor.gpu.Tuberia> {
+    for i in 0..alternos.len() {
+        if alternos[i].opciones == opciones {
+            let programa = alternos[i].programa
+            alternos[i] = actual
+            return .Some(programa)
+        }
+    }
+    .None
+}
+
+// Las tres formas de cerrar el rebote (general, mate y dieléctrico) solo
+// afectan al trazador. Al animar un material no se espera a la gráfica ni
+// se vuelve a crear una tubería ya usada. Todas quedan en la lista de cierre.
+priv fn cambia_final(mut r: Render, todas: u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let actual = VarianteTrazador { opciones: r.r.opciones, programa: r.trazador }
+    if intercambia(mut r.alternos, actual, todas) is .Some(t) {
+        r.trazador = t
+    } else {
+        let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
+        assert r.alternos.len() < 2
+        r.alternos.push(actual)
+        r.variantes_nuevas = true
+        r.trazador = nuevo
+    }
+    r.r.opciones = todas
+}
+
+// Si cambia cualquier otra capacidad, las variantes dejan de servir.
+// Los tres sitios que llegan aquí ya han retirado todos los envíos.
+priv fn suelta_trazadores(mut r: Render) needs { std.Unsafe, motor.nativo.Llama } {
+    r.g.suelta_tuberia(r.trazador)
+    for v in r.alternos { r.g.suelta_tuberia(v.programa) }
+    r.alternos.clear()
+}
+
+priv fn solo_final(cambio: u64) -> bool { (cambio & (SOLO_MATE | DIELECTRICOS_LISOS)) == cambio }
+
 priv fn rehace(mut r: Render, todas: u64)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let cambio = r.r.opciones ^ todas
+    if cambio != 0 && solo_final(cambio) {
+        cambia_final(mut r, todas)?
+        return
+    }
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
     let movimiento = if r.estable.movimiento.activa() {
@@ -310,7 +409,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         r.g.suelta_tuberia(c.programa)
         r.causticas = .Some(Causticas { programa: t, mapa: c.mapa })
     }
-    r.g.suelta_tuberia(r.trazador)
+    suelta_trazadores(mut r)
     r.g.suelta_tuberia(r.estable.movimiento)
     let vivos = r.estable.movimiento_vivo.activa()
     r.g.suelta_tuberia(r.estable.movimiento_vivo)
@@ -336,7 +435,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if (r.r.opciones & METAL_RUGOSO) != 0 { return }
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, r.r.opciones | METAL_RUGOSO, r.r.lamparas)?
-    r.g.suelta_tuberia(r.trazador)
+    suelta_trazadores(mut r)
     r.trazador = nuevo
     r.r.opciones = r.r.opciones | METAL_RUGOSO
 }
@@ -349,7 +448,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if todas == r.r.lamparas { return }
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, r.r.opciones, todas)?
-    r.g.suelta_tuberia(r.trazador)
+    suelta_trazadores(mut r)
     r.trazador = nuevo
     r.r.lamparas = todas
 }

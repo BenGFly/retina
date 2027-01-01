@@ -160,10 +160,11 @@ float aire(LamparaG l, vec3 p, vec3 d, bool bruma, float ya) {
 }
 
 #ifdef LUCES_BLENDER
-vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, float ya, bool camara, bool bruma) {
+vec3 reflejo_lamparas(vec3 p, vec3 d, float limite, float pdf, float ya, bool camara, bool bruma, uint directa_en) {
   vec3 suma = vec3(0.);
   for (uint i = 0u; i < T_.n_lamparas; ++i) {
     LamparaG l = lampara(i);
+    if (L_TOPES && !recibe_lampara(l.tipo, directa_en)) continue;
     if (L_VISIBLES && camara ? (l.tipo & L_CAMARA) == 0u : L_DIRECTAS && (l.tipo & L_SIN_MIS) != 0u) continue;
     vec3 luz = golpe_lampara(l, p, d, limite, pdf, ya);
     suma += CON_HUMO && lum(luz) > 0. ? luz * aire(l, p, d, bruma, ya) : luz;
