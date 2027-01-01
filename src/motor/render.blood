@@ -155,6 +155,7 @@ pub struct Render {
     trazador: motor.gpu.Tuberia
     // Las otras dos variantes posibles del rebote final, solo si una pose las ha usado.
     alternos: Vec<VarianteTrazador> = []
+    variantes_nuevas: bool = false
     /// Los programas sin especializar, para rehacer el trazador si un cambio pide algo que no lleva.
     spv: Shaders
     piel: motor.gpu.Tuberia

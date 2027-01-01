@@ -304,13 +304,19 @@ priv fn opciones_adaptadas(actuales: u64, pedidas: u64) -> u64 {
     actuales | (pedidas & ADAPTABLES)
 }
 
-/// Rehace el trazador si la escena `e` usa algo que no llevaba. No quita nada: volver atrás no cuesta.
+/// Prepara el trazador para la escena editada, conservando las capacidades anteriores.
+/// Si una animación en modo exacto alterna materiales mates y brillantes, llama a
+/// `r.adapta(e)` tras el último fotograma para guardar también esas variantes en disco.
 pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { motor.gpu.Error } {
-    let todas = opciones_adaptadas(r.r.opciones, funciones(e))
-    if todas == r.r.opciones { return }
+    let todas = especializa_mate(opciones_adaptadas(r.r.opciones, funciones(e)), e)
+    if todas == r.r.opciones && !r.variantes_nuevas { return }
     let t0 = std.perf.now_ns()
-    rehace(mut r, todas)?
-    guarda_cache_disco(mut r.g, mut r.cache_tub)
+    let cambia_capacidad = !solo_final(r.r.opciones ^ todas)
+    if todas != r.r.opciones { rehace(mut r, todas)? }
+    if cambia_capacidad || r.variantes_nuevas {
+        guarda_cache_disco(mut r.g, mut r.cache_tub)
+        r.variantes_nuevas = false
+    }
     r.cuenta.adapta_ms = ms_desde(t0)
 }
 
@@ -363,6 +369,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
         assert r.alternos.len() < 2
         r.alternos.push(actual)
+        r.variantes_nuevas = true
         r.trazador = nuevo
     }
     r.r.opciones = todas
@@ -376,10 +383,12 @@ priv fn suelta_trazadores(mut r: Render) needs { std.Unsafe, motor.nativo.Llama 
     r.alternos.clear()
 }
 
+priv fn solo_final(cambio: u64) -> bool { (cambio & (SOLO_MATE | BRILLO_ANCHO)) == cambio }
+
 priv fn rehace(mut r: Render, todas: u64)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
     let cambio = r.r.opciones ^ todas
-    if cambio != 0 && (cambio & (SOLO_MATE | BRILLO_ANCHO)) == cambio {
+    if cambio != 0 && solo_final(cambio) {
         cambia_final(mut r, todas)?
         return
     }

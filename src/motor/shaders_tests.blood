@@ -190,3 +190,12 @@ test "al alternar los tres finales se recupera cada trazador sin duplicarlo" {
     assert intercambia(mut otros, brillo, general.opciones) is .Some(_)
     assert otros.len() == 2 && otros[0].opciones == brillo.opciones && otros[1].opciones == mate.opciones
 }
+
+test "un cambio de capacidad invalida la tabla de variantes del rebote final" {
+    assert solo_final(SOLO_MATE)
+    assert solo_final(BRILLO_ANCHO)
+    assert solo_final(SOLO_MATE ^ BRILLO_ANCHO)
+    assert !solo_final(BARNIZ)
+    assert !solo_final(BRILLO_ANCHO | GUIA)
+    assert !solo_final(SOLO_MATE | METAL_RUGOSO)
+}

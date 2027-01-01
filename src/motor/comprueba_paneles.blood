@@ -178,6 +178,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
                 // cero y con un rebote. No hay un tercer objeto que refleje luz.
                 for rugosidad in [1.0f32, 0.18] {
                     e.materiales[0].rugosidad = rugosidad
+                    r.adapta(e)?
                     r.a.rebotes = 0
                     let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
                     let directa = r.luz_en(0, 0, 64)?.x
