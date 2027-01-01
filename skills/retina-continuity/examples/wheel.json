@@ -1,0 +1,10 @@
+{
+  "width": 1000, "height": 500, "fps": 24,
+  "frames": [
+    {"frame": 30, "subjects": {"wheel": [200, 260, 100]}},
+    {"frame": 31, "subjects": {"wheel": [210, 260, 100]}},
+    {"frame": 32, "subjects": {"wheel": [300, 260, 100]}},
+    {"frame": 33, "subjects": {"wheel": [230, 260, 100]}},
+    {"frame": 34, "subjects": {"wheel": [240, 260, 100]}}
+  ]
+}

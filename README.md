@@ -115,6 +115,8 @@ This runs automatically with an open shutter, `detalle: 2` and 2–15 steps (`tr
 
 ## Built for agents
 
+[Agent skills](skills/) include runnable examples for scenes, continuity, GLB imports, sprite sheets and engine changes.
+
 Most renderers were designed for a person looking at a window. Retina was designed for an agent in a loop: change something, get an answer it can read, go again.
 
 <p align="center"><img src="docs/agent.webp" width="100%" alt="An agent turns a caterpillar into glass and a spinning top into brass; only those objects are traced again"></p>
@@ -187,6 +189,8 @@ python benchmark/carga.py 5 ../before . scene.glb --imagen
 The first run warms up each build. The table shows median load time and peak GPU memory for the remaining runs. A change of GPU, mesh count, object count or image count stops the comparison. With `--imagen`, each run must write a fresh PNG and every PNG for the same scene must match byte for byte.
 
 ## Run it
+
+On Apple Silicon, the optional [native Metal renderer](metal/README.md) has a separate build and command line. Vulkan remains the default.
 
 The GPU remains the default. For the experimental [CPU renderer](#cpu-renderer), skip the GPU setup below.
 

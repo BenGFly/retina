@@ -11,6 +11,7 @@ Package {
     ffi: Ffi {
         symbols: ["LoadLibraryA", "GetProcAddress", "VirtualAlloc", "VirtualFree", "CreateFileA", "CloseHandle", "Sleep", "memcpy", "memset", "@indirect", "retina_*", "RETINA_*"]
         windows: Link { libs: ["kernel32"] }
+        macos: Link { c_sources: ["src/motor/linux.c"] }
         linux: Link { c_sources: ["src/motor/linux.c"], libs: ["dl"] }
     }
 }

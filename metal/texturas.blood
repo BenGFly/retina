@@ -1,0 +1,6 @@
+pub fn instantanea(a: motor.Ajustes, n: u32, paso: Option<u32>, curvas: bool, vecina: i32, sesion: str) -> Vec<u8>
+needs { std.sys.Fs, std.sys.Stdio, std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { image.Error, motor.ErrorTextura, std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let id = escena(mut e)?
+    motor.instantanea_metal(mut e,a,n,{ s,mut x => dobla(mut x.objetos[id],s) },paso,curvas,vecina,sesion,10000000)?
+}

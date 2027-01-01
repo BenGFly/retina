@@ -1,0 +1,56 @@
+pub fn instantanea(ruta: str, pan: str, a: motor.Ajustes, n: u32, paso: Option<u32>, curvas: bool, vecina: i32, sesion: str) -> Vec<u8>
+needs { std.sys.Stdio, std.Unsafe, motor.nativo.Win, std.tasks.Tasks, std.sys.Fs, std.sys.Env }
+fails { motor.gpu.Error, std.sys.IoError, motor.glb.Error } {
+    let e = motor.Escena.nueva()
+    e.panorama = panorama(std.sys.Fs.read(pan)?) ?? fail motor.gpu.Error { donde:"panorama incompleto",codigo:0 }
+    e.cielo.sol = math.Vec3.new(0.5809,0.75695,-0.29926)
+    e.cielo.luz_sol = math.Vec3.new(1.0,0.865,0.67).scale(7.4)
+    e.cielo.radio_sol = 0.2722
+    e.revelado = motor.Revelado { exposicion:0.08, contraste:1.4, saturacion:0.95, resplandor:0.02, vineta:0.32, grano:0.0 }
+    if !a.limpiar { e.revelado.resplandor = 0.0; e.revelado.vineta = 0.0 }
+    let g = motor.glb.Glb.lee(std.sys.Fs.read(ruta)?,mut e,true)?
+    let lista = std.sys.Env.var("METAL_MONTAJE") ?? ""
+    let vivo = sesion.len() > 0
+    let uno = std.num.parse_u32(std.sys.Env.var("METAL_DESDE") ?? "") ?? n
+    let dos = std.num.parse_u32(std.sys.Env.var("METAL_HASTA") ?? "") ?? (if vivo { 10000000u32 } else { n })
+    let inicial = uno
+    let mo = if lista.len() > 0 {
+        e.bruma = motor.Bruma { color:math.Vec3.new(0.62,0.70,0.78).scale(0.78), densidad:1.0/520.0 }
+        let texto = std.sys.Fs.read_text(lista) ?? ""
+        if vivo {
+            for linea in texto.split("\n") {
+                let par = linea.trim().split_once(" ") ?? continue
+                inicial = std.num.parse_u32(par.before) ?? continue
+                break
+            }
+        }
+        montaje(texto) catch { _ => fail motor.gpu.Error { donde:"montaje incorrecto",codigo:0 } }
+    } else {
+        let camara = std.sys.Env.var("METAL_CAMARA") ?? ""
+        let fstop = std.num.parse_f32(std.sys.Env.var("METAL_FSTOP") ?? "") ?? 0.0
+        let primero = std.num.parse_f32(std.sys.Env.var("METAL_FOCO") ?? "") ?? 1.0
+        let ultimo = std.num.parse_f32(std.sys.Env.var("METAL_FOCO_FINAL") ?? "") ?? primero
+        let salto = (ultimo-primero)/std.num.max(1.0,dos.to_f32()-uno.to_f32())
+        if dos < uno { fail motor.gpu.Error { donde:"intervalo incorrecto",codigo:0 } }
+        if !g.camara(mut e,camara) { fail motor.gpu.Error { donde:"cámara desconocida",codigo:0 } }
+        retoca(g,mut e)
+        // En sesión se puede saltar a cualquier postura sin reservar toda la película.
+        return motor.instantanea_metal(mut e,a,n,{ s,mut x =>
+            let centro = std.num.clamp(fotograma(s),uno,dos)
+            let tomas: Map<u32,Toma> = Map.new()
+            for j in centro..std.num.min(centro+2,dos+1) {
+                let k = (j-uno).to_f32()
+                tomas.insert(j,Toma { camara:camara.clone(),fstop,foco1:primero+salto*k,foco2:primero+salto*(k+1.0) })
+            }
+            let plano = Montaje { tomas,tramos:[],polvos:[],pupilas:[] }
+            coloca(mut g,mut x,plano,s,uno,dos)
+        },paso,curvas,vecina,sesion,dos)?
+    }
+    let k = if vivo { inicial } else { del_montaje(mo,n) }
+    if mo.tomas.lookup(k) is .Some(t) {
+        if !g.camara(mut e,t.camara) { fail motor.gpu.Error { donde:"cámara desconocida",codigo:0 } }
+    } else { fail motor.gpu.Error { donde:"falta la toma",codigo:0 } }
+    retoca(g,mut e)
+    for p in mo.polvos { e.humos.push(p.humo); break }
+    motor.instantanea_metal(mut e,a,n,{ s,mut x => coloca(mut g,mut x,mo,s,uno,dos) },paso,curvas,vecina,sesion,10000000)?
+}

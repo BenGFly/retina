@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What GitHub checks on every pull request. It needs no graphics card, so it runs on any x86-64 Linux with
-# clang, lld, curl, git, Python 3.9+, Node.js 20+, FFmpeg and xz:
+# clang, lld, C++17, curl, git, Python 3.9+, Node.js 20+, FFmpeg and xz:
 #
 #   bash .github/checks.sh                    everything
 #   bash .github/checks.sh shaders            one part: shaders, tests or programs
@@ -19,7 +19,7 @@ SDK=1.4.370.0
 SDK_SHA=bb620dd5874ca198e07aebaff9a5824af6dc15074927dc93c43dc525bf42fdc4
 
 TOOLS="$PWD/.tools/linux"
-export PATH="$TOOLS/blood-$BLOOD:$TOOLS/vulkan-$SDK:$PATH"
+export PATH="$TOOLS/blood-$BLOOD:$TOOLS/vulkan-$SDK-msl:$PATH"
 
 # Downloads to a file, insists if the network fails, and stops if the content is not what we expect.
 fetch() {
@@ -29,15 +29,15 @@ fetch() {
 }
 
 get_vulkan() {
-  local to="$TOOLS/vulkan-$SDK" tmp
+  local to="$TOOLS/vulkan-$SDK-msl" tmp
   [ ! -d "$to" ] || return 0
   mkdir -p "$TOOLS"; tmp=$(mktemp -d "$TOOLS/tmp.XXXX")
   echo "Downloading Vulkan SDK $SDK"
   fetch "https://sdk.lunarg.com/sdk/download/$SDK/linux/vulkansdk-linux-x86_64-$SDK.tar.xz" "$SDK_SHA" "$tmp/sdk.tar.xz"
-  # Three programs out of the whole SDK. They come first in the file, so tar stops early.
+  # Four programs out of the whole SDK. They come first in the file, so tar stops early.
   mkdir "$tmp/bin"
   tar --extract --xz --file "$tmp/sdk.tar.xz" --directory "$tmp/bin" --strip-components=3 --occurrence=1 \
-    "$SDK"/x86_64/bin/{glslang,spirv-opt,spirv-val}
+    "$SDK"/x86_64/bin/{glslang,spirv-opt,spirv-val,spirv-cross}
   mv "$tmp/bin" "$to"; rm -r "$tmp"
 }
 
@@ -60,6 +60,7 @@ shaders() {
   local out bad=0
   out=$(mktemp -d)
   sh shaders/compile.sh "$out" || bad=1
+  python3 metal/genera.py "$out" || bad=1
   rm -r "$out"
   return $bad
 }
@@ -71,6 +72,9 @@ tests() {
   # Reads all of src in seconds, also what no test uses.
   blood --all-errors --color never check
   blood --color never test
+  # MSL is generated in the shaders job. No Apple hardware or SDK needed here.
+  bash metal/compila.sh --tests-only
+  bash metal/prueba_exporta.sh
   python3 -B pruebas/test_carga.py
   node --test pruebas/test_*.mjs
   node c_api/faro/atlas.mjs --check
@@ -96,7 +100,7 @@ case "${1:-all}" in
   shaders | tests | programs | get_vulkan | get_blood) "$@" ;;
   key)   # names the caches on GitHub: they change when the tools do
     case "$2" in
-      vulkan) echo "vulkan-$SDK" ;;
+      vulkan) echo "vulkan-$SDK-msl" ;;
       blood) echo "blood-$BLOOD-$(sha256sum package.lock | cut -c1-12)" ;;
     esac ;;
   *) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
