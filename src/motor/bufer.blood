@@ -26,6 +26,8 @@ pub struct Bufer {
     /// Vulkan puede pedir más memoria que el tamaño útil del búfer por la alineación.
     reserva: u64
     local: bool
+    /// Indica si el procesador puede leer la memoria mapeada con caché.
+    pub cache_cpu: bool = false
 }
 
 pub const SIN_BUFER: Bufer = Bufer { id: 0, mem: 0, dir: 0, mapa: 0, tam: 0, reserva: 0, local: false }
@@ -162,7 +164,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
         g.reservado_local += pide
         g.pico_local = std.num.max(g.pico_local, g.reservado_local)
     }
-    Bufer { id, mem, dir, mapa, tam: bytes, reserva: pide, local }
+    let cache_cpu = (g.tipos[elegido.to_u64()] & motor.vk.MEMORY_PROPERTY_HOST_CACHED_BIT) != 0
+    Bufer { id, mem, dir, mapa, tam: bytes, reserva: pide, local, cache_cpu }
 }
 
 pub fn Gpu.suelta(mut g: Gpu, b: Bufer) needs { std.Unsafe, motor.nativo.Llama } {

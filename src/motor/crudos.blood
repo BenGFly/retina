@@ -55,11 +55,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         let k = r.a.trozos / 2
         let t = segundo_de(r.a, n, k)
         let h = n.to_u64() % (2 * r.estable.radio + 1)
-        r.estable.vivos[h] = escribe_vecinas(r, mut e, n, t, pose)
+        r.estable.vivos[h] = escribe_vecinas(r, mut e, n, t, pose)?
         if r.estable.vivos[h] { prepara_vivos(mut r)? }
         pose(t, mut e)
-        luces = escribe_instante(mut r, e, semilla_de(r.a, n), 0, t)?
-        envia_instante(mut r, mut Marcha {}, e, 0, luces, .Some(n.to_u64() % (2 * r.estable.radio + 1)), .Nada, .Some(c))?
+        let subida = escribe_instante(mut r, e, semilla_de(r.a, n), 0, t)?
+        luces = subida.n_luces
+        envia_instante(mut r, mut Marcha {}, e, 0, subida, .Some(n.to_u64() % (2 * r.estable.radio + 1)), .Nada, .Some(c))?
         ms = r.g.espera()?
     } else {
         r.g.empieza()?

@@ -1,0 +1,344 @@
+// Se alternan dos copias en memoria del PC, pero en la gráfica solo hay una.
+// La anterior se puede leer aunque aún la esté leyendo la GPU. El primer
+// envío de cada fotograma empieza de cero, también al reintentar un error.
+namespace motor
+
+@derive(Copy)
+priv struct SubidaInstante {
+    mapa: u64 = 0
+    vk: bool = true
+    desde_vk: u64 = 0
+    hasta_vk: u64 = 0
+    insts: bool = true
+    mats: bool = true
+    postura: bool = true
+    deforma: bool = true
+    luces: bool = true
+    ajustar: bool = false
+    orden_fijo: bool = false
+    ordenar: bool = false
+    tam_mats: u64 = 0
+    tam_huesos: u64 = 0
+    tam_formas: u64 = 0
+    candidatas: u64 = 0
+    n_luces: u32 = 0
+    origen_luces: u64 = 0
+    desde_luz: u64 = 0
+    hasta_luz: u64 = 0
+    inicio_fijo: u64 = 0
+    fin_fijo: u64 = 0
+}
+
+priv fn difiere(a: u64, b: u64, desde: u64, tam: u64) -> bool needs { motor.nativo.Win } {
+    tam != 0 && motor.nativo.Win.compara(a + desde, b + desde, tam) != 0
+}
+
+// Los objetos sin luz también pueden moverse. Solo invalidan la tabla un
+// cambio de reparto o los datos de un emisor. Inst incluye el primer
+// triángulo, la malla y el material. Mat incluye la emisión, la cara y si
+// usa alfa o mapas. Las mallas deformables nunca entran en esta lista.
+priv fn cambian_luces(a: u64, s: SubidaInstante, r: Reparto, e: Escena, emisores: [u64]) -> bool
+needs { motor.nativo.Win } {
+    if !s.vk && !s.insts && !s.mats { return false }
+    for i in emisores {
+        if s.vk && difiere(a, s.mapa, r.vk + i * 64, 48) { return true }
+        if s.insts && difiere(a, s.mapa, r.insts + i * 48, 48) { return true }
+        if s.mats && difiere(a, s.mapa, r.mats + e.objetos[i].material.to_u64() * 112, 112) { return true }
+    }
+    false
+}
+
+// Cada registro VkAccelerationStructureInstanceKHR mide 64 bytes. Acotar
+// por bloques evita volver a subir miles de instancias fijas cuando solo
+// se mueven las del principio o el final. El primer envío va entero.
+priv fn tramo_vk(a: u64, b: u64, inicio: u64, fin: u64) -> (u64, u64) needs { motor.nativo.Win } {
+    let i = inicio
+    let j = fin
+    let bloque = 4096u64
+    while j - i > bloque && !difiere(a, b, i, bloque) { i += bloque }
+    while j - i > bloque && !difiere(a, b, j - bloque, bloque) { j -= bloque }
+    (i, j)
+}
+
+// En Vulkan un ajuste puede cambiar la máscara, pero no activar ni
+// desactivar instancias. Una referencia nula marca una instancia inactiva.
+priv fn mismas_activas(a: u64, b: u64, n: u64) -> bool needs { std.Unsafe } {
+    for i in 0..n {
+        let p = i * 64 + 56
+        if (motor.nativo.lee_u64(a + p) == 0) != (motor.nativo.lee_u64(b + p) == 0) { return false }
+    }
+    true
+}
+
+// Vector entre dos orígenes consecutivos. Las traslaciones ocupan la última
+// columna de la matriz 3×4 en VkAccelerationStructureInstanceKHR.
+priv fn entre_instancias(p: u64) -> math.Vec3 needs { std.Unsafe } {
+    math.Vec3.new(motor.nativo.lee_f32(p + 76) - motor.nativo.lee_f32(p + 12),
+                  motor.nativo.lee_f32(p + 92) - motor.nativo.lee_f32(p + 28),
+                  motor.nativo.lee_f32(p + 108) - motor.nativo.lee_f32(p + 44))
+}
+
+// Un ajuste conserva el árbol. Si muchos objetos se han intercambiado de
+// sitio sus cajas se solapan y cada rayo puede tener que visitar casi todo.
+// Se muestrean 32 pares en el tramo modificado. Una traslación de conjunto
+// conserva las distancias relativas, sea cual sea la escala de la escena.
+priv fn conserva_orden(a: u64, b: u64, n: u64) -> bool needs { std.Unsafe } {
+    if n < 128 { return true }
+    let distintos = 0u32
+    for i in 0..32u64 {
+        let p = (i * (n - 1) / 32) * 64
+        let u = entre_instancias(a + p)
+        let v = entre_instancias(b + p)
+        let d = v.sub(u)
+        if 4.0 * d.dot(d) > std.num.min(u.dot(u), v.dot(v)) {
+            distintos += 1
+            if distintos >= 8 { return false }
+        }
+    }
+    true
+}
+
+// Si coinciden dos superficies, Vulkan puede resolver el empate en otro
+// orden al reajustar la TLAS. Los orígenes no bastan. Una caja puede
+// solapar media cara de otra sin que sus centros sean iguales.
+@derive(Copy)
+priv struct Cota {
+    bajo: math.Vec3
+    alto: math.Vec3
+}
+
+// Con centro y semiextensión basta transformar un punto y multiplicar
+// la semiextensión por el valor absoluto de la parte lineal.
+@derive(Copy)
+priv struct CajaLocal {
+    centro: math.Vec3
+    radio: math.Vec3
+}
+
+priv fn finita(v: math.Vec3) -> bool {
+    std.f32.is_finite(v.x) && std.f32.is_finite(v.y) && std.f32.is_finite(v.z)
+}
+
+// Guardamos las cajas de las mallas al subir sus vértices. Una vez en la
+// gráfica, cada instancia conserva su malla. Para pelo o deformación no
+// sirven esas cajas. En escenas grandes tampoco compensa recorrer tantos
+// datos para averiguar si se puede ahorrar una construcción.
+priv fn cotas_rigidas(e: Escena) -> Vec<CajaLocal> {
+    if e.objetos.len() > 32768 { return [] }
+    let vertices = 0u64
+    for m in e.mallas {
+        vertices += m.n_vertices()
+        if m.curvas || m.cambia() || m.n_vertices() == 0 || vertices > 16384 { return [] }
+    }
+    let locales: Vec<CajaLocal> = []
+    for m in e.mallas {
+        let a = m.punto(0)
+        let b = a
+        for i in 0..m.n_vertices() {
+            let v = m.punto(i)
+            if !finita(v) { return [] }
+            a = a.min(v)
+            b = b.max(v)
+        }
+        let centro = a.scale(0.5).add(b.scale(0.5))
+        // Se da margen al redondeo de los productos aunque al sumar la
+        // traslación se cancelen dos coordenadas grandes.
+        let margen = a.abs().max(b.abs()).scale(1.0e-5)
+        let radio = b.sub(centro).max(centro.sub(a)).add(margen)
+        locales.push(CajaLocal { centro, radio })
+    }
+    let cotas: Vec<CajaLocal> = Vec.with_capacity(e.objetos.len())
+    for o in e.objetos { cotas.push(locales[o.malla]) }
+    // Permitir ajustes también cambia cómo se construye el primer árbol.
+    // Si las piezas ya se solapan al abrir, conservamos el trazado habitual.
+    let grupos: Vec<Cota> = []
+    if !agrupa_cotas(cotas.view_of(), e, 0, e.objetos.len(), mut grupos) { return [] }
+    cotas
+}
+
+priv fn transforma_cota(c: CajaLocal, t: math.Transform) -> Cota {
+    let centro = t.transform_point3(c.centro)
+    let margen = t.translation.abs().add(math.Vec3.ONE).scale(1.0e-5)
+    let radio = t.x_axis.abs().scale(c.radio.x).add(t.y_axis.abs().scale(c.radio.y))
+        .add(t.z_axis.abs().scale(c.radio.z)).add(margen)
+    Cota { bajo: centro.sub(radio), alto: centro.add(radio) }
+}
+
+// Devuelve el eje que separa las cajas (1, 2 o 3 para x, y o z) y el
+// sentido de la segunda respecto de la primera. Cero si se solapan.
+priv fn separacion_de(a: Cota, b: Cota) -> i32 {
+    if a.alto.x < b.bajo.x { return 1 }
+    if b.alto.x < a.bajo.x { return -1 }
+    if a.alto.y < b.bajo.y { return 2 }
+    if b.alto.y < a.bajo.y { return -2 }
+    if a.alto.z < b.bajo.z { return 3 }
+    if b.alto.z < a.bajo.z { return -3 }
+    0
+}
+
+// Se agrupan las copias consecutivas que avanzan por el mismo eje. Cada
+// pieza debe dejar atrás la caja de todas las anteriores de su fila. Así
+// un cambio de material no multiplica las comparaciones de cajas entre filas.
+priv fn agrupa_cotas(cotas: [CajaLocal], e: Escena, desde: u64, hasta: u64, mut grupos: Vec<Cota>, limite: u64 = 256) -> bool {
+    let inicio = grupos.len()
+    let malla = 0u64
+    let avance = 0i32
+    for i in desde..hasta {
+        let o = e.objetos[i]
+        if !o.visible { continue }
+        let c = transforma_cota(cotas[i], o.t)
+        if !finita(c.bajo) || !finita(c.alto) { return false }
+        let n = grupos.len()
+        if n > inicio && malla == o.malla {
+            let b = grupos[n - 1]
+            let eje = separacion_de(b, c)
+            if eje == 0 { return false }
+            if avance == 0 || avance == eje {
+                avance = eje
+                grupos[n - 1] = Cota { bajo: b.bajo.min(c.bajo), alto: b.alto.max(c.alto) }
+                continue
+            }
+        }
+        if n >= limite { return false }
+        malla = o.malla
+        avance = 0
+        grupos.push(c)
+    }
+    for i in inicio..grupos.len() {
+        for j in 0..i {
+            if separacion_de(grupos[i], grupos[j]) == 0 { return false }
+        }
+    }
+    true
+}
+
+// El tramo de instancias de Vulkan delimita qué cajas pueden haberse
+// movido. Fuera de él conservamos la comprobación de las piezas fijas.
+// Si cambia una de ellas se reconstruye el resto del fotograma.
+priv struct Separacion {
+    posible: bool = true
+    desde: u64 = 0
+    hasta: u64 = 0
+    fijas: Vec<Cota> = []
+    moviles: Vec<Cota> = []
+}
+
+priv fn admite_ajuste(mut p: Separacion, cotas: [CajaLocal], e: Escena, desde: u64, hasta: u64, ajustar: bool) -> bool {
+    if !p.posible || cotas.len() != e.objetos.len() { return false }
+    if p.hasta > 0 && (desde < p.desde || hasta > p.hasta) { p.posible = false; return false }
+    // También una reconstrucción por visibilidad puede mover una pieza fija.
+    if !ajustar { return false }
+    if p.hasta == 0 {
+        if hasta - desde > 2048 { p.posible = false; return false }
+        p.desde = desde
+        p.hasta = hasta
+        if !agrupa_cotas(cotas, e, 0, desde, mut p.fijas) ||
+           !agrupa_cotas(cotas, e, hasta, cotas.len(), mut p.fijas) { p.posible = false; return false }
+    }
+    p.moviles.clear()
+    if !agrupa_cotas(cotas, e, p.desde, p.hasta, mut p.moviles, 64) { p.posible = false; return false }
+    for a in p.moviles {
+        for b in p.fijas {
+            if separacion_de(a, b) == 0 { p.posible = false; return false }
+        }
+    }
+    true
+}
+
+// Un recorte siempre da cero o uno. Con alfa parcial, el orden de las
+// consultas asigna el número aleatorio a cada capa. En la sombra de varias
+// láminas también decide el redondeo del producto de las transmisiones.
+priv fn importa_orden(m: Material) -> bool { m.fino || (m.alfa != .Recorte && m.usa_alfa()) }
+
+priv fn cambios_de_subida(anterior: SubidaInstante, mapa: u64, r: Reparto, e: Escena,
+                          emisores: [u64], candidatas: u64, tam_mats: u64,
+                          tam_huesos: u64 = 0, tam_formas: u64 = 0, orden_fijo: bool = false) -> SubidaInstante
+needs { std.Unsafe, motor.nativo.Win } {
+    let a = anterior.mapa
+    // Si una superficie se vuelve transparente, hay que restablecer
+    // el orden aunque en este instante no se haya movido ningún objeto.
+    let s = SubidaInstante { mapa, candidatas, tam_mats, tam_huesos, tam_formas, orden_fijo, ordenar: orden_fijo && !anterior.orden_fijo,
+                            origen_luces: mapa + r.luces, desde_vk: r.vk, hasta_vk: r.insts }
+    // Comparamos solo zonas que se hayan escrito enteras en ambos turnos.
+    if a == 0 || tam_mats != anterior.tam_mats || tam_huesos != anterior.tam_huesos || tam_formas != anterior.tam_formas { return s }
+    assert mapa != a
+    let n = e.objetos.len()
+    s.vk = difiere(a, mapa, r.vk, 64 * n)
+    s.insts = difiere(a, mapa, r.insts, 48 * n)
+    s.mats = difiere(a, mapa, r.mats, tam_mats)
+    let activas = true
+    if s.vk {
+        let (desde, hasta) = tramo_vk(a, mapa, r.vk, r.insts)
+        s.desde_vk = desde
+        s.hasta_vk = hasta
+        let cuantos = (hasta - desde) / 64
+        activas = mismas_activas(a + desde, mapa + desde, cuantos)
+        s.ajustar = !orden_fijo && activas && (cuantos * 2 < n || conserva_orden(a + desde, mapa + desde, cuantos))
+    } else { s.ajustar = !orden_fijo }
+    // Una pieza que reaparece puede tener una postura vieja en la gráfica.
+    // La primera vez que se ve hay que deformarla incluso si no ha cambiado
+    // desde el instante anterior, cuando estaba oculta.
+    s.deforma = !activas || s.insts || difiere(a, mapa, r.huesos, tam_huesos) || difiere(a, mapa, r.formas, tam_formas)
+    s.postura = s.deforma && tam_huesos + tam_formas > 0
+    s.luces = candidatas != anterior.candidatas || cambian_luces(a, s, r, e, emisores)
+    if !s.luces {
+        s.n_luces = anterior.n_luces
+        // Para la clave del archivo importa la tabla que sigue en la gráfica,
+        // que puede llevar varios turnos sin escribirse en la subida actual.
+        s.origen_luces = anterior.origen_luces
+    }
+    s
+}
+
+// El prefijo termina justo antes de las luces. Su tabla puede estar
+// ya en la subida o en una zona aparte de RAM.
+priv fn copia_prefijo(destino: u64, base: u64, luces: u64, desde: u64, hasta: u64) needs { motor.nativo.Win } {
+    let fin = std.num.min(hasta, luces)
+    if base != destino && desde < fin {
+        let _ = motor.nativo.Win.copia_bytes(destino + desde, base + desde, fin - desde)
+    }
+}
+
+priv fn copia_tramo(mut r: Render, s: SubidaInstante, desde: u64, hasta: u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    copia_prefijo(r.subida.mapa, s.mapa, r.r.luces, desde, hasta)
+    let luces = r.r.luces
+    if hasta > luces && s.origen_luces != r.subida.mapa + luces {
+        let i = std.num.max(desde, luces)
+        let _ = motor.nativo.Win.copia_bytes(r.subida.mapa + i, s.origen_luces + (i - luces), hasta - i)
+    }
+    r.g.copia_entre(r.subida, desde, r.escena, desde, hasta - desde)
+}
+
+// Se unen los tramos contiguos. Toma, faroles, lámparas y filtro van siempre.
+priv fn copia_instante(mut r: Render, s: SubidaInstante) needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } {
+    let p = r.r
+    let desde = 0u64
+    let hasta = p.vk
+    let tramos = p.luces + s.n_luces.to_u64() * 72
+    let fin = mult(tramos + TAM_TRAMOS, 16)
+    // Al copiar un intervalo de luces se incluyen también los tramos
+    // de la distribución, situados al final de la tabla.
+    let parte = s.hasta_luz != 0
+    let hasta_luz = if parte { p.luces + s.hasta_luz } else { fin }
+    // Cuando las luces ocupan casi todo el envío, cubrir también los
+    // huecos pequeños cuesta menos que emitir varias órdenes de copia.
+    let fijo = s.fin_fijo - s.inicio_fijo
+    let divide = fijo >= 32768
+    let tabla = tramos - p.luces
+    let hueco = if parte { tabla + fijo - (s.hasta_luz - s.desde_luz) } else { 0u64 }
+    let juntas = s.vk && ((!parte && p.luces <= 16 * 1024) ||
+                          (s.luces && (p.luces + hueco) * 12 <= tabla))
+    for (a, b, cambia) in [(s.desde_vk, s.hasta_vk, s.vk), (p.insts, p.mats, s.insts),
+                           (p.mats, p.huesos, s.mats), (p.huesos, p.luces, s.postura),
+                           (p.luces + s.desde_luz, if divide { p.luces + s.inicio_fijo } else { hasta_luz }, s.luces),
+                           (p.luces + s.fin_fijo, hasta_luz, divide), (tramos, fin, parte)] {
+        if !cambia || b == a { continue }
+        if a > hasta && !juntas {
+            copia_tramo(mut r, s, desde, hasta)
+            desde = a
+        }
+        hasta = b
+    }
+    copia_tramo(mut r, s, desde, hasta)
+}

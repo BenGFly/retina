@@ -472,10 +472,114 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
     r.luz_en(20, 20, 24)?.x
 }
 
+@derive(Copy, Eq)
+priv enum PruebaOrden { Parcial, Alterna, Coinciden, Solapan }
+
+// El orden decide qué cara atraviesa cada muestra con alfa parcial y cuál
+// gana un empate entre superficies coplanarias. La referencia abre
+// con un instante para que la TLAS no admita ajustes, pero traza los mismos 16.
+priv fn capas(simple: bool, modo: PruebaOrden) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let alterna = modo == .Alterna
+    let solapan = modo == .Solapan
+    let coinciden = modo == .Coinciden || solapan
+    let e = motor.Escena.nueva()
+    let bola = e.malla(if solapan { motor.formas.caja(math.Vec3.splat(2.0), 0.0, 1) } else { motor.formas.esfera(12, 8) })
+    let copia = if modo == .Coinciden { e.malla(motor.formas.esfera(12, 8)) } else { bola }
+    for k in 0..16u64 {
+        let color = v3((k + 1).to_f32() / 16.0, 0.45, 0.22)
+        let m = if coinciden { e.material(motor.Material { base: color, ior: 1.0 }) }
+            else { e.material(motor.Material { base: color, ior: 1.0, alfa: if alterna { .Recorte } else { .Mezcla }, opacidad: 0.33 + (k % 5).to_f32() * 0.07 }) }
+        let malla = if k < 8 { bola } else { copia }
+        for j in 0..16u64 { let _ = e.objeto(malla, m, sitio(k.to_f32(), j.to_f32(), 0.16)) }
+    }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.2, 6.5), mira: math.Vec3.ZERO, fov: 21.0 }
+    e.cielo = motor.Cielo { cenit: math.Vec3.splat(0.3), horizonte: math.Vec3.splat(0.1), suelo: math.Vec3.splat(0.03), luz_sol: math.Vec3.ZERO }
+    let a = motor.Ajustes { ancho: 128, alto: 72, trozos: if simple { 1u32 } else { 16u32 }, fps: 24.0, obturador: 1.0, muestras: 1, semilla: 17,
+                            exacto: true, rebotes: 3, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    r.a.trozos = 16
+    let _ = r.fotograma(mut e, 0, { t, mut escena =>
+        let u = t * 24.0
+        // Al pasar de recorte a mezcla cambia el orden necesario, aunque
+        // las matrices sigan siendo las del último ajuste.
+        let quietas = alterna && u >= 0.25 && u < 0.75
+        let angulo = (if modo == .Coinciden { 0.0f32 } else if quietas { 0.375 } else { u }) * 1.57079633
+        if alterna {
+            for m in 0..16u64 {
+                escena.materiales[m].alfa = if u >= 0.3125 && u < 0.625 { .Mezcla } else { .Recorte }
+            }
+        }
+        let c = std.f32.cos(angulo)
+        let s = std.f32.sin(angulo)
+        for k in 0..256u64 {
+            let i = if solapan || (coinciden && u >= 0.25 && u < 0.75) { k % 128 } else { k }
+            let x = ((i / 16).to_f32() - 7.5) * 0.36
+            let z = ((k % 16).to_f32() - 7.5) * 0.36
+            // Las cajas comparten solo parte de cada cara. Sus centros son distintos.
+            let dx = if solapan && k >= 128 { 0.079f32 } else { 0.0f32 }
+            escena.objetos[k].t = sitio(c * x - s * z + dx, s * x + c * z, 0.16)
+        }
+    })?
+    r.pfm()?
+}
+
+// El orden de las consultas cambia también el redondeo del producto de
+// transmisiones en la sombra. La cámara está entre el plano y las láminas.
+priv fn laminas(simple: bool) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = motor.Escena.nueva()
+    let plano = e.malla(cuadro(false))
+    let fondo = e.material(motor.Material { base: math.Vec3.splat(0.7), ior: 1.0 })
+    let luz = e.material(motor.Material { base: math.Vec3.ZERO, ior: 1.0, emision: math.Vec3.splat(12.0) })
+    let _ = e.objeto(plano, fondo, sitio(0.0, 0.0, 3.0))
+    let _ = e.objeto(plano, luz, sitio(0.0, 4.0, 3.4))
+    for k in 0..31u64 {
+        let color = v3(0.923 + (k % 7).to_f32() * 0.011, 0.939 + (k % 3).to_f32() * 0.02, 0.952 + (k % 5).to_f32() * 0.01)
+        let m = e.material(motor.Material { base: color, ior: 1.0, fino: true })
+        let _ = e.objeto(plano, m, sitio(0.0, 0.8 + k.to_f32() * 0.08, 3.7))
+    }
+    e.camara = motor.Camara { ojo: v3(0.0, 0.0, 0.5), mira: math.Vec3.ZERO, fov: 42.0 }
+    e.cielo = motor.Cielo { cenit: math.Vec3.ZERO, horizonte: math.Vec3.ZERO, suelo: math.Vec3.ZERO, luz_sol: math.Vec3.ZERO }
+    let a = motor.Ajustes { ancho: 128, alto: 72, trozos: if simple { 1u32 } else { 16u32 }, fps: 24.0, obturador: 1.0, muestras: 1, semilla: 17,
+                            exacto: true, rebotes: 3, limpiar: false, validar: true }
+    let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+    defer r.cierra()
+    r.a.trozos = 16
+    let _ = r.fotograma(mut e, 3, { t, mut escena =>
+        let w = std.num.clamp(t * 24.0 - 3.0, 0.0, 0.99999)
+        let i = (w * 16.0).to_u64()
+        for k in 0..31u64 {
+            let j = (k + i * 5) % 31
+            let x = std.f32.sin(0.81 * k.to_f32() + 6.28 * w) * 0.25
+            escena.objetos[k + 2].t = sitio(x, 0.8 + j.to_f32() * 0.08, 3.7)
+        }
+    })?
+    assert r.luz_en(16, 16, 16)?.x > 0.0
+    r.pfm()?
+}
+
+priv fn compara_orden(nombre: str, ref: Vec<u8>, imagen: Vec<u8>) -> u8
+needs { std.sys.Stdio } fails { std.sys.IoError } {
+    assert ref.len() == imagen.len() && ref.len() > 0
+    let distintas = 0u64
+    for i in 0..ref.len() { if ref[i] != imagen[i] { distintas += 1 } }
+    let bien = distintas == 0
+    std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} $nombre, $distintas bytes distintos al reconstruir\n")?
+    if bien { 0 } else { 1 }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     provide { std.Unsafe, std.tasks.PoolTasks } {
         provide { motor.nativo.Win, motor.nativo.Llama } {
-            try { prueba()? + plano_cercano()? + tarjeta()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
+            try {
+                compara_orden("giro con alfa parcial", capas(true, .Parcial)?, capas(false, .Parcial)?)?
+                + compara_orden("giro de recorte a mezcla", capas(true, .Alterna)?, capas(false, .Alterna)?)?
+                + compara_orden("copias opacas que coinciden", capas(true, .Coinciden)?, capas(false, .Coinciden)?)?
+                + compara_orden("caras coplanarias con centros distintos", capas(true, .Solapan)?, capas(false, .Solapan)?)?
+                + compara_orden("sombra de 31 láminas", laminas(true)?, laminas(false)?)?
+                + prueba()? + plano_cercano()? + tarjeta()? + bloque(false)? + bloque(true)? + cornea(false, false)? + cornea(true, false)? + cornea(true, true)?
                 + mira("la cara que se vuelve cera", capa_tardia(false, true)?, capa_tardia(false, false)?, 0.00001)?
                 + mira("la cara que gana barniz", capa_tardia(true, true)?, capa_tardia(true, false)?, 0.00001)? } catch {
                 motor.gpu.Error { donde, codigo } => {

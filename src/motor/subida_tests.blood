@@ -1,0 +1,413 @@
+namespace motor
+
+test "una reserva auxiliar vacía se puede reutilizar y ampliar" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let nada = motor.nativo.Zona.opcional(0)
+            assert nada.base == 0 && nada.tam == 0
+            let primera = nada.intenta_ampliar(80)
+            assert primera && nada.tam == 80
+            let inicio = nada.base
+            let segunda = nada.intenta_ampliar(40)
+            assert segunda && nada.base == inicio
+            let tercera = nada.intenta_ampliar(96)
+            assert tercera && nada.tam == 96
+            nada.cierra()
+        }
+    }
+}
+
+test "los dos borradores solo copian los tramos pedidos y nunca pisan la tabla de luces" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.opcional(128)
+            assert z.base != 0 && z.tam == 128
+            defer z.cierra()
+            let a = z.base
+            let b = a + 64
+            let d = motor.nativo.Zona.nueva(96)
+            defer d.cierra()
+            let _ = motor.nativo.Win.rellena(a, 17, 64)
+            let _ = motor.nativo.Win.rellena(b, 34, 64)
+            let _ = motor.nativo.Win.rellena(d.base, 51, 96)
+            copia_prefijo(d.base, a, 64, 0, 20)
+            copia_prefijo(d.base, b, 64, 28, 96)
+            copia_prefijo(d.base, a, 64, 64, 96)
+            copia_prefijo(d.base, d.base, 64, 0, 96)
+            for i in 0u64..24 {
+                let x = motor.nativo.lee_u32(d.base + i * 4)
+                if i < 5 { assert x == 0x1111_1111 }
+                else if i >= 7 && i < 16 { assert x == 0x2222_2222 }
+                else { assert x == 0x3333_3333 }
+            }
+        }
+    }
+}
+
+test "una luz se conserva al mover otra malla y se invalida por sus filas, sus caras o su reparto" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let e = Escena.nueva()
+            let _ = e.material(Material {})
+            let _ = e.material(Material { emision: math.Vec3.ONE })
+            let _ = e.objeto(0, 0, math.Transform.IDENTITY)
+            let _ = e.objeto(0, 1, math.Transform.IDENTITY)
+            let r = Reparto { vk: 384, insts: 512, mats: 640, huesos: 896, formas: 896, humos: 896, luces: 1024, total: 1280, opciones: 0 }
+            let z = motor.nativo.Zona.nueva(2 * r.total)
+            defer z.cierra()
+            let a = z.ceros(r.total)
+            let b = z.ceros(r.total)
+            let primera = cambios_de_subida(SubidaInstante {}, a, r, e, [1], 2, 224)
+            assert primera.vk && primera.insts && primera.mats && primera.luces && !primera.ajustar
+            primera.n_luces = 2
+            let quieta = cambios_de_subida(primera, b, r, e, [1], 2, 224)
+            assert !quieta.vk && !quieta.insts && !quieta.mats && !quieta.luces
+            assert quieta.n_luces == 2 && quieta.origen_luces == a + r.luces
+            let tercera = cambios_de_subida(quieta, a, r, e, [1], 2, 224)
+            assert !tercera.luces && tercera.origen_luces == a + r.luces
+            for i in [r.vk, r.vk + 48, r.vk + 64 + 48, r.insts + 32, r.mats + 16] {
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(17)
+                let s = cambios_de_subida(primera, b, r, e, [1], 2, 224)
+                assert !s.luces && s.ajustar
+                assert s.vk == (i < r.insts)
+                assert s.insts == (i >= r.insts && i < r.mats)
+                assert s.mats == (i >= r.mats)
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(0)
+            }
+            // Transformación, punteros de malla, material, primer triángulo, emisión y marcas de cara o alfa.
+            for i in [r.vk + 64 + 12, r.insts + 48 + 8, r.insts + 48 + 32, r.insts + 48 + 36, r.mats + 112 + 16, r.mats + 112 + 88] {
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(1)
+                let s = cambios_de_subida(primera, b, r, e, [1], 2, 224)
+                assert s.luces && s.origen_luces == b + r.luces
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(0)
+            }
+            assert cambios_de_subida(primera, b, r, e, [], 0, 224).luces
+            assert cambios_de_subida(primera, b, r, e, [1], 3, 224).luces
+            // Un emisor degenerado ocupa sitio en el reparto aunque no ilumine.
+            primera.n_luces = 0
+            let vacia = cambios_de_subida(primera, b, r, e, [1], 2, 224)
+            assert !vacia.luces && vacia.n_luces == 0
+        }
+    }
+}
+
+test "un cambio de referencia nula exige reconstruir la escena en las dos direcciones" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(256)
+            defer z.cierra()
+            let a = z.ceros(128)
+            let b = z.ceros(128)
+            assert mismas_activas(a, b, 2)
+            std.ffi.MutPtr.from_raw<u64>(b + 120).write(4096)
+            assert !mismas_activas(a, b, 2)
+            assert !mismas_activas(b, a, 2)
+            std.ffi.MutPtr.from_raw<u64>(a + 120).write(8192)
+            assert mismas_activas(a, b, 2)
+        }
+    }
+}
+
+test "la clave del crudo lee la última tabla de luces usada, aunque esté en la otra subida" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(1152)
+            defer z.cierra()
+            let p = z.ceros(512)
+            let q = z.ceros(512)
+            let e = Escena.nueva()
+            let r = Reparto { vk: 384, insts: 384, mats: 384, huesos: 384, formas: 384, humos: 384, luces: 384, total: 512, opciones: 0 }
+            std.ffi.MutPtr.from_raw<u32>(p + r.luces + 68).write(42)
+            let a = Clave {}
+            let b = Clave {}
+            let c = Clave {}
+            suma_instante(mut a, p, r, e, 0, 0, 1)
+            suma_instante(mut b, q, r, e, 0, 0, 1, p + r.luces)
+            suma_instante(mut c, q, r, e, 0, 0, 1)
+            assert a.valor == b.valor && a.valor != c.valor
+        }
+    }
+}
+
+test "se recortan bloques de instancias fijas sin perder cambios junto a las fronteras" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(2 * 24576)
+            defer z.cierra()
+            let a = z.ceros(24576)
+            let b = z.ceros(24576)
+            let inicio = 448u64
+            let fin = inicio + 5 * 4096 + 64
+            for i in [inicio, inicio + 4092, inicio + 4096, inicio + 8196, fin - 4100, fin - 4096, fin - 4] {
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(1)
+                let (x, y) = tramo_vk(a, b, inicio, fin)
+                assert inicio <= x && x <= i && i < y && y <= fin
+                assert x % 64 == 0 && y % 64 == 0 && y - x <= 2 * 4096
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(0)
+            }
+            std.ffi.MutPtr.from_raw<u32>(b + inicio).write(1)
+            std.ffi.MutPtr.from_raw<u32>(b + fin - 4).write(1)
+            let (x, y) = tramo_vk(a, b, inicio, fin)
+            assert x == inicio && y == fin
+        }
+    }
+}
+
+test "una postura fija solo se vuelve a deformar si cambia el esqueleto, el peso o la visibilidad" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let e = Escena.nueva()
+            let _ = e.objeto(0, 0, math.Transform.IDENTITY)
+            let r = Reparto { vk: 384, insts: 448, mats: 512, huesos: 640, formas: 704, humos: 768, luces: 768, total: 896, opciones: 0 }
+            let z = motor.nativo.Zona.nueva(2 * r.total)
+            defer z.cierra()
+            let a = z.ceros(r.total)
+            let b = z.ceros(r.total)
+            let primera = cambios_de_subida(SubidaInstante {}, a, r, e, [], 0, 112, 48, 4)
+            assert primera.deforma && primera.postura
+            let quieta = cambios_de_subida(primera, b, r, e, [], 0, 112, 48, 4)
+            assert !quieta.deforma && !quieta.postura
+            for i in [r.huesos + 44, r.formas, r.vk + 56, r.insts + 8] {
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(5)
+                let s = cambios_de_subida(primera, b, r, e, [], 0, 112, 48, 4)
+                assert s.deforma && s.postura
+                std.ffi.MutPtr.from_raw<u32>(b + i).write(0)
+            }
+            // El movimiento rígido y las máscaras no alteran la geometría local.
+            std.ffi.MutPtr.from_raw<u32>(b + r.vk + 12).write(13)
+            std.ffi.MutPtr.from_raw<u32>(b + r.vk + 48).write(16)
+            let rigida = cambios_de_subida(primera, b, r, e, [], 0, 112, 48, 4)
+            assert rigida.vk && rigida.ajustar && !rigida.deforma && !rigida.postura
+        }
+    }
+}
+
+test "no se reutilizan colas de otra pose al acortar o ampliar una tabla" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let e = Escena.nueva()
+            let r = Reparto { vk: 384, insts: 384, mats: 384, huesos: 640, formas: 768, humos: 832, luces: 832, total: 1024, opciones: 0 }
+            let z = motor.nativo.Zona.nueva(2 * r.total)
+            defer z.cierra()
+            let a = z.ceros(r.total)
+            let b = z.ceros(r.total)
+            // Todos los bytes coinciden, pero los de la cola no pertenecen a la última escritura.
+            let completa = cambios_de_subida(SubidaInstante {}, a, r, e, [], 0, 224, 96, 8)
+            for (mat, hueso, forma) in [(112u64, 96u64, 8u64), (224, 48, 8), (224, 96, 4)] {
+                let corta = cambios_de_subida(completa, b, r, e, [], 0, mat, hueso, forma)
+                let larga = cambios_de_subida(corta, a, r, e, [], 0, 224, 96, 8)
+                for s in [corta, larga] { assert s.mats && s.postura && s.deforma && s.luces }
+            }
+        }
+    }
+}
+
+test "el índice admite una traslación común, pero se reconstruye si las instancias se entremezclan" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let n = 512u64
+            for x in [12u64, 28, 44] {
+                let z = motor.nativo.Zona.nueva(2 * n * 64)
+                defer z.cierra()
+                let a = z.ceros(n * 64)
+                let b = z.ceros(n * 64)
+                for i in 0..n {
+                    std.ffi.MutPtr.from_raw<f32>(a + 64 * i + x).write(i.to_f32())
+                    std.ffi.MutPtr.from_raw<f32>(b + 64 * i + x).write(i.to_f32() + 500.0)
+                }
+                assert conserva_orden(a, b, n)
+                for i in 0..n {
+                    std.ffi.MutPtr.from_raw<f32>(b + 64 * i + x).write(((i * 17 + 3) % n).to_f32())
+                }
+                assert !conserva_orden(a, b, n)
+            }
+        }
+    }
+}
+
+test "pasar de recorte a mezcla restituye el orden aunque no cambie ninguna transformación" {
+    assert !importa_orden(Material { alfa: .Recorte, opacidad: 0.5 })
+    assert !importa_orden(Material {})
+    assert importa_orden(Material { fino: true })
+    assert importa_orden(Material { fino: true, alfa: .Recorte })
+    assert importa_orden(Material { alfa: .Mezcla })
+    assert importa_orden(Material { opacidad: 0.5 })
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let e = Escena.nueva()
+            let _ = e.material(Material { alfa: .Recorte })
+            let _ = e.objeto(0, 0, math.Transform.IDENTITY)
+            let r = Reparto { vk: 384, insts: 448, mats: 512, huesos: 640, formas: 640, humos: 640, luces: 640, total: 768, opciones: ALFA }
+            let z = motor.nativo.Zona.nueva(2 * r.total)
+            defer z.cierra()
+            let a = z.ceros(r.total)
+            let b = z.ceros(r.total)
+            let primera = cambios_de_subida(SubidaInstante {}, a, r, e, [], 0, 120)
+            std.ffi.MutPtr.from_raw<u32>(b + r.vk + 12).write(1)
+            let corte = cambios_de_subida(primera, b, r, e, [], 0, 120)
+            assert corte.vk && corte.ajustar && !corte.ordenar
+            std.ffi.MutPtr.from_raw<u32>(a + r.vk + 12).write(1)
+            let mezcla = cambios_de_subida(corte, a, r, e, [], 0, 120, 0, 0, true)
+            assert !mezcla.vk && !mezcla.ajustar && mezcla.ordenar
+            let quieta = cambios_de_subida(mezcla, b, r, e, [], 0, 120, 0, 0, true)
+            assert !quieta.vk && !quieta.ajustar && !quieta.ordenar
+            std.ffi.MutPtr.from_raw<u32>(a + r.vk + 12).write(2)
+            let mueve = cambios_de_subida(quieta, a, r, e, [], 0, 120, 0, 0, true)
+            assert mueve.vk && !mueve.ajustar
+            let vuelve = cambios_de_subida(mueve, b, r, e, [], 0, 120)
+            assert vuelve.vk && vuelve.ajustar && !vuelve.ordenar
+        }
+    }
+}
+
+priv fn sin_solapes(cotas: [CajaLocal], e: Escena) -> bool {
+    let p = Separacion {}
+    admite_ajuste(mut p, cotas, e, 0, cotas.len(), true)
+}
+
+test "la comprobación de cajas fijas caduca incluso si el cambio no admite ajuste" {
+    let e = Escena.nueva()
+    let m = e.malla(motor.formas.caja(math.Vec3.splat(2.0), 0.0, 1))
+    for i in 0..8u64 {
+        let _ = e.objeto(m, 0, math.Transform.from_translation(math.Vec3.new(3.0 * i.to_f32(), 0.0, 0.0)))
+    }
+    let cotas = cotas_rigidas(e)
+    let p = Separacion {}
+    assert admite_ajuste(mut p, cotas.view_of(), e, 2, 4, true)
+    assert p.fijas.len() == 2 && p.moviles.len() == 1
+    e.objetos[3].t = math.Transform.from_translation(math.Vec3.new(9.9, 0.0, 0.0))
+    assert admite_ajuste(mut p, cotas.view_of(), e, 3, 4, true)
+    e.objetos[3].t = math.Transform.from_translation(math.Vec3.new(10.1, 0.0, 0.0))
+    assert !admite_ajuste(mut p, cotas.view_of(), e, 3, 4, true)
+    e.objetos[3].t = math.Transform.from_translation(math.Vec3.new(9.0, 0.0, 0.0))
+    let nueva = Separacion {}
+    assert admite_ajuste(mut nueva, cotas.view_of(), e, 2, 4, true)
+    e.objetos[0].visible = false
+    e.objetos[1].t = math.Transform.from_translation(math.Vec3.new(5.5, 0.0, 0.0))
+    assert !admite_ajuste(mut nueva, cotas.view_of(), e, 0, 2, false)
+    assert !admite_ajuste(mut nueva, cotas.view_of(), e, 2, 4, true)
+}
+
+test "las cajas de dos piezas rígidas descartan empates aunque los centros sean distintos" {
+    let e = Escena.nueva()
+    let a = e.malla(motor.formas.caja(math.Vec3.splat(2.0), 0.0, 1))
+    let b = e.malla(motor.formas.caja(math.Vec3.splat(2.0), 0.0, 1))
+    let _ = e.objeto(a, 0, math.Transform.IDENTITY)
+    let _ = e.objeto(b, 1, math.Transform.from_translation(math.Vec3.new(2.1, 0.0, 0.0)))
+    let cotas = cotas_rigidas(e)
+    assert sin_solapes(cotas.view_of(), e)
+    for x in [0.0f32, 0.079, 1.99, 2.0, 2.000001] {
+        e.objetos[1].t = math.Transform.from_translation(math.Vec3.new(x, 0.0, 0.0))
+        assert !sin_solapes(cotas.view_of(), e)
+        e.objetos[1].visible = false
+        assert sin_solapes(cotas.view_of(), e)
+        e.objetos[1].visible = true
+    }
+    e.objetos[1].malla = a
+    e.objetos[1].material = 0
+    assert !sin_solapes(cotas.view_of(), e)
+    e.objetos[1].t = math.Transform.from_translation(math.Vec3.new(4.0, 0.0, 0.0))
+    assert sin_solapes(cotas.view_of(), e)
+    let _ = e.objeto(a, 0, math.Transform.IDENTITY)
+    assert !sin_solapes(cotas.view_of(), e)
+    assert !sin_solapes(cotas_rigidas(e).view_of(), e)
+    e.mallas[a].n_formas = 1
+    assert cotas_rigidas(e).len() == 0
+}
+
+test "no se habilita el ajuste de una escena que ya presenta solapes al abrir" {
+    let e = Escena.nueva()
+    let m = e.malla(motor.formas.caja(math.Vec3.splat(2.0), 0.0, 1))
+    let _ = e.objeto(m, 0, math.Transform.IDENTITY)
+    let i = e.objeto(m, 1, math.Transform.from_translation(math.Vec3.new(0.5, 0.0, 0.0)))
+    assert cotas_rigidas(e).len() == 0
+    e.objetos[i].visible = false
+    assert cotas_rigidas(e).len() == 2
+    e.objetos[i].visible = true
+    e.objetos[i].t.translation.x = 2.1
+    assert cotas_rigidas(e).len() == 2
+}
+
+test "las filas se agrupan por posición incluso si cambia el material de cada pieza" {
+    let e = Escena.nueva()
+    let m = e.malla(motor.formas.caja(math.Vec3.splat(2.0), 0.0, 1))
+    for i in 0..16u64 {
+        for j in 0..16u64 {
+            let t = math.Vec3.new(3.0 * i.to_f32(), 0.0, -3.0 * j.to_f32())
+            let _ = e.objeto(m, (j % 2).to_u32(), math.Transform.from_translation(t))
+        }
+    }
+    let cotas = cotas_rigidas(e)
+    let p = Separacion {}
+    assert admite_ajuste(mut p, cotas.view_of(), e, 0, 256, true)
+    assert p.moviles.len() == 16
+    // Se mueve una pieza al interior de la fila anterior.
+    e.objetos[99].t.translation.x -= 2.0
+    assert !admite_ajuste(mut p, cotas.view_of(), e, 0, 256, true)
+}
+
+test "la caja transformada incluye todos los vértices con giro, reflejo y escalas distintas" {
+    let e = Escena.nueva()
+    let m = e.malla(motor.formas.caja(math.Vec3.new(1.0, 2.0, 3.0), 0.0, 1))
+    let _ = e.objeto(m, 0, math.Transform.IDENTITY)
+    let cotas = cotas_rigidas(e)
+    for x in [0.23f32, 1.34, 3.1] {
+        let t = math.Transform.from_translation(math.Vec3.new(7.0, -5.0, 3.0))
+            .mul(math.Transform.from_rotation_y(x)).mul(math.Transform.from_rotation_x(x * 0.4))
+            .mul(math.Transform.from_scale(math.Vec3.new(0.1, 2.0, -3.0)))
+        let c = transforma_cota(cotas[0], t)
+        for i in 0..e.mallas[m].n_vertices() {
+            let v = t.transform_point3(e.mallas[m].punto(i))
+            assert v.x > c.bajo.x && v.y > c.bajo.y && v.z > c.bajo.z
+            assert v.x < c.alto.x && v.y < c.alto.y && v.z < c.alto.z
+        }
+    }
+}
+
+test "al llevar una malla al origen se conserva margen para las coordenadas que se cancelan" {
+    let e = Escena.nueva()
+    let caja = motor.formas.caja(math.Vec3.splat(1.0), 0.0, 1)
+    for i in 0..caja.n_vertices() {
+        caja.vertices[8 * i] += 210000.0
+        caja.vertices[8 * i + 1] -= 170000.0
+        caja.vertices[8 * i + 2] += 93000.0
+    }
+    let m = e.malla(caja)
+    let _ = e.objeto(m, 0, math.Transform.IDENTITY)
+    let t = math.Transform.from_rotation_y(0.35).mul(math.Transform.from_scale(math.Vec3.new(-2.0, 0.7, 5.0)))
+    t.translation = t.transform_point3(math.Vec3.new(210000.0, -170000.0, 93000.0)).scale(-1.0)
+    let c = transforma_cota(cotas_rigidas(e)[0], t)
+    for i in 0..e.mallas[m].n_vertices() {
+        let v = t.transform_point3(e.mallas[m].punto(i))
+        assert v.x > c.bajo.x && v.y > c.bajo.y && v.z > c.bajo.z
+        assert v.x < c.alto.x && v.y < c.alto.y && v.z < c.alto.z
+    }
+}
+
+test "las filas y los datos de instancia conservan la disposición de Vulkan y de Inst" {
+    provide { std.Unsafe } {
+        provide { motor.nativo.Win } {
+            let z = motor.nativo.Zona.nueva(112)
+            defer z.cierra()
+            let t = math.Transform.from_translation(math.Vec3.new(4.0, 5.0, 6.0))
+                .mul(math.Transform.from_rotation_x(0.7)).mul(math.Transform.from_scale(math.Vec3.new(1.0, 2.0, 3.0)))
+            z.u32(33)
+            escribe_filas(mut z, t)
+            assert z.uso == 52 && motor.nativo.lee_u32(z.base) == 33
+            let i = 0u64
+            for v in [t.x_axis, t.y_axis, t.z_axis, t.translation] {
+                assert motor.nativo.lee_f32(z.base + 4 + 4 * i) == v.x
+                assert motor.nativo.lee_f32(z.base + 20 + 4 * i) == v.y
+                assert motor.nativo.lee_f32(z.base + 36 + 4 * i) == v.z
+                i += 1
+            }
+            escribe_instancia(mut z, 0x100000001, 2, 3, 0x400000004, 5, 0xFFFFFFFD, 0x700000007)
+            assert z.uso == 104
+            let p = z.base + 56
+            assert motor.nativo.lee_u64(p) == 0x100000001 && motor.nativo.lee_u64(p + 8) == 2
+            assert motor.nativo.lee_u64(p + 16) == 3 && motor.nativo.lee_u64(p + 24) == 0x400000004
+            assert motor.nativo.lee_u32(p + 32) == 5 && motor.nativo.lee_u32(p + 36) == 0xFFFFFFFD
+            assert motor.nativo.lee_u64(p + 40) == 0x700000007
+        }
+    }
+}

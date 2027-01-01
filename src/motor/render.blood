@@ -1,8 +1,8 @@
 // El render: prepara la escena en la gráfica, traza cada fotograma y lo revela.
 //
-// Cada fotograma se reparte en `trozos` instantes. En cada uno se vuelve a colocar todo, se doblan
-// las mallas en la propia gráfica y se reajusta su índice. Así el movimiento sale borroso de verdad,
-// como en una cámara, sin guardar varias copias de la escena.
+// Cada fotograma se reparte en `trozos` instantes. Se coloca todo en cada uno y la gráfica
+// conserva los datos que siguen iguales. Solo se doblan las mallas y se actualizan los índices
+// cuando hace falta. Así sale el movimiento borroso de una cámara con una sola copia de la escena.
 namespace motor
 
 /// Render.nuevo elige los vecinos previos cuando ya conoce el modo de la toma.
@@ -187,9 +187,13 @@ pub struct Render {
     banco: motor.gpu.BancoFoto
     objetos: Vec<ObjetoGpu>
     escena_acel: motor.gpu.Acel
+    cotas: Vec<CajaLocal>
     r: Reparto
     subida: motor.gpu.Bufer
     subida2: motor.gpu.Bufer
+    prefijos: motor.nativo.Zona
+    fuerzas_luz: Vec<f32> = []
+    luces_ram: motor.nativo.Zona = motor.nativo.Zona { base: 0, uso: 0, tam: 0 }
     escena: motor.gpu.Bufer
     panorama: u64
     taller: motor.gpu.Bufer
@@ -237,7 +241,11 @@ pub fn Render.mide(r: Render) -> (u32, u32) { (r.a.ancho / r.a.detalle, r.a.alto
 /// Cierra la escena y devuelve a la gráfica toda su memoria. Lo más cómodo es escribir `defer r.cierra()` justo después de
 /// `Render.nuevo`: se cierra al salir de ese bloque, también si algo falla. Si no se llama, la memoria sigue ocupada hasta que
 /// acabe el programa. Cerrar dos veces, o usar `r` después, no compila.
-pub fn Render.cierra(move r: Render) needs { motor.nativo.Win, motor.nativo.Llama } { motor.gpu.Gpu.cierra(move r.g) }
+pub fn Render.cierra(move r: Render) needs { motor.nativo.Win, motor.nativo.Llama } {
+    r.prefijos.cierra()
+    r.luces_ram.cierra()
+    motor.gpu.Gpu.cierra(move r.g)
+}
 
 /// La imagen terminada como PNG.
 pub fn Render.png(r: Render) -> Vec<u8> fails { image.Error } {

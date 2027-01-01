@@ -20,7 +20,6 @@ pub struct Acel {
 }
 
 priv fn banderas(a: Acel) -> u32 {
-    if a.superior { return motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR }
     if a.movil {
         motor.vk.BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR | motor.vk.BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
     } else {
@@ -178,14 +177,16 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
 }
 
 /// Índice de la escena: hasta `n` objetos descritos en `lista`.
-pub fn Gpu.acel_escena(mut g: Gpu, lista: u64, n: u32) -> Acel
+pub fn Gpu.acel_escena(mut g: Gpu, lista: u64, n: u32, movil: bool = false) -> Acel
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { Error } {
-    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices: lista, paso: 0, n_vertices: 0, indices: 0, n, superior: true, movil: false, taller_construir: 0, taller_ajustar: 0 })?
+    crea_acel(mut g, Acel { id: 0, dir: 0, bufer: SIN_BUFER, vertices: lista, paso: 0, n_vertices: 0, indices: 0, n, superior: true, movil, taller_construir: 0, taller_ajustar: 0 })?
 }
 
 /// Apunta la construcción (o el ajuste rápido, si la malla solo se ha deformado).
 pub fn Gpu.construye(mut g: Gpu, a: Acel, ajustar: bool, taller: u64) needs { std.Unsafe, motor.nativo.Llama } {
-    let p = peticion(mut g.z, a, ajustar, taller)
+    // Si se aumentan los instantes después de abrir la escena, su índice
+    // puede no admitir ajustes. En ese caso se reconstruye como el primero.
+    let p = peticion(mut g.z, a, ajustar && a.movil, taller)
     let r = g.z.alinea(8)
     g.z.u32(a.n)
     g.z.u32(0)

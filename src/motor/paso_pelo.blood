@@ -453,7 +453,7 @@ priv fn fases_en_zona(inicio: PosturaInicial, e: Escena, c: Camara, a: Ajustes, 
     fases
 }
 
-priv fn abre_obturador(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> ()) -> (u32, Option<Camara>, Option<Camara>) {
+priv fn abre_obturador(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Escena) -> ()) -> (u32, Option<Camara>, Option<Camara>) fails { motor.gpu.Error } {
     let a = r.a
     // Las rondas adaptativas y las capturas parciales necesitan el píxel entero en cada instante.
     if !a.entrelazar || a.detalle != 2 || a.obturador <= 0.0 || a.trozos < 2 || a.trozos >= 16
@@ -461,10 +461,10 @@ priv fn abre_obturador(mut r: Render, mut e: Escena, n: u32, pose: (f32, mut Esc
         || a.reparto > 1 || a.cristal > 1 || a.archivar || r.crudos.len() > 0 {
         return (1, .None, .None)
     }
-    pose(borde_de(a, n, 0), mut e)
+    pose_comprobada(r, mut e, borde_de(a, n, 0), pose)?
     let c = e.camara
     let inicio = postura_inicial(e)
-    pose(borde_de(a, n, 1), mut e)
+    pose_comprobada(r, mut e, borde_de(a, n, 1), pose)?
     let fases = if c.toma == e.camara.toma { fases_en_zona(inicio, e, c, a, mut r.paso) } else { 1u32 }
     (fases, .Some(c), .Some(e.camara))
 }

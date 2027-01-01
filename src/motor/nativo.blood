@@ -14,6 +14,8 @@ pub extern service Win {
     fn trae_u8(@ptr mut a: [u8], de: u64, n: u64) -> u64 = "memcpy";
     fn trae_f32(@ptr mut a: [f32], de: u64, n: u64) -> u64 = "memcpy";
     fn trae_u32(@ptr mut a: [u32], de: u64, n: u64) -> u64 = "memcpy";
+    fn copia_bytes(a: u64, de: u64, n: u64) -> u64 = "memcpy";
+    fn compara(a: u64, b: u64, n: u64) -> i32 = "memcmp";
     fn rellena(a: u64, valor: i32, n: u64) -> u64 = "memset";
     fn abre_archivo(ruta: std.ffi.CStr, acceso: u32, comparte: u32, seguridad: u64, modo: u32, marcas: u32, plantilla: u64) -> u64 = "CreateFileA";
     fn cierra(asa: u64) -> i32 = "CloseHandle";
@@ -47,24 +49,40 @@ pub struct Zona {
     tam: u64
 }
 
+/// Para memoria auxiliar. Si no hace falta o no cabe, devuelve una zona
+/// vacía que se puede cerrar igual que las demás.
+pub fn Zona.opcional(tam: u64) -> Zona needs { Win } {
+    let base = if tam == 0 { 0u64 } else { Win.reserva(0, tam, 0x3000, 4) }
+    Zona { base, uso: 0, tam: if base == 0 { 0u64 } else { tam } }
+}
+
 pub fn Zona.nueva(tam: u64) -> Zona needs { Win } {
-    let base = Win.reserva(0, tam, 0x3000, 4)
-    assert base != 0
-    Zona { base, uso: 0, tam }
+    let z = Zona.opcional(tam)
+    assert z.base != 0
+    z
 }
 
 /// Devuelve la memoria. Después no se puede escribir nada más en ella.
 pub fn Zona.cierra(z: Zona) needs { Win } {
+    if z.base == 0 { return }
     // Windows la suelta entera y exige un cero. Linux necesita saber cuánta es.
     let _ = Win.devuelve(z.base, if std.os.target() is .Windows { 0 } else { z.tam }, 0x8000)
 }
 
-/// Cambia la zona por otra vacía donde quepan `tam` bytes, si no cabían.
-pub fn Zona.asegura(mut z: Zona, tam: u64) needs { Win } {
-    if tam <= z.tam { return }
-    let nueva = Zona.nueva(tam)
+/// Si hace falta más espacio, cambia la zona por otra vacía. Cuando no
+/// cabe se conserva la anterior y el llamador puede usar otra memoria.
+pub fn Zona.intenta_ampliar(mut z: Zona, tam: u64) -> bool needs { Win } {
+    if tam <= z.tam { return true }
+    let nueva = Zona.opcional(tam)
+    if nueva.base == 0 { return false }
     z.cierra()
     z = nueva
+    true
+}
+
+pub fn Zona.asegura(mut z: Zona, tam: u64) needs { Win } {
+    let cabe = z.intenta_ampliar(tam)
+    assert cabe
 }
 
 pub fn Zona.capacidad(z: Zona) -> u64 { z.tam }

@@ -14,6 +14,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     r.limpio = NADIE
     r.mostrado = NADIE
     if r.a.trozos == 0 { fail motor.gpu.Error { donde: "hace falta al menos un instante por fotograma", codigo: 0 } }
+    comprueba_objetos(r, e)?
     r.cuenta.envios = 0
     r.cuenta.envio_mayor = 0.0
     let _ = r.firma_viva()
@@ -57,11 +58,16 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     if que is .Todo { r.cuenta.enteros += 1 }
     let m = Marcha {}
-    let luces: u32 = 0
+    let subida = SubidaInstante {}
+    let separacion = Separacion { posible: r.escena_acel.movil }
     let subidas: [motor.gpu.Bufer; 2] = [r.subida, r.subida2]
+    // Una sesión en vivo puede abrir con un solo instante y añadir más.
+    // Si no caben los dos borradores, se sigue enviando la escena entera.
+    let compara = r.prefijos.base != 0 || (r.subida.cache_cpu && r.subida2.cache_cpu)
+    if !compara && r.a.trozos > 1 { compara = r.prefijos.intenta_ampliar(2 * r.r.luces) }
     let clave = Clave {}
     let archiva = r.claves is .Some(_) && !(que is .Nuevo(_))
-    let (fases, cam_prev, fin) = abre_obturador(mut r, mut e, n, pose)
+    let (fases, cam_prev, fin) = abre_obturador(mut r, mut e, n, pose)?
     let reloj = Ajustes { trozos: r.a.trozos * fases, ..r.a }
     let h = n.to_u64() % (2 * r.estable.radio + 1)
     let local = fases > 1 && r.paso.baldosas.len() > 0
@@ -93,7 +99,8 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         // Un instante puede llevar varios envíos, pero su subida solo la lee el primero. Con dos en marcha como mucho,
         // al llegar aquí el que leyó la subida que toca ya está retirado.
         while m.enviados - m.retirados >= 2 || (central && m.retirados < vecinas) { retira(mut r, mut m)? }
-        r.subida = subidas[(envio & 1).to_u64()]
+        let turno = (envio & 1).to_u64()
+        r.subida = subidas[turno]
         let t = if fuera { segundo_de(r.a, n, trozo) } else { segundo_de(reloj, n, k) }
         if envio % turnos == 0 { comienzo = cam_prev }
         let (cam_mov, sig_cam) = if fuera { camara_tramo(r.a, mut e, n, trozo, comienzo, pose, cam_prev) }
@@ -104,20 +111,29 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
             hueco = .Some(h)
             r.estable.fases[h] = fases
             r.estable.mapas_paso[h] = mapa
-            r.estable.vivos[h] = escribe_vecinas(r, mut e, n, t, pose)
+            r.estable.vivos[h] = escribe_vecinas(r, mut e, n, t, pose) catch { err => {
+                if m.enviados > m.retirados { retira(mut r, mut m)? }
+                fail err
+            } }
             if r.estable.vivos[h] { prepara_vivos(mut r)? }
         }
         pose(t, mut e)
         if envio == 0 { situa_ritmo(mut r, n, e.camara.toma, firma) } else { sigue_toma(mut r, mut m, e.camara.toma)? }
         // Cada subpíxel sigue recibiendo un turno por trozo, con la misma semilla y el mismo peso.
-        luces = escribe_instante(mut r, e, semilla_de(r.a, n), trozo, t, cam_mov) catch { err => {
+        if !compara { subida = SubidaInstante {} }
+        subida = escribe_instante(mut r, e, semilla_de(r.a, n), trozo, t, cam_mov, subida, turno) catch { err => {
             // Si se corrige la escena y se vuelve a intentar, el envío anterior ha de estar retirado.
             if m.enviados > m.retirados { retira(mut r, mut m)? }
             fail err
         } }
-        if archiva { suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces) }
+        if subida.vk {
+            let desde = (subida.desde_vk - r.r.vk) / 64
+            let hasta = (subida.hasta_vk - r.r.vk) / 64
+            subida.ajustar = admite_ajuste(mut separacion, r.cotas.view_of(), e, desde, hasta, subida.ajustar)
+        }
+        if archiva { suma_instante(mut clave, subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, subida.n_luces, subida.origen_luces) }
         toma_ranura(mut r, mut m)?
-        envia_instante(mut r, mut m, e, envio, luces, hueco, que, crudo, fases, mapa)?
+        envia_instante(mut r, mut m, e, envio, subida, hueco, que, crudo, fases, mapa)?
         if central { vecinas = m.enviados }
     }
     while m.retirados < m.enviados { retira(mut r, mut m)? }
@@ -137,23 +153,23 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         }
         if archiva && !r.crudos[c].a_trozos { anota_crudo(mut r, e, n, c, clave.valor) }
     }
-    (m.trazado, luces)
+    (m.trazado, subida.n_luces)
 }
 
 /// Las posturas del fotograma anterior y del siguiente, vistas desde el segundo `t` del fotograma `n`. Dice si algo se mueve delante de una
 /// cámara quieta: solo entonces puede cambiar un reflejo sin que se mueva nada en la superficie donde se ve.
-priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mut Escena) -> ()) -> bool needs { std.Unsafe } {
+priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mut Escena) -> ()) -> bool needs { std.Unsafe } fails { motor.gpu.Error } {
     let paso = 1.0 / r.a.fps
-    pose(t, mut e)
+    pose_comprobada(r, mut e, t, pose)?
     let ahora = e.camara
     let aqui = postura_inicial(e)
     // antes del primer fotograma no hay nada: `pose` no tiene por qué admitir tiempos negativos
-    if n > 0 { pose(t - paso, mut e) }
+    if n > 0 { pose_comprobada(r, mut e, t - paso, pose)? }
     let antes = e.camara.toma == ahora.toma
     if antes { escribe_postura(r, e, 0) }
     let quieta = !antes || camara_igual(ahora, e.camara)
     let algo = antes && algo_se_mueve(e, aqui)
-    pose(t + paso, mut e)
+    pose_comprobada(r, mut e, t + paso, pose)?
     let despues = e.camara.toma == ahora.toma
     if despues { escribe_postura(r, e, 1) }
     quieta = quieta && (!despues || camara_igual(ahora, e.camara))
@@ -161,9 +177,9 @@ priv fn escribe_vecinas(r: Render, mut e: Escena, n: u32, t: f32, pose: (f32, mu
     if antes && despues { return quieta && algo && hay_reflejos(e.materiales.view_of()) }
     // Al otro lado de un corte cada pieza está donde la pone el otro plano: ese salto no es de nada que se mueva. Se supone que todo
     // sigue al paso que lleva en este.
-    pose(t, mut e)
+    pose_comprobada(r, mut e, t, pose)?
     if (antes && n > 0) || despues {
-        pose(if despues { t + paso } else { t - paso }, mut e)
+        pose_comprobada(r, mut e, if despues { t + paso } else { t - paso }, pose)?
         refleja(mut e, aqui, ahora)
     }
     if !antes { escribe_postura(r, e, 0) }
