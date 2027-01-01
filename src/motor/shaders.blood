@@ -334,8 +334,55 @@ priv fn opciones_de_pose(opciones: u64, e: Escena) -> u64 {
     especializa_mate(con_capas(opciones, e.materiales.view_of()), e)
 }
 
+@derive(Copy)
+priv struct VarianteTrazador {
+    opciones: u64
+    programa: motor.gpu.Tuberia
+}
+
+priv fn intercambia(mut alternos: Vec<VarianteTrazador>, actual: VarianteTrazador, opciones: u64) -> Option<motor.gpu.Tuberia> {
+    for i in 0..alternos.len() {
+        if alternos[i].opciones == opciones {
+            let programa = alternos[i].programa
+            alternos[i] = actual
+            return .Some(programa)
+        }
+    }
+    .None
+}
+
+// Las tres formas de cerrar el rebote (general, mate y brillo ancho) solo
+// afectan al trazador. Al animar un material no se espera a la gráfica ni
+// se vuelve a crear una tubería ya usada. Todas quedan en la lista de cierre.
+priv fn cambia_final(mut r: Render, todas: u64)
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let actual = VarianteTrazador { opciones: r.r.opciones, programa: r.trazador }
+    if intercambia(mut r.alternos, actual, todas) is .Some(t) {
+        r.trazador = t
+    } else {
+        let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
+        assert r.alternos.len() < 2
+        r.alternos.push(actual)
+        r.trazador = nuevo
+    }
+    r.r.opciones = todas
+}
+
+// Si cambia cualquier otra capacidad, las variantes dejan de servir.
+// Los tres sitios que llegan aquí ya han retirado todos los envíos.
+priv fn suelta_trazadores(mut r: Render) needs { std.Unsafe, motor.nativo.Llama } {
+    r.g.suelta_tuberia(r.trazador)
+    for v in r.alternos { r.g.suelta_tuberia(v.programa) }
+    r.alternos.clear()
+}
+
 priv fn rehace(mut r: Render, todas: u64)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
+    let cambio = r.r.opciones ^ todas
+    if cambio != 0 && (cambio & (SOLO_MATE | BRILLO_ANCHO)) == cambio {
+        cambia_final(mut r, todas)?
+        return
+    }
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, todas, r.r.lamparas)?
     let movimiento = if r.estable.movimiento.activa() {
@@ -353,7 +400,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
         r.g.suelta_tuberia(c.programa)
         r.causticas = .Some(Causticas { programa: t, mapa: c.mapa })
     }
-    r.g.suelta_tuberia(r.trazador)
+    suelta_trazadores(mut r)
     r.g.suelta_tuberia(r.estable.movimiento)
     let vivos = r.estable.movimiento_vivo.activa()
     r.g.suelta_tuberia(r.estable.movimiento_vivo)
@@ -379,7 +426,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if (r.r.opciones & METAL_RUGOSO) != 0 { return }
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, r.r.opciones | METAL_RUGOSO, r.r.lamparas)?
-    r.g.suelta_tuberia(r.trazador)
+    suelta_trazadores(mut r)
     r.trazador = nuevo
     r.r.opciones = r.r.opciones | METAL_RUGOSO
 }
@@ -392,7 +439,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if todas == r.r.lamparas { return }
     r.g.termina_envios()?
     let nuevo = trazador_de(mut r.g, r.spv, r.r.opciones, todas)?
-    r.g.suelta_tuberia(r.trazador)
+    suelta_trazadores(mut r)
     r.trazador = nuevo
     r.r.lamparas = todas
 }

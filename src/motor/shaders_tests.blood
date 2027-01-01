@@ -174,3 +174,19 @@ test "el brillo ancho se revisa cuando se anima la rugosidad de un dieléctrico"
     e.materiales[1].metal = 0.1
     assert opciones_de_pose(amplia, e) == EXACTO
 }
+
+test "al alternar los tres finales se recupera cada trazador sin duplicarlo" {
+    let v = motor.gpu.Tuberia.vacia()
+    let mate = VarianteTrazador { opciones: EXACTO | SOLO_MATE, programa: v }
+    let brillo = VarianteTrazador { opciones: EXACTO | BRILLO_ANCHO, programa: v }
+    let general = VarianteTrazador { opciones: EXACTO, programa: v }
+    let otros: Vec<VarianteTrazador> = [mate, brillo]
+    assert intercambia(mut otros, general, mate.opciones) is .Some(_)
+    assert otros[0].opciones == general.opciones && otros[1].opciones == brillo.opciones
+    assert intercambia(mut otros, mate, brillo.opciones) is .Some(_)
+    assert otros[0].opciones == general.opciones && otros[1].opciones == mate.opciones
+    assert intercambia(mut otros, brillo, general.opciones | BARNIZ) is .None
+    assert otros[0].opciones == general.opciones && otros[1].opciones == mate.opciones
+    assert intercambia(mut otros, brillo, general.opciones) is .Some(_)
+    assert otros.len() == 2 && otros[0].opciones == brillo.opciones && otros[1].opciones == mate.opciones
+}

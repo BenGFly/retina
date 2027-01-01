@@ -153,6 +153,8 @@ pub struct Render {
     pub a: Ajustes
     filtro: Vec<f32>
     trazador: motor.gpu.Tuberia
+    // Las otras dos variantes posibles del rebote final, solo si una pose las ha usado.
+    alternos: Vec<VarianteTrazador> = []
     /// Los programas sin especializar, para rehacer el trazador si un cambio pide algo que no lleva.
     spv: Shaders
     piel: motor.gpu.Tuberia
