@@ -190,6 +190,8 @@ The first run warms up each build. The table shows median load time and peak GPU
 
 ## Run it
 
+On Apple Silicon, the optional [native Metal renderer](metal/README.md) has a separate build and command line. Vulkan remains the default.
+
 The GPU remains the default. For the experimental [CPU renderer](#cpu-renderer), skip the GPU setup below.
 
 You need [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang 16 or newer, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), [Open Image Denoise](https://www.openimagedenoise.org/) 2.5, [Node.js](https://nodejs.org/) 22+ for the CLI/MCP/continuity tools, [FFmpeg](https://ffmpeg.org/) for the videos and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.

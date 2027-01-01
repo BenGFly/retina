@@ -1,0 +1,13 @@
+pub fn instantanea(a: motor.Ajustes, n: u32, paso: Option<u32>, curvas: bool, vecina: i32, sesion: str) -> Vec<u8>
+needs { std.sys.Fs, std.sys.Stdio, std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena()
+    e.camara.lente = 0.0
+    e.objetos[0].visible = false
+    e.objetos[1].t = math.Transform.from_translation(v(6.0,0.0,0.0))
+    let mate = e.material(motor.Material { base:v(0.8,0.1,0.1),rugosidad:0.9 })
+    let _ = e.objeto(e.malla(motor.formas.esfera(32,24)),mate,math.Transform.IDENTITY)
+    motor.instantanea_metal(mut e,a,n,{ s,mut x =>
+        let t = 24.0*s-5.25
+        x.objetos[2].t = math.Transform.from_translation(v(1.2+0.1*t,0.0,1.0)).mul(math.Transform.from_scale(math.Vec3.splat(0.5)))
+    },paso,curvas,vecina,sesion,6)?
+}

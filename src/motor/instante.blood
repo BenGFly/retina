@@ -286,6 +286,18 @@ priv fn camara_al_otro_lado(c: Camara, d: Camara) -> Camara {
     }
 }
 
+priv fn escribe_tramo(mut zc: motor.nativo.Zona, c: Camara, c0: Camara, c1: Camara) needs { std.Unsafe } {
+    // Si el ojo vuelve al punto de partida usamos la pose central, igual que con un plano fijo.
+    if optica_igual(c0, c1) {
+        escribe_cam_mov(mut zc, Camara { cerca: c0.cerca, ..c }, Camara { cerca: c1.cerca, ..c })
+    } else if cerca_segura(c0.cerca) == cerca_segura(c1.cerca) {
+        // A la inversa, el zoom no debe borrar el recorte de la pose central.
+        escribe_cam_mov(mut zc, Camara { cerca: c.cerca, ..c0 }, Camara { cerca: c.cerca, ..c1 })
+    } else {
+        escribe_cam_mov(mut zc, c0, c1)
+    }
+}
+
 priv fn escribe_cam_mov(mut z: motor.nativo.Zona, c0: Camara, c1: Camara) needs { std.Unsafe } {
     let f0 = c0.mira.sub(c0.ojo).normalize_or_zero()
     let (l0, a0) = ejes_de(c0)
@@ -486,15 +498,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     if cam_mov is .Some((c0, c1)) {
         if !camara_igual(c0, c1) {
             let zc = motor.nativo.Zona { base: base + r.r.cam_mov, uso: 0, tam: TAM_CAM_MOV }
-            // Si el ojo vuelve al punto de partida usamos la pose central, igual que con un plano fijo.
-            if optica_igual(c0, c1) {
-                escribe_cam_mov(mut zc, Camara { cerca: c0.cerca, ..c }, Camara { cerca: c1.cerca, ..c })
-            } else if cerca_segura(c0.cerca) == cerca_segura(c1.cerca) {
-                // A la inversa, el zoom no debe borrar el recorte de la pose central.
-                escribe_cam_mov(mut zc, Camara { cerca: c.cerca, ..c0 }, Camara { cerca: c.cerca, ..c1 })
-            } else {
-                escribe_cam_mov(mut zc, c0, c1)
-            }
+            escribe_tramo(mut zc, c, c0, c1)
             dir_cam_mov = dir + r.r.cam_mov
         }
     }

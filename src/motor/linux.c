@@ -1,4 +1,4 @@
-// En Linux, las funciones de Windows que usa `nativo.blood`, con el mismo nombre y el mismo resultado.
+// En Linux y macOS, las funciones de Windows que usa `nativo.blood`, con el mismo nombre y el mismo resultado.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
