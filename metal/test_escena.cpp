@@ -40,6 +40,57 @@ int main(int argc, char** argv) {
             assert(pos + sizeof valor <= datos.size());
             std::memcpy(datos.data()+pos, &valor, sizeof valor);
         };
+        // Una luz, un triángulo y un tramo activo. Los demás tramos quedan vacíos.
+        auto luz = b;
+        luz.resize(784 + 72 + 129*8);
+        pon(luz, 40, uint64_t(luz.size()));
+        pon(luz, 4, 1u << 25);
+        pon(luz, 64+24, 784ull);
+        pon(luz, 64+152, 1u);
+        pon(luz, 524, 0u);
+        for (int i = 1; i <= 128; ++i) pon(luz, 856+4*i, 1u);
+        analiza(luz.data(), luz.size());
+        auto invalida = [&](size_t pos, uint32_t valor) {
+            auto mala = luz;
+            pon(mala, pos, valor);
+            rechaza(mala);
+        };
+        invalida(524, 1u); // el tramo de la instancia empieza al final de la tabla
+        invalida(484, 2u); // caben los índices de dos caras, pero solo hay una luz
+        invalida(784+60, 1u);
+        invalida(784+60, 0x80000001u);
+        invalida(784+60, 0x40000000u); // sin ALFA
+        invalida(856, 1u);
+        invalida(856+4, 2u);
+        invalida(856+8, 0u);
+        invalida(856+128*4, 0u);
+        pon(luz, 784+60, 0x80000000u);
+        analiza(luz.data(), luz.size());
+        pon(luz, 4, 2u);
+        pon(luz, 784+60, 0x40000000u);
+        analiza(luz.data(), luz.size());
+        invalida(784+60, 0x40000001u);
+        invalida(524, 0xffffffffu); // el emisor no tiene tramo
+        luz.resize(784 + 2*72);
+        pon(luz, 40, uint64_t(luz.size()));
+        pon(luz, 64+152, 2u);
+        pon(luz, 856+60, 0u);
+        analiza(luz.data(), luz.size());
+        invalida(856+60, 0x40000000u); // segunda luz fuera del tramo del emisor
+
+        auto destino = b;
+        destino.resize(784 + sizeof(Revelado) + 32);
+        pon(destino, 40, uint64_t(destino.size()));
+        pon(destino, 56, 784ull);
+        pon(destino, 784, Revelado{});
+        pon(destino, 832, 1u);
+        pon(destino, 836, 64u);
+        pon(destino, 852, 1u);
+        pon(destino, 4, (1u << 28) | 64u);
+        analiza(destino.data(), destino.size());
+        pon(destino, 524, 0xfffffffeu); // mismo número de primitivas, un índice por curva
+        rechaza(destino);
+
         auto solapada = b;
         pon(solapada, 488, 512ull); // vértices dentro de Inst
         rechaza(solapada);

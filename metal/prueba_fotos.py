@@ -18,7 +18,7 @@ def png(texeles):
             + bloque(b"IDAT", zlib.compress(b"\0" + texeles)) + bloque(b"IEND", b""))
 
 
-def glb():
+def glb(ior=None, altura=1):
     vistas = []
     binario = bytearray()
 
@@ -27,7 +27,7 @@ def glb():
         binario.extend(datos)
         binario.extend(bytes(-len(binario) % 4))
 
-    agrega(struct.pack("<9f", -1, -1, 0, 1, -1, 0, 0, 1, 0))
+    agrega(struct.pack("<9f", -1, -1, 0, 1, -1, 0, 0, altura, 0))
     agrega(struct.pack("<6f", 0, 0, 1, 0, .5, 1))
     for rgba in ((192, 64, 32, 255), (32, 64, 192, 255), (128, 128, 255, 255), (0, 96, 48, 255)):
         agrega(png(bytes(rgba) * 5))
@@ -40,8 +40,13 @@ def glb():
                   images=[dict(bufferView=i+2, mimeType="image/png") for i in range(4)],
                   textures=[dict(source=i) for i in range(4)],
                   accessors=[dict(bufferView=0, componentType=5126, count=3, type="VEC3",
-                                  min=[-1, -1, 0], max=[1, 1, 0]),
+                                  min=[-1, -1, 0], max=[1, altura, 0]),
                              dict(bufferView=1, componentType=5126, count=3, type="VEC2")])
+    if ior is not None:
+        escena["extensionsUsed"] = ["KHR_materials_ior"]
+        escena["materials"] = [dict(pbrMetallicRoughness=dict(metallicFactor=0),
+                                    extensions=dict(KHR_materials_ior=dict(ior=ior)))]
+        del escena["textures"], escena["images"]
     texto = json.dumps(escena).encode()
     texto += b" " * (-len(texto) % 4)
     return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(texto) + len(binario), len(texto), b"JSON")
@@ -79,6 +84,22 @@ def comprueba(b):
 
 def prueba(ruta, carpeta, gpu):
     escena = carpeta / "fotos.glb"
+    # SOLO_MATE y DIELECTRICOS_LISOS ocupan los bits 16 y 32 de opciones_2.
+    archivo = carpeta / "liso.rtm"
+    for ior, esperado in ((1.0, 16), (1.5, 32)):
+        escena.write_bytes(glb(ior))
+        subprocess.run([ruta / "exporta", escena, archivo, "64", "1", "0"],
+                       env=dict(os.environ, METAL_EXACTO="1"), check=True)
+        assert struct.unpack_from("<I", archivo.read_bytes(), 52)[0] & (16 | 32) == esperado
+    # Un emisor sin área no tiene ninguna entrada en la tabla de luces.
+    escena.write_bytes(glb(altura=-1))
+    subprocess.run([ruta / "exporta", escena, archivo, "64", "1", "0"], check=True)
+    b = archivo.read_bytes()
+    inst = struct.unpack_from("<Q", b, 64+8)[0]
+    assert struct.unpack_from("<I", b, 64+152)[0] == 0
+    assert struct.unpack_from("<i", b, inst+36)[0] == -1
+    subprocess.run([ruta / "test_escena", archivo], check=True)
+
     escena.write_bytes(glb())
     for modo in ("0", "1", "2"):
         archivo = carpeta / f"fotos-{modo}.rtm"

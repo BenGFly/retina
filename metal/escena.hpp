@@ -247,8 +247,22 @@ inline Escena analiza(const void* blob, size_t bytes) {
               "Mapa de fotones incorrecto");
         rango(e.cristales, e.n_cristales, 16);
     }
-    auto luces = enlace(t+24, u32(t+152), 72);
-    if (u32(t+152) && (c.opciones & (1u<<25))) rango(luces + 72ull*u32(t+152), 129, 8);
+    const auto n_luces = u32(t+152);
+    exige(n_luces <= 65536, "Demasiadas luces"); // MAX_LUCES en carga.blood
+    const auto luces = enlace(t+24, n_luces, 72);
+    if (n_luces && (c.opciones & (1u<<25))) {
+        const auto tramos = luces + 72ull*n_luces;
+        rango(tramos, 129, 8);
+        // tramos_de rellena la cola con el final de la lista.
+        uint32_t desde = u32(tramos);
+        exige(desde == 0, "Inicio de luces incorrecto");
+        for (unsigned i = 1; i <= 128; ++i) {
+            const auto fin = u32(tramos+4*i);
+            exige(desde <= fin && fin <= n_luces && (desde != fin || fin == n_luces), "Tramo de luces incorrecto");
+            desde = fin;
+        }
+        exige(desde == n_luces, "Tabla de luces incompleta");
+    }
     enlace(t+256, u32(t+264), 96);
     enlace(t+288, 32ull*u32(t+296) + 80ull*u32(t+124) + (c.opciones & (1u<<24) ? 4100 : 0), 1);
     enlace(t+320, 1, 104, true);
@@ -329,7 +343,10 @@ inline Escena analiza(const void* blob, size_t bytes) {
         auto reposo = enlace(a+8, nv, 32);
         if (piel != deformadas.end())
             exige(piel->second->n == nv && piel->second->reposo == reposo, "Salida de piel incompatible");
-        bool pelo = u32(a+36) == 0xfffffffeu;
+        const auto inicio = u32(a+36);
+        if (inicio <= INT32_MAX)
+            exige(inicio < n_luces && nt <= n_luces - inicio, "Luces de instancia fuera de rango");
+        bool pelo = inicio == 0xfffffffeu;
         exige(!pelo || (c.opciones & 64u), "Falta la opción de pelo");
         bool curva = pelo && !(c.opciones & 128u);
         auto ix = enlace(a+16, nt, curva ? 4 : 12);
@@ -370,6 +387,21 @@ inline Escena analiza(const void* blob, size_t bytes) {
             exige(m.verts == v && m.indices == ix && m.curvas == curva, "Geometrías distintas comparten identificador");
         }
     }
+    // Luz.material contiene un material o, con LUZ_ALFA, el emisor que
+    // cobertura_luz indexa por triángulo mediante luz - Inst.luz.
+    constexpr uint32_t luz_alfa = 0x40000000u, muestra_luz = 0x80000000u;
+    for (uint32_t i = 0; i < n_luces; ++i) {
+        const auto material = u32(luces + 72ull*i + 60);
+        if (material & luz_alfa) {
+            const auto id = material & ~luz_alfa;
+            exige((c.opciones & 2u) && id < c.n_objetos, "Emisor de luz incorrecto");
+            const auto inicio = u32(inst + 48ull*id + 36);
+            const auto& m = e.mallas[e.objetos[id].malla];
+            exige(inicio <= i && i - inicio < m.triangulos, "Luz fuera del tramo del emisor");
+        } else {
+            exige((material & ~muestra_luz) < c.n_materiales, "Material de luz incorrecto");
+        }
+    }
     // Metal no admite un BLAS vacío para las mallas sin instancias.
     std::vector<uint32_t> nuevos(c.n_mallas);
     uint32_t usados = 0;
@@ -383,8 +415,9 @@ inline Escena analiza(const void* blob, size_t bytes) {
     for (uint32_t i = 0; i < e.n_cristales; ++i) {
         const auto pos = e.cristales + 16ull*i;
         auto id = u32(pos);
-        exige(id < c.n_objetos && u32(pos+4) == e.mallas[e.objetos[id].malla].triangulos,
-              "Destino de fotones incorrecto");
+        exige(id < c.n_objetos, "Objeto de fotones incorrecto");
+        const auto& m = e.mallas[e.objetos[id].malla];
+        exige(!m.curvas && u32(pos+4) == m.triangulos, "Destino de fotones incorrecto");
     }
     std::sort(regiones.begin(), regiones.end(), [](const Region& a, const Region& b) {
         return a.inicio < b.inicio;

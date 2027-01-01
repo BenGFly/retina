@@ -203,6 +203,11 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
     defer zl.cierra()
     let inicio: Vec<i32> = []
     let luces = escribe_luces(mut zl, e, mut inicio)
+    // Si todos los emisores tienen área cero, escribe_luces descarta la
+    // tabla después de asignar los índices provisionales de las instancias.
+    if luces == 0 {
+        for i in 0..inicio.len() { inicio[i] = -1 }
+    }
     let vk = mult(64 + TAM_TOMA + no * 32 + e.lamparas.len() * TAM_LAMPARA + filtro.len() * 4, 64)
     let insts = vk + no * 64
     let mats = mult(insts + no * 48, 64)
