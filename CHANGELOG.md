@@ -263,6 +263,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#24]: https://github.com/BenGFly/retina/pull/24
 [#23]: https://github.com/BenGFly/retina/pull/23
 [#22]: https://github.com/BenGFly/retina/pull/22
+[#21]: https://github.com/BenGFly/retina/pull/21
 [#20]: https://github.com/BenGFly/retina/pull/20
 [#18]: https://github.com/BenGFly/retina/pull/18
 [#17]: https://github.com/BenGFly/retina/pull/17
