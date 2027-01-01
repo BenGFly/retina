@@ -206,6 +206,21 @@ priv const DENTRO: u64 = 2147483648
 priv const METAL_RUGOSO: u64 = 4u64 << 32
 /// Solo los renders que piden esta opción compilan el rayo adicional.
 priv const NORMAL_CENTRAL: u64 = 8u64 << 32
+/// Todos los materiales son lisos, opacos y solo difusos. Una pose puede invalidarlo.
+priv const SOLO_MATE: u64 = 16u64 << 32
+
+priv fn especializa_mate(opciones: u64, materiales: [Material]) -> u64 {
+    // Las capacidades añadidas se conservan, pero la elección del estimador
+    // depende de la pose actual. Una misma pose ha de dar las mismas muestras.
+    let base = opciones ^ (opciones & SOLO_MATE)
+    let otras = IMAGENES | ALFA | HUMO | PELO | LAMPARAS | BUSCA_CIELO | GUIA | FOTONES | FAROLES
+    if (base & (EXACTO | otras)) != EXACTO || materiales.len() == 0 { return base }
+    for m in materiales {
+        if m.ior != 1.0 || m.metal != 0.0 || m.cristal != 0.0 || m.patron != .Liso || m.cara_emisora != .Ambas ||
+           (m.pelo is .Some(_)) || funciones_de(m) != 0 { return base }
+    }
+    base | SOLO_MATE
+}
 
 /// Lo que un material necesita que lleve el trazador.
 priv fn funciones_de(m: Material, anteriores: u64 = 0) -> u64 {
@@ -288,7 +303,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 priv fn con_capas(opciones: u64, materiales: [Material]) -> u64 {
     let todas = opciones
     for m in materiales { todas = todas | (funciones_de(m) & (BARNIZ | DENTRO)) }
-    todas
+    especializa_mate(todas, materiales)
 }
 
 priv fn rehace(mut r: Render, todas: u64)

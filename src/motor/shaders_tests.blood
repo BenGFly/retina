@@ -104,3 +104,25 @@ test "el paso de los vecinos depende del bloque de envío de ambos programas" {
     assert campo_de_envio(datos.view_of(), 10, 64)
     assert !campo_de_envio(datos.view_of(), 6, 40)
 }
+
+test "el camino mate es exclusivo del modo exacto y se abandona al cambiar una capa en la pose" {
+    let m = Material { ior: 1.0 }
+    let area = Material { ior: 1.0, base: math.Vec3.ZERO, emision: math.Vec3.ONE }
+    let op = EXACTO | FILTRO_PIXEL
+    let mate = op | SOLO_MATE
+    assert especializa_mate(0, [m, area]) == 0
+    assert especializa_mate(op, [m, area]) == mate
+    assert con_capas(mate, [m, area]) == mate
+    assert con_capas(op, [m, area]) == mate
+    assert con_capas(op | BARNIZ | DENTRO, [m, area]) == (mate | BARNIZ | DENTRO)
+    for bit in [LAMPARAS, BUSCA_CIELO, GUIA, PELO, HUMO, FOTONES, IMAGENES, FAROLES, ALFA] {
+        assert especializa_mate(op | bit, [m, area]) == (op | bit)
+    }
+    for otro in [Material {}, Material { metal: 0.5, ..m }, Material { patron: .Vertices, ..m }, Material { pelo: .Some(Pelo {}), ..m },
+                 Material { cristal: 0.5, ..m }, Material { fino: true, ..m }, Material { cara_emisora: .Frente, ..m }] {
+        assert especializa_mate(op, [m, otro]) == op
+        assert con_capas(mate, [m, otro]) == op
+    }
+    assert con_capas(mate, [Material { barniz: 0.5, ..m }]) == (op | BARNIZ)
+    assert con_capas(mate, [Material { translucido: 0.5, ..m }]) == (op | DENTRO)
+}

@@ -40,6 +40,10 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
 - CI and the [security policy](SECURITY.md) now use blood-scanner 0.17.0. ([#63])
 
+### Fixed
+
+- In `exacto` mode, lights keep their energy at the last bounce. Shadows through thin glass now use the colour map and vertex colours consistently across mesh light triangulations. Opaque surfaces use Russian roulette from bounce four. ([#53])
+
 ## [0.0.5] - 2026-12-27
 
 Applications can now render a scene from C, clip the view at a near plane and read depth and IDs for each pixel. Moving objects leave shorter trails in reflections.
@@ -72,7 +76,6 @@ Applications can now render a scene from C, clip the view at a near plane and re
 - With exposure at 0, the default, the light cache added noise to bounced light. Pictures are a little cleaner now, in the same time. ([#44])
 - With `estabiliza`, something that moves leaves far less of a trail in the reflections of still mirrors, polished floors and glass. ([#48])
 - In `exacto` mode with multiple importance sampling off, nearby panel and disc lights produce fewer bright specks at high sample counts. ([#50])
-- In `exacto` mode, mesh lights keep their full energy at the last bounce. Opaque surfaces now use Russian roulette from bounce four. ([#53])
 
 ## [0.0.4] - 2026-12-25
 

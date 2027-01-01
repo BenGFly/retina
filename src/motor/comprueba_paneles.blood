@@ -164,6 +164,26 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
             let bien = std.f32.abs(media - 1.0) < MARGEN && pico < PICO
             if !bien { mal += 1 }
             std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} malla emisora con $rebotes rebotes ($forma), media $media y máximo $pico respecto al valor analítico\n")?
+            if forma == "cuatro" && rebotes == 0 {
+                // Una pose deja de ser mate. Volver a la pose anterior tiene
+                // que reproducir hasta la última muestra, sin reiniciar la escena.
+                let antes = r.pfm()?
+                e.materiales[0].ior = 1.5
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let brillo = r.pfm()?
+                e.materiales[0].ior = 1.0
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let despues = r.pfm()?
+                let distintas = 0u64
+                let cambian = 0u64
+                for i in 0..antes.len() {
+                    if antes[i] != despues[i] { distintas += 1 }
+                    if antes[i] != brillo[i] { cambian += 1 }
+                }
+                let vuelve = distintas == 0 && cambian > 0
+                if !vuelve { mal += 1 }
+                std.sys.Stdio.write_out("${if vuelve { "bien" } else { "MAL" }} mate, brillo y mate: $cambian bytes cambiados, $distintas distintos al volver\n")?
+            }
         }
     }
     mal

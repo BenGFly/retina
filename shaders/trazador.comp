@@ -349,7 +349,8 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     if (!hecho) {
       if (c.a < .01 && s.metal > .5) { talb *= s.base; } else { alb = talb * mix((CON_HOJA ? c.dif + c.pasa : c.dif) + c.f0 * .5, s.base, s.metal); nor = s.n; hecho = true; }
     }
-    vec3 color = min(c.dif + reflejo_base(c, co) + .04 * c.bz, vec3(1.)); if (CON_HOJA) color += c.pasa; if (CON_TELA) color = max(color, c.pelo.color);   // cuánta luz devuelve en total
+    if (ESCENA_MATE && lum(s.base) <= 0.) break;
+    vec3 color = ESCENA_MATE ? min(s.base, vec3(1.)) : min(c.dif + reflejo_base(c, co) + .04 * c.bz, vec3(1.)); if (CON_HOJA) color += c.pasa; if (CON_TELA) color = max(color, c.pelo.color);   // cuánta luz devuelve en total
     // Lo que no es del todo mate devuelve en cada dirección una luz distinta (un suelo que refleja la ventana): ni se apunta ni se lee.
 #ifdef LUCES_BLENDER
     // Con un límite de rebotes, la luz de un sitio depende de en qué rebote se llega a él, y la caché no lo sabe.
@@ -377,9 +378,9 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     // La tabla de la zona vale para lo mate; un reflejo limpio lo elige siempre el material
     bool con_tabla = false;
     if (CON_GUIA) { g_escala = clamp(c.pd + c.ph + c.ps * smoothstep(.04, .25, c.a), 0., 1.); con_tabla = primera && g_escala > .1; g_guia = con_tabla ? Guia(g_tabla).cuanto * g_escala : 0.; g_luces = de_zona = luces1 && g_escala > .1; luces1 = luces1 && !de_zona; }
-    // Solo en Lambert puro y con todas las mallas cubiertas por el sorteo.
-    // Los brillos, la piel, las fuentes poco probables y el resto conservan las dos técnicas.
-    solo_fuente = g_todas && c.eta == 1. && c.pd == 1. && c.bz == 0. && c.pt == 0. && c.ph == 0. && ps == 0.;
+    // En una escena enteramente mate la última muestra de luz puede llevar
+    // el peso completo. Las anteriores conservan MIS si hay fuentes poco probables.
+    solo_fuente = ESCENA_MATE ? g_todas || ultima : g_todas && c.eta == 1. && c.pd == 1. && c.bz == 0. && c.pt == 0. && c.ph == 0. && ps == 0.;
     Fibra sin_fibra;
     vec3 dl = luz_directa(g.p, ng, B, wo, c, 0, ps, pt, sin_fibra, solo_fuente) * T; dl = recorta(dl, reb); L += dl; if (CON_GUIA) g_luces = false;
     caustica = 0u;
@@ -390,8 +391,8 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
       caustica = 1u;
     }
     if (!EXACTO && reb >= T_.rebotes) break;
-    if (ultima && (solo_fuente || T_.n_luces == 0u) && !g_otra_fuente) break;
-    conexion = ultima; ++reb;
+    if (ultima && (ESCENA_MATE || ((solo_fuente || T_.n_luces == 0u) && !g_otra_fuente))) break;
+    conexion = !ESCENA_MATE && ultima; ++reb;
     vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
     if (!EXACTO && !sigue(T, fuerza, reb, L)) break;
     // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va.
@@ -403,7 +404,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     if (EXACTO && reb > 3u && !conexion && !sigue(T, sqrt(fuerza), reb, L, u.x)) break;
     // En Lambert puro, la única capa se sortea por coseno. Mantener el
     // mismo orden de productos y divisiones que en evalua_capas.
-    if (solo_fuente && !CON_RELIEVE_BLENDER) {
+    if ((ESCENA_MATE || solo_fuente) && !CON_RELIEVE_BLENDER) {
       il = coseno(u); d = B * il; difuso = true;
       if (dot(d, ng) <= 0. || il.z <= 0.) break;
       if (CON_PUNTOS) rebote_ancho(L);

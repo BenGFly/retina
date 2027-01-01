@@ -329,6 +329,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs, std.sys.En
         programas.fotones = spv.fotones.clone()
         opciones = opciones | FOTONES
     } else { a.causticas = 0 }
+    opciones = especializa_mate(opciones, e.materiales.view_of())
     let cache_tub = abre_cache_disco(mut g, spv, a.cache_tuberias, opciones_2(opciones))
     let lamparas = funciones_lamparas(e.lamparas)
     let trazador = trazador_de(mut g, programas, opciones, lamparas)?

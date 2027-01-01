@@ -204,7 +204,10 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
     // Cada uno pesa 1/2, aunque las potencias difieran. Se refleja el par
     // aleatorio para compensar fluctuaciones sin cambiar las dos marginales.
     bool pareja = solo_fuente && T_.n_luces == 2u;
-    uint cuantas = pareja ? 2u : CON_GUIA ? CANDIDATAS : PROPUESTAS;
+    // En el último choque mate no habrá muestra adicional del material.
+    // Si tres propuestas no cubren la lista, repartir el sorteo entre seis.
+    bool cierre = ESCENA_MATE && solo_fuente && T_.n_luces > PROPUESTAS;
+    uint cuantas = pareja ? 2u : CON_GUIA ? CANDIDATAS : cierre ? 2u * PROPUESTAS : PROPUESTAS;
     Luces ls = Luces(T_.luces); vec3 mejor = vec3(0.), hacia = vec3(0.), punto = vec3(0.), cara = vec3(0.); float suma = 0., suya = 0., lejos = 0., e0 = azar1(), cambia = azar1(); vec2 u0 = azar2();
     bool tabla = CON_GUIA && g_luces && luces_de(g_tabla).acum[GUIA_LUCES] > 0.; uint cual = 0u, de_tabla = tabla ? DE_TABLA : 0u;
     for (uint j = 0u; j < cuantas; j++) {
@@ -223,7 +226,10 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
       if (cl <= 1e-5 || !llega(modo, ng, B[2], d, c)) continue;
       float pl = l.prob * d2 / max(cl * .5 * dob, 1e-12); if (tabla) pl *= mas_luz(j < de_tabla ? tramo : tramo_de(a));
       float pb = 0.; vec3 f;
-      if (solo_fuente && !CON_RELIEVE_BLENDER) f = mate_exacto(c.dif, max(dot(B[2], d), 0.));
+      if ((ESCENA_MATE || solo_fuente) && !CON_RELIEVE_BLENDER) {
+        float cs = max(dot(B[2], d), 0.);
+        f = mate_exacto(c.dif, cs); pb = cs / PI;
+      }
       else f = devuelve(d, wo, o, B, c, modo, sin_difuso, entra, h, pb);
       if (lum(f) <= 0.) continue;
       uint mat = l.material; vec2 uv = (1. - bc.x - bc.y) * l.t0 + bc.x * l.t1 + bc.y * l.t2;
