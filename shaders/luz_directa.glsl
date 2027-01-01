@@ -12,18 +12,31 @@ vec3 paso(vec3 o, vec3 d, float t) {
     float a = CON_ALFA ? opacidad(q, I, uint(k), im, m) : 1.;
     if (a <= 0.) continue;
     if (CON_FINO_LLAMA && (m.marcas & M_FINO) != 0u) {
-      Uints ix = Uints(I.indices); Verts vs = Verts(I.verts); vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, false);
-      vec3 n = (1. - b.x - b.y) * vs.d[ix.d[3 * k]].n + b.x * vs.d[ix.d[3 * k + 1]].n + b.y * vs.d[ix.d[3 * k + 2]].n;
+      uvec3 tri = indices_de(I, uint(k)); Verts vs = Verts(I.verts); vec2 b = rayQueryGetIntersectionBarycentricsEXT(q, false);
+      vec3 n = (1. - b.x - b.y) * vs.d[tri.x].n + b.x * vs.d[tri.y].n + b.y * vs.d[tri.z].n;
       if (CON_NORMALES_PLANAS && all(equal(n, vec3(0.)))) {
-        vec3 a = vs.d[ix.d[3 * k]].p;
-        n = cross(vs.d[ix.d[3 * k + 1]].p - a, vs.d[ix.d[3 * k + 2]].p - a);
+        vec3 a = vs.d[tri.x].p;
+        n = cross(vs.d[tri.y].p - a, vs.d[tri.z].p - a);
       }
       n = normalize(n * mat3(rayQueryGetIntersectionWorldToObjectEXT(q, false)));
-      float F = fresnel(abs(dot(n, d)), m.ior); vec3 color = (1. - 2. * F / (1. + F)) * m.base;
+      // En exacto, la sombra y la conexión final atraviesan la misma lámina.
+      vec3 tinta = m.base;
+      if (EXACTO && m.patron == 10u) {
+        tinta *= (1. - b.x - b.y) * color_de(vs.d[tri.x].u) + b.x * color_de(vs.d[tri.y].u) + b.y * color_de(vs.d[tri.z].u);
+      }
+      if (EXACTO && CON_TEXTURAS && (m.marcas & M_MAPAS) != 0u) {
+        Mapas mapas = mapas_de(im);
+        if (mapas.color != 0ul) {
+          vec2 h;
+          vec2 uv = uv_candidata(q, I, tri, b, h);
+          tinta *= muestra_mapa(mapas.color, mapas.bordes, uv, h, true, mapas.bordes >> 17);
+        }
+      }
+      float F = fresnel(abs(dot(n, d)), m.ior); vec3 color = (1. - 2. * F / (1. + F)) * tinta;
 #ifdef LUCES_BLENDER
       if ((m.marcas & M_UNA_INTERFAZ) != 0u) {
         float c = dot(n, d);
-        color = (1. - fresnel(abs(c), c > 0. ? 1. / m.ior : m.ior)) * m.base;
+        color = (1. - fresnel(abs(c), c > 0. ? 1. / m.ior : m.ior)) * tinta;
       }
 #endif
       v *= CON_ALFA ? mix(vec3(1.), color, a) : color; continue;

@@ -169,10 +169,70 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     mal
 }
 
+// El rayo de sombra y la conexión final tienen que atravesar la misma
+// lámina, tanto si el muestreo cubre los dos triángulos como si usa MIS.
+priv fn lamina() -> u8
+needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let c = Caso { nombre: "lamina", centro: math.Vec3.Z, u: p(4.0, 0.0, 0.0), v: p(0.0, 4.0, 0.0) }
+    let radiancia = (PI / exacta(c)).to_f32() / BLANCO
+    let a = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 128, rebotes: 0, exacto: true, limpiar: false, validar: true }
+    let mal: u8 = 0
+    for inclinada in [false, true] {
+        let control: f32 = 0.0
+        for cuatro in [false, true] {
+            let e = escena()
+            e.lamparas = []
+            let g = e.mallas[0].clone()
+            if cuatro {
+                motor.formas.vertice(mut g, math.Vec3.ZERO, math.Vec3.Z, 0.0, 0.0)
+                g.indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
+            }
+            let m = e.material(motor.Material { base: math.Vec3.ZERO, ior: 1.0, emision: math.Vec3.splat(radiancia) })
+            let _ = e.objeto(e.malla(g), m, math.Transform.from_translation(c.centro).mul(math.Transform.from_scale(math.Vec3.splat(2.0))))
+            let negro = e.imagen(image.Image { w: 1, h: 1, pixels: [0, 0, 0, 255] })
+            let blanco = e.imagen(image.Image { w: 1, h: 1, pixels: [255, 255, 255, 255] })
+            let vidrio = e.material(motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0, mapa_base: negro })
+            let claro = e.material(motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0, mapa_base: blanco })
+            let pintado = e.material(motor.Material { base: math.Vec3.ONE, fino: true, ior: 1.0, mapa_base: blanco, patron: .Vertices })
+            let hoja = e.mallas[0].clone()
+            for i in 0..4u64 {
+                hoja.uv.push(hoja.vertices[8 * i + 3])
+                hoja.uv.push(hoja.vertices[8 * i + 7])
+                hoja.vertices[8 * i + 3] = 0.0 // negro en los vértices
+                if inclinada { hoja.vertices[8 * i + 4] = 0.6; hoja.vertices[8 * i + 6] = 0.8 }
+            }
+            let id = e.objeto(e.malla(hoja), vidrio, math.Transform.from_translation(p(0.0, 0.0, 0.75)).mul(math.Transform.from_scale(math.Vec3.splat(3.0))))
+            let r = motor.Render.nuevo(a, e, motor.Shaders.lee("shaders")?)?
+            defer r.cierra()
+            for ior in [1.0f32, 1.5] {
+                e.materiales[vidrio.to_u64()].ior = ior
+                e.objetos[id].material = vidrio
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let oscura = r.luz_en(0, 0, 64)?.x
+                e.materiales[claro.to_u64()].ior = ior
+                e.objetos[id].material = claro
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let clara = r.luz_en(0, 0, 64)?.x
+                e.materiales[pintado.to_u64()].ior = ior
+                e.objetos[id].material = pintado
+                let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                let vertices = r.luz_en(0, 0, 64)?.x
+                let esperada = if ior == 1.0 { 1.0f32 } else if cuatro { control } else { clara }
+                let bien = oscura == 0.0 && vertices == 0.0 && clara > 0.25 && clara < 1.01 && std.f32.abs(clara - esperada) < 0.003
+                if !cuatro { control = clara }
+                if !bien { mal += 1 }
+                std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} lámina con mapa, cuatro $cuatro, inclinada $inclinada, ior $ior, negro $oscura, por vértice $vertices y blanco $clara\n")?
+            }
+        }
+    }
+    mal
+}
+
 priv fn pruebas(pedidos: Vec<str>) -> u8
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
     let mal: u8 = 0
     if pedidos.len() == 0 || pedidos.contains("ultimo") { mal += ultimo()? }
+    if pedidos.len() == 0 || pedidos.contains("lamina") { mal += lamina()? }
     // Los programas de siempre y los de las luces de Blender. Sin importancia múltiple solo se puede con los segundos.
     for blender in [false, true] {
         let e = escena()
