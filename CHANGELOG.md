@@ -5,6 +5,7 @@ What changes for someone who uses Retina, newest first.
 | Version | Date | In one line |
 |---|---|---|
 | [Unreleased](#unreleased) | | Already on `main`, not in a version yet |
+| [0.0.6](#006---2027-01-01) | 1 Jan 2027 | Hydra USD, animated GLBs, CPU path tracing, continuity checks and leaner hair |
 | [0.0.5](#005---2026-12-27) | 27 Dec 2026 | A C API for rendering and picking, camera clipping and cleaner reflections |
 | [0.0.4](#004---2026-12-25) | 25 Dec 2026 | Closer to Blender and Cycles: lamps, glass, metal |
 | [0.0.3](#003---2026-12-24) | 24 Dec 2026 | Scenes open faster and movement is cleaner |
@@ -16,6 +17,10 @@ These are early versions: you build them yourself. **0.1.0 will be the first one
 A yellow **Warning** means that something of yours can stop working, or look different, when you update.
 
 ## [Unreleased]
+
+## [0.0.6] - 2027-01-01
+
+Retina now renders USD stages through Hydra, opens animated GLB scenes, runs an opt-in native Blood CPU tracer, checks motion and video continuity offline and ships five portable agent skills. Hair uses less GPU memory, batch cuts skip unrelated neighbours and exact mode keeps last-bounce light energy.
 
 > [!WARNING]
 > **Before you update**
@@ -29,8 +34,8 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
 - [Check continuity](docs/continuity.md) in projected motion or video. The CLI and MCP flag jumps, flashes and framing issues without using the GPU. ([#64])
-- Render animated GLBs from the CLI or live session with imported lights, a named camera or automatic framing. Thanks to @jlmarting. ([#49])
-- Experimental native Blood path tracing with `--cpu`. Vulkan stays the default. Thanks to @maxffarrell. ([#21])
+- Render animated GLBs from the CLI or live session with imported lights, a named camera or automatic framing. Thanks to @jlmarting. ([#65], [#49])
+- Experimental native Blood path tracing with `--cpu`. Vulkan stays the default. Thanks to @maxffarrell. ([#66], [#21])
 - Five portable agent skills cover scene editing, continuity, rendering and engine workflows. Thanks to @maxffarrell. ([#71])
 
 ### Changed
@@ -39,7 +44,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - Hair meshes with matching strand lengths share triangle indices, using less GPU memory on cards that render hair as tubes. ([#60])
 - Animated hair tubes store skinning data once per point. For motion, neighbouring poses can keep just the vertex positions. ([#61])
 - With `motor.lote`, independent renders can skip frames from other shots at the edges of a batch. The Fair uses it for a single range. ([#62])
-- CI and the [security policy](SECURITY.md) now use blood-scanner 0.17.0. ([#63])
+- CI runs the Node continuity and Faro atlas suites, and the [security policy](SECURITY.md) uses blood-scanner 0.20.1. ([#63], [#69])
 - Mesh lights can produce less noise in `exacto` mode, especially on untextured diffuse surfaces. ([#53])
 
 ### Fixed
@@ -222,7 +227,8 @@ The first upload: a path tracer for animated films that runs on the graphics car
 
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/): until 0.1.0, any of them can break your scenes. The [longer notes](https://github.com/BenGFly/retina/blob/8aee76a/CHANGELOG.md) up to 0.0.4 have every measurement.
 
-[Unreleased]: https://github.com/BenGFly/retina/compare/v0.0.5...main
+[Unreleased]: https://github.com/BenGFly/retina/compare/v0.0.6...main
+[0.0.6]: https://github.com/BenGFly/retina/compare/v0.0.5...v0.0.6
 [0.0.5]: https://github.com/BenGFly/retina/compare/v0.0.4...v0.0.5
 [0.0.4]: https://github.com/BenGFly/retina/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/BenGFly/retina/compare/v0.0.2...v0.0.3
@@ -230,6 +236,9 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
 [#71]: https://github.com/BenGFly/retina/pull/71
+[#69]: https://github.com/BenGFly/retina/pull/69
+[#66]: https://github.com/BenGFly/retina/pull/66
+[#65]: https://github.com/BenGFly/retina/pull/65
 [#64]: https://github.com/BenGFly/retina/pull/64
 [#63]: https://github.com/BenGFly/retina/pull/63
 [#62]: https://github.com/BenGFly/retina/pull/62
