@@ -1,0 +1,106 @@
+// Pruebas del corto genérico GLB.
+namespace cortos.glb
+
+priv fn cerca(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 1.0e-4 }
+
+test "limites y encuadre ven una esfera centrada y dejan la cámara mirando al centro" {
+    let e = motor.Escena.nueva()
+    let malla = e.malla(motor.formas.esfera(8, 4))
+    let mat = e.material(motor.Material {})
+    let _ = e.objeto(malla, mat, math.Transform.IDENTITY)
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(motor.glb_tests.sin_nodos(), mut e)? }
+    let (centro, diag) = limites(mut g, mut e, true)?
+    assert cerca(centro.x, 0.0) && cerca(centro.y, 0.0) && cerca(centro.z, 0.0)
+    assert cerca(diag, 3.4641016)
+    encuadra(mut e, centro, diag)
+    assert cerca(e.camara.mira.x, 0.0) && cerca(e.camara.mira.y, 0.0) && cerca(e.camara.mira.z, 0.0)
+    let d = e.camara.ojo.sub(centro).length()
+    let esperado = diag * 0.5 / std.f32.sin(16.0 * 3.141592653589793 / 180.0) * 1.15
+    assert cerca(d, esperado) && cerca(e.camara.fov, 32.0)
+}
+
+test "el encuadre incluye la forma deformada al final y restituye la pose inicial" {
+    let e = motor.Escena.nueva()
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(motor.glb_tests.triangulo_animado(false), mut e)? }
+    assert !prepara(mut g, mut e, "")?
+    // El triángulo viaja de z=0 a 4 y su primer vértice añade 0,5 al final.
+    assert cerca(e.camara.mira.z, 2.25)
+    assert cerca(e.objetos[0].t.translation.z, 0.0) && cerca(e.objetos[0].pesos_formas[0], 0.0)
+    assert e.objetos.len() == 2 && !e.objetos[1].en_camara && !e.objetos[1].da_sombra && e.lamparas.len() == 0
+}
+
+test "el encuadre aplica los huesos antes de la transformación del objeto" {
+    let e = motor.Escena.nueva()
+    let m = motor.formas.esfera(8, 4)
+    m.huesos = Vec.filled(m.n_vertices(), 0u32)
+    m.pesos = Vec.filled(m.n_vertices(), 255u32)
+    let id = e.malla(move m)
+    let mat = e.material(motor.Material {})
+    let o = e.objeto(id, mat, math.Transform.from_translation(v3(2.0, 0.0, 0.0)))
+    e.objetos[o].huesos = [math.Transform.from_translation(v3(0.0, 5.0, 0.0))]
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(motor.glb_tests.sin_nodos(), mut e)? }
+    let (c, _) = limites(mut g, mut e, true)?
+    assert cerca(c.x, 2.0) && cerca(c.y, 5.0)
+}
+
+test "los tres tipos de lámpara GLB se cargan y acompañan a la cámara sin duplicarse" {
+    let e = motor.Escena.nueva()
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(motor.glb_tests.triangulo_animado(true), mut e)? }
+    assert prepara(mut g, mut e, "Objetivo")?
+    assert e.objetos.len() == 1 && e.lamparas.len() == 3
+    let l = e.lamparas[0]
+    assert l.tipo == .Foco && cerca(l.luz.y, 0.5) && cerca(l.alcance, 12.0)
+    assert cerca(l.borde, std.f32.cos(0.6)) && cerca(l.transicion, std.f32.cos(0.1) - std.f32.cos(0.6))
+    assert !l.suave && cerca(l.direccion.z, -1.0) && cerca(l.posicion.z, 0.0)
+    assert e.lamparas[1].tipo == .Sol && e.lamparas[2].tipo == .Punto
+    pose(0.5, mut g, mut e, "Objetivo", true)
+    assert e.lamparas.len() == 3 && cerca(e.lamparas[0].posicion.z, 2.0) && cerca(e.camara.ojo.z, 2.0)
+    pose(0.0, mut g, mut e, "Objetivo", true)
+    assert e.lamparas.len() == 3 && cerca(e.lamparas[0].posicion.z, 0.0)
+}
+
+test "una cámara pedida que no existe y una escena sin geometría fallan antes de añadir la esfera" {
+    let e = motor.Escena.nueva()
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(motor.glb_tests.sin_nodos(), mut e)? }
+    let sin_objetos = try prepara(mut g, mut e, "")
+    assert sin_objetos is .Err(_) && e.objetos.len() == 0
+    let m = e.malla(motor.formas.esfera(8, 4))
+    let mat = e.material(motor.Material {})
+    let o = e.objeto(m, mat, math.Transform.IDENTITY)
+    let sin_camara = try prepara(mut g, mut e, "inexistente")
+    assert sin_camara is .Err(_) && e.objetos.len() == 1
+    e.objetos[o].t = math.Transform.from_scale(math.Vec3.ZERO)
+    let degenerada = try prepara(mut g, mut e, "")
+    assert degenerada is .Err(_) && e.objetos.len() == 1
+}
+
+priv fn rechaza(args: [str], abierta: bool = false) -> bool {
+    let r = try opciones(args, abierta, 1.0)
+    r is .Err(_)
+}
+
+test "los argumentos del corto no se truncan, invierten ni sustituyen en silencio" {
+    let o = opciones(["a.glb"], false, 1.0)?
+    assert o.primero == 0 && o.ultimo == 23 && o.cada == 1 && o.ancho == 960
+    assert opciones(["a.glb"], false, 0.0)?.ultimo == 0
+    assert opciones(["64"], true, 0.0)?.ancho == 64
+    assert rechaza(["a", "b", "5", "3"]) && rechaza(["a", "b", "-1"]) && rechaza(["a", "b", "x"])
+    assert rechaza(["a", "b", "0", "4294967296"]) && rechaza(["a", "b", "0", "3", "0"])
+    assert rechaza(["a", "b", "0", "3", "4294967296"]) && rechaza(["a", "b", "0", "3", "1", "63"])
+    assert rechaza(["a", "b", "0", "3", "1", "960", "65"]) && rechaza(["a", "b", "0", "3", "1", "960", "2", "0"])
+    assert rechaza(["a", "b", "0", "3", "1", "960", "2", "2", "5"]) && rechaza(["1921"], true)
+    assert rechaza(["a", "b", "0", "4294967295", "1", "960", "2", "2", "1"])
+}
+
+// Reutiliza el archivo mínimo de glb_tests sin cambiar el lector del motor.
+namespace motor.glb_tests
+
+priv fn sin_nodos() -> Vec<u8> { glb("{}", []) }
+
+priv fn triangulo_animado(luces: bool) -> Vec<u8> {
+    if !luces { return archivo(JSON) }
+    let datos = "'extensions':{'KHR_lights_punctual':{'lights':[{'type':'spot','intensity':683,'color':[1,0.5,0],'range':12,'spot':{'innerConeAngle':0.1,'outerConeAngle':0.6}},{'type':'directional'},{'type':'point'}]}},'cameras':[{'name':'Objetivo','type':'perspective','perspective':{'yfov':0.6}}],'nodes':"
+    let extra = "'mesh':0,'camera':0,'extensions':{'KHR_lights_punctual':{'light':0}}},{'extensions':{'KHR_lights_punctual':{'light':1}}},{'extensions':{'KHR_lights_punctual':{'light':2}}"
+    let texto = std.text.replace(std.text.replace(JSON, "\"nodes\":", datos), "\"mesh\":0", extra)
+    archivo(std.text.replace(texto, "'", "\""))
+}

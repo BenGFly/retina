@@ -228,12 +228,27 @@ To keep LLVM and the Vulkan SDK out of the system, put them in `.tools/llvm` and
 
 [`herramientas/colab/prepara.sh`](herramientas/colab/prepara.sh) installs what is needed on a clean Ubuntu machine.
 
+### Render a GLB
+
+Build [the generic short](src/cortos/glb.blood) after compiling the shaders. This example writes frames 0, 6 and 12 to `salida/glb`.
+
+```powershell
+./c.ps1 cortos.glb.main
+./gpu.ps1 './salida/cortos.glb.exe benchmark/datos/shots/moving/scene.glb salida/glb 0 12 6 640 4 4 0 Camera'
+```
+
+The arguments are `file.glb [folder] [first] [last] [step] [width] [shutter steps] [samples per step] [neighbours] [camera]`. The range is inclusive. Defaults are the full animation at 24 fps (frame 0 for a still), step 1, width 960 (64–1920), 8 steps and 16 samples (1–64 each), and 0 neighbours (0–4). Frame 0 is `10000.png`.
+
+Retina uses the first perspective camera unless you name one. A missing named camera fails. With no camera it fits one view to up to 49 poses across the animation, including skin and shape keys. Fast motion between samples can still leave the frame. The studio sky and sun stay on. Imported punctual lights follow their nodes. Without them, an emissive sphere adds direct light and reflections while staying hidden from the camera.
+
+For a live session, set `GLB_FILE` and optionally `GLB_CAMARA` in the environment, then run `node herramientas/retina.mjs open glb`. Check the import warnings for skipped features.
+
 ## State
 
 This is days old, on top of a language that is itself pre-alpha. It makes finished shots, and it will break. **It cannot replace Cycles today.** What is missing, in the order we are working on it:
 
 - **Materials**: only part of Blender's Principled BSDF is covered. Node graphs have to be baked to textures or rewritten.
-- **Scenes**: they are written in code or brought in as GLB from code. A program that renders any GLB and a Blender add-on are being built.
+- **Scenes**: write them in Blood or [render a GLB](#render-a-glb). A Blender add-on is in development.
 - **Caustics** are optional, a bit soft, and flicker slightly.
 - **Motion blur** is continuous for the camera. Objects move in steps inside the shutter. Smoothing between those steps needs at least one neighbour frame. The fastest fur can still leave fine lines, and moving patterns in the same tiles can lose some detail.
 - **Shortcuts**: films use a few to save time (the light cache, a brightness limit, scales without fine relief on bounced light). `exacto: true` turns all of them off, and anything that renders Blender scenes will use it by default.

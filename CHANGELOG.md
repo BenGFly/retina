@@ -29,6 +29,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
 - [Check continuity](docs/continuity.md) in projected motion or video. The CLI and MCP flag jumps, flashes and framing issues without using the GPU. ([#64])
+- Render animated GLBs from the CLI or live session with imported lights, a named camera or automatic framing. Thanks to @jlmarting. ([#49])
 
 ### Changed
 
@@ -235,6 +236,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#52]: https://github.com/BenGFly/retina/pull/52
 [#51]: https://github.com/BenGFly/retina/pull/51
 [#50]: https://github.com/BenGFly/retina/pull/50
+[#49]: https://github.com/BenGFly/retina/pull/49
 [#48]: https://github.com/BenGFly/retina/pull/48
 [#47]: https://github.com/BenGFly/retina/pull/47
 [#46]: https://github.com/BenGFly/retina/pull/46
