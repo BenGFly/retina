@@ -150,6 +150,13 @@ test "una curva sin sus tangentes se descarta con el nombre del nodo" {
     assert cerca(e.objetos[0].pesos_formas[0], 0.5)
 }
 
+test "los canales que el lector descarta no alargan el corto" {
+    let texto = std.text.replace(JSON, "\"path\":\"", "\"path\":\"no-")
+    let e = motor.Escena.nueva()
+    let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.abre(archivo(texto), mut e)? }
+    assert g.avisos.len() == 3 && cerca(g.duracion(), 0.0)
+}
+
 test "a mitad de la animación todo está a medio camino" {
     let e = motor.Escena.nueva()
     let g = provide { std.tasks.PoolTasks } { motor.glb.Glb.lee(archivo(JSON), mut e, false)? }

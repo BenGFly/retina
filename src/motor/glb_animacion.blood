@@ -14,8 +14,10 @@ priv fn hermite(c: Canal, k: u64, j: u64, x: u64, f: f32, dt: f32) -> f32 {
 /// Duración en segundos de la animación más larga del GLB; 0 si no trae ninguna.
 pub fn Glb.duracion(g: Glb) -> f32 {
     let d: f32 = 0.0
-    for v in g.tiempos {
-        if v.len() > 0 && v[v.len() - 1] > d { d = v[v.len() - 1] }
+    // El lector tolerante puede haber leído los tiempos de un canal que luego descartó.
+    for c in g.canales {
+        let v = g.tiempos[c.tiempos]
+        d = std.num.max(d, v[v.len() - 1])
     }
     d
 }
