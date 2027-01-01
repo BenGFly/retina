@@ -128,11 +128,12 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
   // En exacto, la última muestra directa ha cedido parte de su peso al sorteo del material.
   // Se sigue esa dirección solo hasta el emisor, sin iluminar otra superficie.
   // También se reserva esa consulta al agotar los 40 pasos de seguridad.
-  for (uint paso_n = 0u; paso_n < 41u; paso_n++) {
-    if (paso_n == 40u && !conexion) break;
-    bool fin = conexion || (CON_HUMO && motas > T_.rebotes_humo);
+  uint limite = EXACTO ? 41u : 40u;
+  for (uint paso_n = 0u; paso_n < limite; paso_n++) {
+    if (EXACTO && paso_n == 40u && !conexion) break;
+    bool fin = (EXACTO && conexion) || (CON_HUMO && motas > T_.rebotes_humo);
     bool ultima = EXACTO && (reb >= T_.rebotes || paso_n == 39u);
-    if (conexion && !g_otra_fuente && T_.n_luces == 0u) break;
+    if (EXACTO && conexion && !g_otra_fuente && T_.n_luces == 0u) break;
     g_dim = 1024u * (paso_n + 1u);   // cada choque usa siempre las mismas dimensiones, haga lo que haga el camino en los demás
     float cobertura = 1.;
     rayQueryEXT q; uint flags = CON_ALFA || CON_CORNEA_MIXTA ? 0u : gl_RayFlagsOpaqueEXT;
@@ -380,7 +381,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     if (CON_GUIA) { g_escala = clamp(c.pd + c.ph + c.ps * smoothstep(.04, .25, c.a), 0., 1.); con_tabla = primera && g_escala > .1; g_guia = con_tabla ? Guia(g_tabla).cuanto * g_escala : 0.; g_luces = de_zona = luces1 && g_escala > .1; luces1 = luces1 && !de_zona; }
     // En una escena enteramente mate la última muestra de luz puede llevar
     // el peso completo. Las anteriores conservan MIS si hay fuentes poco probables.
-    solo_fuente = ESCENA_MATE ? g_todas || ultima : g_todas && c.eta == 1. && c.pd == 1. && c.bz == 0. && c.pt == 0. && c.ph == 0. && ps == 0.;
+    solo_fuente = ESCENA_MATE ? g_todas || ultima : EXACTO && g_todas && c.eta == 1. && c.pd == 1. && c.bz == 0. && c.pt == 0. && c.ph == 0. && ps == 0.;
     Fibra sin_fibra;
     vec3 dl = luz_directa(g.p, ng, B, wo, c, 0, ps, pt, sin_fibra, solo_fuente) * T; dl = recorta(dl, reb); L += dl; if (CON_GUIA) g_luces = false;
     caustica = 0u;
@@ -587,7 +588,7 @@ void main() {
     }
   }
   if (CON_FAROLES && !lente_movil) n_f = faroles_del_pixel((2. * (vec2(px) + .5) / vec2(T_.res) - 1.) * forma + T_.desvio, 2. * T_.tan_fov / float(T_.res.y), cuales, resto);
-  g_todas = cubre_mallas();
+  g_todas = EXACTO && cubre_mallas();
   g_otra_fuente = EXACTO && (g_todas || T_.n_luces == 0u) && busca_otra_fuente();
   for (uint j = 0u; j < cuantas; j++) {
     uint m = m0 + j;

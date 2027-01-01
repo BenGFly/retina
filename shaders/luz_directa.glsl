@@ -163,7 +163,8 @@ float area_mate(Luz l, vec3 p, vec3 n, float dob, vec2 u, inout vec2 bc) {
 // sin superficie, que reparte la luz según `entra` (hacia delante o hacia atrás). `sin_difuso` es la parte
 // del difuso que entra en el material y `entra`, la probabilidad de que el camino la siga: se cuenta en su propia rama.
 // El modo 3 (pelo) y el 4 (vidrio rugoso) también reciben luz desde detrás.
-vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra, Fibra h, bool solo_fuente) {
+vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra, Fibra h, bool unica) {
+  bool solo_fuente = EXACTO && unica;
   vec3 L = vec3(0.); vec3 o = wo * B;
   if (CON_LAMPARAS) for (uint i = 0u; i < T_.n_lamparas; ++i) {
     vec3 d; float t, pl;
