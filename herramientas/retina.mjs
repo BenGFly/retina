@@ -5,6 +5,8 @@
 //   node herramientas/retina.mjs mira material=vidrio
 //   node herramientas/retina.mjs imagen n=30 objeto=frasco sale=a.png calidad=boceto
 //   node herramientas/retina.mjs tira n=30 cuantos=5 objeto=frasco sale=t.png     cuánto tiembla
+//   node herramientas/retina.mjs continuidad pistas=movimiento.json     sin abrir escena
+//   node herramientas/retina.mjs continuity video=film.mp4 out=check.png
 //   node herramientas/retina.mjs cambia material.vidrio.rugosidad=0.1 camara.fov=20
 //   node herramientas/retina.mjs deshaz
 //   node herramientas/retina.mjs cierra
@@ -75,11 +77,25 @@ const abiertas = () => existsSync(sitio) ? readdirSync(sitio).filter(f => f.ends
 
 async function manda() {
   let [orden, ...resto] = process.argv.slice(2)
+  let json
+  if (orden?.startsWith('{')) {
+    try { json = JSON.parse(orden) }
+    catch { return acaba({ ok: false, error: 'JSON inválido / Invalid JSON' }) }
+  }
+  const nombre = json?.command ?? json?.orden ?? orden
+  if (nombre === 'continuity' || nombre === 'continuidad') {
+    const { ordenContinuidad } = await import('./continuidad.mjs')
+    const { command, orden: verbo, ...args } = json ?? {}
+    const r = await ordenContinuidad(nombre, args, resto, valor)
+    process.exitCode = r.ok ? 0 : 1
+    process.stdout.write(JSON.stringify(r) + '\n')
+    return
+  }
   if (es_ingles(orden)) { ingles = true; orden = orden_es(orden) }
-  if (!orden) acaba({ ok: false, error: 'falta la orden: abre, abiertas, lista, mira, cambia, deshaz, imagen, tira, guarda, recupera, cierra' })
+  if (!orden) acaba({ ok: false, error: 'falta la orden: abre, abiertas, lista, mira, cambia, deshaz, imagen, tira, continuidad, guarda, recupera, cierra' })
   if (orden === '_sirve') return sirve(resto)
   if (orden === 'abiertas') acaba({ ok: true, abiertas: abiertas().map(s => JSON.parse(readFileSync(ficha(s)))) })
-  let o = orden.startsWith('{') ? JSON.parse(orden) : { orden }, sesion, sueltos = []
+  let o = json ?? { orden }, sesion, sueltos = []
   for (const a of resto) {
     const i = a.indexOf('='); if (i < 0) { sueltos.push(a); continue }
     const camino = a.slice(0, i).split('.').map(t => ingles ? camino_es(t) : t), ultimo = camino.pop(); let en = o

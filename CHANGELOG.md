@@ -28,6 +28,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - [Faro](c_api/faro/README.md) shows how to render a walk in eight directions with the C API and play it offline from one PNG. ([#57])
 - `Camara.desvio_x` and `desvio_y` (`retina_set_lens_shift` in C) move the frame without turning the camera. Thanks to @alex-hughes-miris. ([#51])
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
+- [Check continuity](docs/continuity.md) in projected motion or a local video. The CLI and MCP show suspect frames without opening a GPU session. At a planned cut you can check how far a point moves and how its size changes. Track reports measure how close two points come to each other on screen or to the edge of the frame. Video reports flag changes in brightness that preserve detail across a possible cut.
 
 ### Changed
 

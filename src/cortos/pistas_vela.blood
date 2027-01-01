@@ -1,0 +1,26 @@
+// «Lumbre» a medios fotogramas, solo en CPU. Los cortes caen en 87, 138, 222 y 282.
+// ./c.ps1 cortos.pistas_vela.main
+// ./salida/cortos.pistas_vela.exe > salida/pistas.json
+// node herramientas/retina.mjs continuity tracks=salida/pistas.json 'cuts=[87,138,222,282]'
+namespace cortos.pistas_vela
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let e = motor.Escena.nueva()
+    let r = cortos.vela.monta(mut e)
+    // El mismo redondeo a filas pares que en cortos.vela.main.
+    let ancho: u32 = 1920
+    let a = motor.Ajustes { ancho, alto: (ancho.to_f32() / 2.39 / 2.0).to_u32() * 2, fps: 24.0 }
+    let ultimo = (cortos.vela.DURA * a.fps).to_u32() - 1
+    // Seguimos la flexión de la cera a la altura de un hueso y la parte más ancha de la llama.
+    let h = anim.HUESOS / 2
+    let y = cortos.vela.ALTO * h.to_f32() / (anim.HUESOS - 1).to_f32()
+    let sujetos: Vec<anim.Sujeto> = [
+        anim.Sujeto { nombre: "body", objeto: r.cuerpo, centro: math.Vec3.Y.scale(y), hueso: .Some(h), diametro: 2.0 * cortos.vela.RADIO }
+        anim.Sujeto { nombre: "flame", objeto: r.llama, centro: math.Vec3.Y.scale(0.23), diametro: 0.25 }
+    ]
+    let datos = anim.pistas(mut e, a, sujetos, 0, ultimo, { t, mut x => cortos.vela.pose(t, r, mut x) }, true) catch {
+        anim.ErrorPistas { que } => { std.sys.Stdio.eprintln(que); return 1 }
+    }
+    std.sys.Stdio.write_out(datos)?
+    0
+}

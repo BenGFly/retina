@@ -30,9 +30,17 @@ What you can change: `material` (color, roughness, metal, glass, ior, coat, tran
 
 `set` changes live on top of the animation and are lost when the scene closes. To keep one, write it in the film's `.blood` file.
 
+## Check a cut before spending GPU time
+
+Run `node herramientas/retina.mjs continuity tracks=poses.json` on projected positions from [a Blood scene](src/cortos/pistas_vela.blood). For an existing edit, run `node herramientas/retina.mjs continuity video=film.mp4 frame=120 count=48 out=review.png` with FFmpeg on PATH. Neither command opens a scene.
+
+Read `total`, `omitted` and `findings`. Even a successful run can find jumps. A `lighting` hint on `possible_cut` means the brightness changed while detail stayed aligned. Check both lighting and editing. Inspect the indicated frames at normal speed and declare planned cuts and holds. Use `before=` to check the revision. For two videos add `'align=[[198,232]]' out=impact.png` to see five frames around the earlier and current impacts. To measure how long a tracked landing point stays in frame before impact, try `'cues=[["floor",null,70,12]]'` and inspect `leads`. To keep a tracked wingtip in frame, use `'margins=[["wingtip",0]]'` and inspect `motion[].minMargin`. For two outlines at risk of touching on screen, follow a point on each and try `'gaps=[["tip","rim",15]]'`. Check `gaps` for the closest approach.
+
+To match a point at a planned cut, try `'cuts=[24]' 'matches=[["eye",24,40]]'`. Check `dx`, `dy` and `scaleChange` between frames 23 and 24. With tracks, add `sheetVideo=clip.mp4 sheetStart=120 out=review.png` to see the flagged frames when the clip starts at frame 120 of the film. [Input formats, thresholds and limits](docs/continuity.md).
+
 ## MCP
 
-[`herramientas/mcp.mjs`](herramientas/mcp.mjs) offers the same commands as MCP tools and returns the rendered picture inside the answer. No dependencies:
+[`herramientas/mcp.mjs`](herramientas/mcp.mjs) offers the same commands as MCP tools and can return the picture inside the answer. The offline video check needs FFmpeg and ffprobe.
 
 ```json
 { "mcpServers": { "retina": { "command": "node", "args": ["/path/to/retina/herramientas/mcp.mjs"] } } }

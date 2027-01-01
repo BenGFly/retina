@@ -130,6 +130,7 @@ node herramientas/retina.mjs render frame=128 object=caterpillar out=a.png
 - **Re-render one object.** The rest of the frame is kept, and the answer says so when something outside may be out of date.
 - **Answers are data.** One line of JSON: how much the picture changed, where, and how long it took. An agent knows whether its edit did anything before opening the image.
 - **Flicker is a number.** A model that looks at stills cannot see a video shimmer. `strip` measures it, points to the worst regions and compares with the last try.
+- **Check a cut before rendering.** [`continuity`](docs/continuity.md) follows projected points from a Blood scene on the CPU. With FFmpeg it can also flag unexpected cuts and holds in a finished video and return the frames around them.
 - **Mistakes are cheap.** A wrong field changes nothing and the error lists the valid ones. `undo` goes back.
 - **Films are code.** Models, materials, animation and cuts live in one Blood file, with no binary project. Agents can write it, people can review the diff, and it recompiles in about two seconds.
 - **Several agents, one GPU.** Jobs take turns, so nobody spoils anybody's timings.
