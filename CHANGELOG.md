@@ -30,6 +30,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 - An experimental [Hydra delegate](hydra/README.md) renders USD stages with Retina through the C API. Thanks to @alex-hughes-miris. ([#59])
 - [Check continuity](docs/continuity.md) in projected motion or video. The CLI and MCP flag jumps, flashes and framing issues without using the GPU. ([#64])
 - Render animated GLBs from the CLI or live session with imported lights, a named camera or automatic framing. Thanks to @jlmarting. ([#49])
+- Experimental native Blood path tracing with `--cpu`. Vulkan stays the default. Thanks to @maxffarrell. ([#21])
 
 ### Changed
 
@@ -262,6 +263,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [#24]: https://github.com/BenGFly/retina/pull/24
 [#23]: https://github.com/BenGFly/retina/pull/23
 [#22]: https://github.com/BenGFly/retina/pull/22
+[#21]: https://github.com/BenGFly/retina/pull/21
 [#20]: https://github.com/BenGFly/retina/pull/20
 [#18]: https://github.com/BenGFly/retina/pull/18
 [#17]: https://github.com/BenGFly/retina/pull/17

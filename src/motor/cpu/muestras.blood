@@ -1,0 +1,85 @@
+// Primeras dimensiones de azar.glsl: píxel y lente. Barajado de Owen sobre
+// los pares Sobol. Las decisiones variables del camino usan el generador PCG.
+namespace motor.cpu
+
+priv fn invierte(x: u32) -> u32 {
+    let a = ((x & 0x55555555) << 1) | ((x >> 1) & 0x55555555)
+    let b = ((a & 0x33333333) << 2) | ((a >> 2) & 0x33333333)
+    let c = ((b & 0x0f0f0f0f) << 4) | ((b >> 4) & 0x0f0f0f0f)
+    let d = ((c & 0x00ff00ff) << 8) | ((c >> 8) & 0x00ff00ff)
+    (d << 16) | (d >> 16)
+}
+
+@overflow(wrap)
+priv fn owen(x: u32, s: u32) -> u32 {
+    let v = invierte(x)
+    v = (v ^ (v * 0x3d20adea)) + s
+    v *= (s >> 16) | 1
+    v = v ^ (v * 0x05526c56)
+    invierte(v ^ (v * 0x53a22864))
+}
+
+priv fn alterna(x: u32) -> u32 {
+    let a = (x | (x << 8)) & 0x00ff00ff
+    let b = (a | (a << 4)) & 0x0f0f0f0f
+    let c = (b | (b << 2)) & 0x33333333
+    (c | (c << 1)) & 0x55555555
+}
+
+priv fn bits_muestra(x: u64) -> u32 {
+    let y = std.num.max(x, 2u64) - 1
+    let n = 0u32
+    while y > 0 { y = y >> 1; n += 1 }
+    n
+}
+
+// La primera vuelta de cada instante ocupa un tramo consecutivo. Las
+// muestras adaptativas van detrás sin cambiar los índices de la base.
+fn indice_trozo(trozo: u64, pasos: u64, n: u64, limite: u64, m: u64) -> u64 {
+    if m < n { return trozo*n+m }
+    pasos*n+trozo*n*(limite-1)+(m-n)
+}
+
+fn siembra(a: motor.Ajustes, x: u32, y: u32, total: u64) -> (u32, u32) {
+    let b = bits_muestra(total)
+    if b + 2*bits_muestra(std.num.max(a.ancho, a.alto).to_u64()) <= 32 {
+        return ((alterna(x) | (alterna(y) << 1)) << b, mezcla_grano(a.semilla, 0x5bd1e995))
+    }
+    (0, mezcla_grano(mezcla_grano(x, y), a.semilla))
+}
+
+fn par_sobol(i: u32, semilla: u32, dimension: u32) -> math.Vec2 {
+    let s = mezcla_grano(semilla, dimension)
+    let v = owen(i, s)
+    let x = invierte(v)
+    v = v ^ (v >> 16)
+    v = v ^ ((v & 0xff00ff00) >> 8)
+    v = v ^ ((v & 0xf0f0f0f0) >> 4)
+    v = v ^ ((v & 0xcccccccc) >> 2)
+    v = v ^ ((v & 0xaaaaaaaa) >> 1)
+    math.Vec2.new(unidad_cielo(owen(x, mezcla_grano(s, 1))), unidad_cielo(owen(invierte(v), mezcla_grano(s, 2))))
+}
+
+test "CPU: cada eje de Sobol cubre los 16 estratos una vez" {
+    let x = 0u32
+    let y = 0u32
+    for i in 0..16u32 {
+        let p = par_sobol(i, 42, 0)
+        x = x | (1u32 << (p.x*16.0).to_u32())
+        y = y | (1u32 << (p.y*16.0).to_u32())
+    }
+    assert x == 65535 && y == 65535
+}
+
+test "CPU: los instantes y las muestras adicionales ocupan intervalos disjuntos de Sobol" {
+    let usados = Vec.filled(60, false)
+    for k in 0..5u64 {
+        for j in 0..12u64 {
+            let i = indice_trozo(k, 5, 3, 4, j)
+            assert i < 60 && !usados[i]
+            usados[i] = true
+            if j < 3 { assert i == k*3+j }
+        }
+    }
+    for visto in usados { assert visto }
+}

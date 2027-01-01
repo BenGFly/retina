@@ -1,0 +1,268 @@
+// Cáusticas de cristal macizo. Se lanza desde la primera cara visible
+// para la fuente y se acumula en celdas de igual área sobre el receptor.
+namespace motor.cpu
+
+struct MapaFotones {
+    sol: bool = false
+    lado: f32 = 0.0
+    cabezas: Vec<u64> = []
+    datos: Vec<Foton> = []
+}
+
+@derive(Copy)
+struct Foton {
+    cara: u64
+    celda: u32
+    hacia: math.Vec3
+    energia: math.Vec3
+    profundidad: u64
+    anterior: u64
+}
+
+fn vidrio_foton(m: motor.Material) -> bool {
+    m.cristal >= 1.0 && !m.transparente()
+}
+
+priv fn celda_foton(t: Triangulo, p: math.Vec3, lado: f32) -> (u32, f32) {
+    let area = t.u.cross(t.v).length() * 0.5
+    if area <= 0.0 { return (0, 0.0) }
+    let n = std.f32.floor(std.num.clamp(0.5 + std.f32.sqrt(area) / lado, 1.0, 32767.0))
+    let q = p.sub(t.a)
+    let u = std.num.clamp(q.cross(t.v).dot(t.normal) * n / (2.0 * area), 0.0, n)
+    let v = std.num.clamp(t.u.cross(q).dot(t.normal) * n / (2.0 * area), 0.0, n)
+    let x = std.num.min(std.f32.floor(u), n - 1.0)
+    let y = std.num.min(std.f32.floor(v), n - 1.0 - x)
+    let diagonal = if u - x + v - y > 1.0 && x + y + 1.0 < n { 1u32 << 30 } else { 0u32 }
+    (x.to_u32() | (y.to_u32() << 15) | diagonal, area / (n * n))
+}
+
+priv fn lista_foton(mapa: MapaFotones, cara: u64, celda: u32) -> u64 {
+    mezcla_cielo(cara.to_u32() ^ mezcla_cielo(celda)).to_u64() % mapa.cabezas.len()
+}
+
+fn recoge_fotones(b: Arbol, h: Choque, p: math.Vec3, g: math.Vec3, n: math.Vec3, faltan: u64) -> math.Vec3 {
+    recoge_celda(b, h, p, g, n, faltan, .None, n)
+}
+
+fn recoge_capas(b: Arbol, h: Choque, p: math.Vec3, g: math.Vec3, n: math.Vec3, faltan: u64,
+    c: CapasCPU, wo: math.Vec3) -> math.Vec3 {
+    recoge_celda(b, h, p, g, n, faltan, .Some(c), wo)
+}
+
+// En la salida de la piel ya se pagó el color en el paseo. En un receptor
+// común se evalúa la mezcla de capas en la dirección de cada fotón.
+priv fn recoge_celda(b: Arbol, h: Choque, p: math.Vec3, g: math.Vec3, n: math.Vec3, faltan: u64,
+    capas: Option<CapasCPU>, wo: math.Vec3) -> math.Vec3 {
+    let mapa = b.fotones
+    if !mapa.sol || mapa.datos.len() == 0 || faltan == 0 { return math.Vec3.ZERO }
+    let (celda, _) = celda_foton(b.caras[h.cara], p, mapa.lado)
+    let i = mapa.cabezas[lista_foton(mapa, h.cara, celda)]
+    let x = 0u64
+    let y = 0u64
+    let z = 0u64
+    while i > 0 {
+        let f = mapa.datos[i - 1]
+        i = f.anterior
+        if f.cara != h.cara || f.celda != celda || f.profundidad + 1 > faltan + 8 { continue }
+        let cs = g.dot(f.hacia)
+        if cs <= 0.0 { continue }
+        let brdf = if capas is .Some(c) {
+            let (color, _) = evalua_capas(c, n, wo, f.hacia)
+            color
+        } else { math.Vec3.splat(std.num.max(0.0, n.dot(f.hacia)) / 3.14159265) }
+        let valor = f.energia.mul(brdf).scale(1.0 / cs)
+        if !valor.is_finite() { continue }
+        // Igual que fotones.glsl, cuantizar antes de sumar.
+        x = x.wrapping_add(fijo_foton(valor.x))
+        y = y.wrapping_add(fijo_foton(valor.y))
+        z = z.wrapping_add(fijo_foton(valor.z))
+    }
+    math.Vec3.new(x.to_f32(), y.to_f32(), z.to_f32()).scale(1.0 / 1048576.0)
+}
+
+priv fn fijo_foton(x: f32) -> u64 {
+    (std.num.clamp(x, 0.0, 1.0e13) * 1048576.0 + 0.5).to_u64()
+}
+
+priv fn destino_foton(caras: Vec<Emisor>, u: f32) -> u64 {
+    let i = 0u64
+    let j = caras.len() - 1
+    let objetivo = caras[j].acumulada * u
+    while i < j {
+        let m = (i + j) / 2
+        if objetivo < caras[m].acumulada { j = m } else { i = m + 1 }
+    }
+    caras[i].cara
+}
+
+fn punto_foton(t: Triangulo, uv: math.Vec2) -> math.Vec3 {
+    let x = uv.x
+    let y = uv.y
+    if x + y > 1.0 { x = 1.0 - x; y = 1.0 - y }
+    t.a.add(t.u.scale(x)).add(t.v.scale(y))
+}
+
+priv fn prob_sol(b: Arbol, e: motor.Escena) -> f32 {
+    if motor.luminancia(e.cielo.luz_sol) <= 0.0 { return 0.0 }
+    if e.lamparas.len() > 0 || b.area > 0.0 { 0.8 } else { 1.0 }
+}
+
+priv fn fuente_foton(b: Arbol, e: motor.Escena, p: math.Vec3, i: u32, sem: u32, mut s: u32) -> (math.Vec3, f32, math.Vec3) {
+    let focos = e.lamparas.len() > 0
+    let luces = b.area > 0.0
+    let ps = prob_sol(b,e)
+    let u = par_sobol(i, sem, 12).x
+    if u < ps {
+        let radio = std.num.min(e.cielo.radio_sol * e.cielo.sol_en_cristal, 90.0)
+        let eje = e.cielo.sol.normalize_or_zero()
+        let par = par_sobol(i, sem, 13)
+        let t = par.x * (1.0 - std.f32.cos(radio * 0.017453292))
+        let r = std.f32.sqrt(std.num.max(0.0, t * (2.0 - t)))
+        let a = 6.283185307 * par.y
+        let x = motor.lado_camara(eje)
+        let d = eje.scale(1.0 - t).add(x.scale(r * std.f32.cos(a))).add(eje.cross(x).scale(r * std.f32.sin(a)))
+        return (d, LEJOS, e.cielo.luz_sol.scale(1.0 / ps))
+    }
+    let pl = (1.0 - ps) / (if focos && luces { 2.0f32 } else { 1.0f32 })
+    let k = par_sobol(i, sem, 13).x
+    if focos && (!luces || u < ps + pl) {
+        let j = std.num.min((k * e.lamparas.len().to_f32()).to_u64(), e.lamparas.len()-1)
+        let (d, t, luz) = muestra_lampara(e.lamparas[j], p, mut s)
+        return (d, t, luz.scale(e.lamparas.len().to_f32() / pl))
+    }
+    let cara = destino_foton(b.emisores, k)
+    let t = b.caras[cara]
+    let q = punto_foton(t, par_sobol(i, sem, 14))
+    let v = q.sub(p)
+    let d = v.normalize_or_zero()
+    let (_, uv) = superficie(b, Choque { cara, t: v.length() }, q)
+    let m = patrones(b, t, q, evalua(e, e.materiales[t.material], uv, q))
+    let factor = b.area / pl * cobertura(m) * t.normal.dot(d).abs() / std.num.max(1.0e-20, v.length_sq())
+    (d, v.length(), m.emision.scale(factor))
+}
+
+priv fn paso_foton(b: Arbol, e: motor.Escena, r: Rayo, fin: f32, mut s: u32) -> Choque {
+    let tramo = r
+    let recorrido = 0.0f32
+    for _ in 0..64 {
+        let h = busca(b, tramo, fin - recorrido)
+        if h.cara >= b.caras.len() { break }
+        let t = b.caras[h.cara]
+        let m = e.materiales[t.material]
+        let p = tramo.o.add(tramo.d.scale(h.t))
+        if m.usa_alfa() {
+            let (_, uv) = superficie(b, h, p)
+            if azar(mut s) >= cobertura(evalua(e, m, uv, p)) {
+                recorrido += h.t + EPS
+                if recorrido >= fin { break }
+                tramo.o = p.add(r.d.scale(EPS))
+                continue
+            }
+        }
+        return Choque { cara: h.cara, t: h.t + recorrido }
+    }
+    Choque { cara: b.caras.len(), t: fin }
+}
+
+priv fn sigue_foton(mut mapa: MapaFotones, b: Arbol, e: motor.Escena, a: motor.Ajustes,
+    cara: u64, origen: math.Vec3, peso: f32, i: u32, sem: u32, mut s: u32) {
+    let (wi, fin, luz) = fuente_foton(b, e, origen, i, sem, mut s)
+    if fin <= 3.0 * EPS || motor.luminancia(luz) <= 0.0 { return }
+    let dim = if fin == LEJOS && par_sobol(i,sem,12).x < prob_sol(b,e) { 14u32 } else { 15u32 }
+    let hacia = Rayo { o: origen.add(wi.scale(EPS)), d: wi, uso: .Rebote }
+    if paso_foton(b, e, hacia, fin - 3.0 * EPS, mut s).cara < b.caras.len() { return }
+    let flujo = luz.scale(peso * b.caras[cara].normal.dot(wi).abs() * cruza_humo(e, hacia, fin, mut s))
+    let r = Rayo { o: origen, d: wi.neg(), uso: .Rebote }
+    let h = Choque { cara, t: 0.0 }
+    for reb in 0..std.num.min(40u64, a.rebotes.to_u64() + 8) {
+        if reb > 0 {
+            h = paso_foton(b, e, r, LEJOS, mut s)
+            if h.cara >= b.caras.len() { return }
+            flujo = flujo.scale(cruza_humo(e, r, h.t, mut s))
+        }
+        let p = r.o.add(r.d.scale(h.t))
+        let t = b.caras[h.cara]
+        let base = e.materiales[t.material]
+        if base.pelo is .Some(_) { return }
+        if !vidrio_foton(base) || e.mallas[e.objetos[t.objeto].malla].mats.len() > 0 {
+            let (celda, area) = celda_foton(t, p, mapa.lado)
+            if area <= 0.0 || !flujo.is_finite() || motor.luminancia(flujo) <= 0.0 { return }
+            let j = lista_foton(mapa, h.cara, celda)
+            mapa.datos.push(Foton { cara: h.cara, celda, energia: flujo.scale(1.0 / area),
+                hacia: r.d.neg(), profundidad: reb, anterior: mapa.cabezas[j] })
+            mapa.cabezas[j] = mapa.datos.len()
+            return
+        }
+        let (suave, uv) = superficie(b, h, p)
+        let dist = p.distance(e.camara.ojo)
+        let huella = huella_cpu(b, t, r.d, dist, e.camara.fov, a.alto)
+        let pixel = dist*2.0*std.f32.tan(e.camara.fov*0.008726646)/a.alto.to_f32()
+        let (m, _) = superficie_cpu(b, e, t, p, uv, r.d, huella, pixel, true, mut suave)
+        let entra = t.normal.dot(r.d) < 0.0
+        let g = if entra { t.normal } else { t.normal.neg() }
+        let n = normal_nivel(b, e, t, m, uv, suave, huella)
+        if !entra { n = n.neg() }
+        if n.dot(r.d) >= -0.01 { n = n.sub(r.d.scale(0.02 + n.dot(r.d))).normalize_or_zero() }
+        let ci = -n.dot(r.d)
+        let alfa = m.rugosidad * m.rugosidad
+        let f = n
+        if alfa > 0.001 {
+            f = microcara_par(n, r.d.neg(), alfa, par_sobol(i, sem, dim))
+            dim += 1
+        }
+        let ior = std.num.max(m.ior, 1.0)
+        let eta = if entra { 1.0 / ior } else { ior }
+        let c = std.num.clamp(-f.dot(r.d), 0.0, 1.0)
+        let k = 1.0 - eta * eta * (1.0 - c * c)
+        let entrada = r.d.dot(g).abs()
+        let rebota = k <= 0.0 || par_sobol(i, sem, dim).x < fresnel_cpu(c, 1.0 / eta)
+        dim += 1
+        if rebota {
+            r.d = r.d.add(f.scale(2.0 * c)).normalize_or_zero()
+            if r.d.dot(g) <= 0.0 { return }
+            r.o = p.add(g.scale(EPS))
+        } else {
+            r.d = r.d.scale(eta).add(f.scale(eta * c - std.f32.sqrt(k))).normalize_or_zero()
+            if r.d.dot(g) >= 0.0 { return }
+            r.o = p.sub(g.scale(EPS))
+            if !entra { flujo = flujo.mul(m.base) }
+            flujo = flujo.scale(eta * eta)
+        }
+        if alfa > 0.001 {
+            let cs = if rebota { r.d.dot(n) } else { -r.d.dot(n) }
+            if cs <= 0.0 { return }
+            let denom = entrada * cs * (1.0 + lam_cpu(cs, alfa))
+            flujo = flujo.scale(ci * (1.0 + lam_cpu(ci, alfa)) * r.d.dot(g).abs() / std.num.max(1.0e-12, denom))
+        } else {
+            flujo = flujo.scale(c * r.d.dot(g).abs() / std.num.max(1.0e-12, entrada * r.d.dot(f).abs()))
+        }
+    }
+}
+
+fn lanza_fotones(b: Arbol, e: motor.Escena, a: motor.Ajustes) -> MapaFotones {
+    lanza_fotones_en(b, e, a, a.semilla, 0)
+}
+
+fn lanza_fotones_en(b: Arbol, e: motor.Escena, a: motor.Ajustes, semilla: u32, trozo: u32) -> MapaFotones {
+    let mapa = MapaFotones {}
+    if a.exacto || a.causticas == 0 || a.rebotes == 0 || a.alto == 0 { return mapa }
+    if motor.luminancia(e.cielo.luz_sol) <= 0.0 && e.lamparas.len() == 0 && b.area <= 0.0 { return mapa }
+    let c = e.camara
+    let foco = if c.foco > 0.0 { c.foco } else { c.ojo.distance(c.mira) }
+    let destinos = destinos_cpu(b, e, foco)
+    if destinos.cristales.len() == 0 { return mapa }
+    let lado = 4.8 * std.f32.tan(c.fov * 0.008726646) * foco / a.alto.to_f32()
+    let total = a.causticas.to_f32() * a.trozos.to_f32()
+    let cambio = 0.7 + 0.6 * valor_cielo(0xacd923fb, trozo)
+    mapa.lado = std.num.max(1.0e-8, cambio * std.num.clamp(3.0 * c.lente, lado, 16.0 * lado) / std.f32.sqrt(std.f32.sqrt(std.num.max(1.0, total / 1572864.0))))
+    mapa.cabezas = Vec.filled(std.num.min(a.causticas.to_u64(), 524288u64), 0u64)
+    let sem = mezcla_grano(semilla ^ 0xc24639ab, trozo)
+    for i in 0..a.causticas {
+        let s = mezcla_grano(sem, i)
+        let (cara, p, peso) = elige_cristal(b, destinos, i, sem, mut s)
+        if peso <= 0.0 { continue }
+        sigue_foton(mut mapa, b, e, a, cara, p, peso / a.causticas.to_f32(), i, sem, mut s)
+    }
+    mapa.sol = mapa.datos.len() > 0
+    mapa
+}

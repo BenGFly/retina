@@ -1,0 +1,312 @@
+// guia.glsl, guia.comp y ruleta.comp. Las tablas de un instante son de
+// solo lectura. Se reúnen las notas en orden de píxel, nunca de hilo.
+namespace motor.cpu
+
+struct Escuela {
+    activa: bool = false
+    ruleta: bool = false
+    minimo: f32 = 0.0
+    k: u32 = 0
+    ancho: u64 = 0
+    alto: u64 = 0
+    // Por zona de 16×16: 256 masas, cinco costes de mezcla y 128 tramos de luz.
+    masa: Vec<f32> = []
+    luces: Vec<f32> = []
+    tabla: Vec<f32> = []
+    parte: Vec<f32> = []
+    // Por zona de 8×8: varianza, segundo momento, coste y fuerza.
+    costes: Vec<math.Vec4> = []
+    empeno: Vec<f32> = []
+    anterior: Vec<f32> = []
+    media: Vec<f32> = []
+}
+
+// Se mide una muestra por píxel para acotar la memoria al subir las muestras.
+@derive(Copy)
+struct Nota {
+    valida: bool = false
+    zona: u64 = 0
+    celda: u64 = 0
+    tramo: u64 = 0
+    emision: f32 = 0.0
+    antes: f32 = -1.0
+    color: f32 = 0.0
+    material: f32 = 0.0
+    tabla: f32 = 0.0
+    densidad: f32 = 0.0
+    paso: u64 = 0
+    fuerza: f32 = -1.0
+    prob: f32 = 1.0
+    alza: f32 = 1.0
+    minimo: f32 = 0.0
+    empeno: f32 = 1.0
+    directa: f32 = 0.0
+}
+
+fn aprende(a: motor.Ajustes) -> Escuela {
+    if a.exacto || a.trozos < 4 || (!a.guia && !a.ruleta) { return Escuela {} }
+    let w = a.ancho.to_u64()
+    let h = a.alto.to_u64()
+    // Con pocas muestras, cortar los primeros rebotes deja muchos
+    // píxeles sin luz indirecta. Reducir gradualmente la protección.
+    let total = a.trozos.to_f32()*a.muestras.to_f32()
+    let minimo = std.num.min(1.0, 8.0/total)
+    let e = Escuela { activa: true, minimo, ruleta: a.ruleta, ancho: w, alto: h, media: Vec.filled(w*h, 0.0f32) }
+    if a.guia {
+        let n = ((w+15)/16)*((h+15)/16)
+        e.masa = Vec.filled(n*389, 0.0f32)
+        e.luces = Vec.filled(n*129, 0.0f32)
+        e.tabla = Vec.filled(n*257, 0.0f32)
+        e.parte = Vec.filled(n, 0.0f32)
+    }
+    if a.ruleta {
+        let n = ((w+7)/8)*((h+7)/8)
+        e.costes = Vec.filled(n, math.Vec4.ZERO)
+        e.empeno = Vec.filled(n, 1.0f32)
+        e.anterior = Vec.filled(w*h, 0.0f32)
+    }
+    e
+}
+
+priv fn zona_eje(i: u64, lado: u64, tam: u64, mut s: u32) -> u64 {
+    let x = i + (azar(mut s)*lado.to_f32()).to_u64()
+    (std.num.clamp(x, lado/2, tam-1+lado/2)-lado/2)/lado
+}
+
+fn inicia_nota(e: Escuela, x: u64, y: u64, mut s: u32) -> Nota {
+    let n = Nota { valida: true, minimo: e.minimo }
+    if e.ruleta && e.k > 1 {
+        let i = zona_eje(x, 8, e.ancho, mut s)
+        let j = zona_eje(y, 8, e.alto, mut s)
+        n.empeno = e.empeno[j*((e.ancho+7)/8)+i]
+    }
+    if e.parte.len() > 0 {
+        let i = zona_eje(x, 16, e.ancho, mut s)
+        let j = zona_eje(y, 16, e.alto, mut s)
+        n.zona = j*((e.ancho+15)/16)+i
+    }
+    n
+}
+
+fn continua(mut peso: math.Vec3, luz: math.Vec3, paso: u64, mut nota: Nota, mut s: u32) -> bool {
+    let m = std.num.max(peso.x, std.num.max(peso.y, peso.z))
+    // En tomas breves no hay margen para perder el camino que cruza
+    // dos caras de un vidrio antes de encontrar una superficie mate.
+    let p = if nota.minimo == 1.0 && paso <= 5 { 1.0f32 } else if paso > 2 { std.num.clamp(std.num.min(nota.empeno, 1.0)*m, 0.95*nota.minimo, 0.95) }
+        else { std.num.clamp(nota.empeno*m, std.num.max(nota.minimo, 0.1), 1.0) }
+    nota.paso = paso
+    if nota.fuerza < 0.0 {
+        nota.fuerza = m
+        nota.prob = p
+        nota.directa = motor.luminancia(luz)
+    }
+    if p >= 1.0 { return true }
+    if azar(mut s) >= p { return false }
+    peso = peso.scale(1.0/p)
+    nota.alza /= p
+    true
+}
+
+// Proyección de Clarberg de igual área. Cada celda ocupa 4π/256 estereorradianes.
+fn casilla_cpu(d: math.Vec3) -> u64 {
+    let x = d.x.abs()
+    let y = d.y.abs()
+    let r = std.f32.sqrt(std.num.max(1.0-d.z.abs(), 0.0))
+    let f = if x+y == 0.0 { 0.0f32 } else { std.f32.atan2(y, x)*0.6366197724 }
+    let u = if d.z < 0.0 { 1.0-f*r } else { r-f*r }
+    let v = if d.z < 0.0 { 1.0-r+f*r } else { f*r }
+    let i = std.num.clamp(if d.x < 0.0 { 8.0-8.0*u } else { 8.0+8.0*u }, 0.0, 15.999999)
+    let j = std.num.clamp(if d.y < 0.0 { 8.0-8.0*v } else { 8.0+8.0*v }, 0.0, 15.999999)
+    j.to_u64()*16 + i.to_u64()
+}
+
+fn direccion_cpu(c: u64, u: f32, v: f32) -> math.Vec3 {
+    let x = ((c%16).to_f32()+u)*0.125-1.0
+    let y = ((c/16).to_f32()+v)*0.125-1.0
+    let h = 1.0-x.abs()-y.abs()
+    let r = 1.0-h.abs()
+    let f = (if r <= 0.0 { 1.0f32 } else { (y.abs()-x.abs())/r+1.0 })*0.7853981634
+    let k = r*std.f32.sqrt(std.num.max(0.0, 2.0-r*r))
+    math.Vec3.new(std.f32.cos(f)*(if x < 0.0 { -k } else { k }),
+        std.f32.sin(f)*(if y < 0.0 { -k } else { k }), if h < 0.0 { r*r-1.0 } else { 1.0-r*r })
+}
+
+fn pdf_tabla(e: Escuela, zona: u64, c: u64) -> f32 {
+    let i = zona*257+c
+    (e.tabla[i+1]-e.tabla[i])*20.37183272
+}
+
+fn sortea_cpu(e: Escuela, zona: u64, mut s: u32) -> math.Vec3 {
+    let u = azar(mut s)
+    let a = zona*257
+    let b = a+256
+    while b > a+1 {
+        let m = (a+b)/2
+        if e.tabla[m] <= u { a = m } else { b = m }
+    }
+    let resto = std.num.clamp((u-e.tabla[a])/(e.tabla[b]-e.tabla[a]), 0.0, 0.99999994)
+    direccion_cpu(a-zona*257, resto, azar(mut s))
+}
+
+fn rebote_guiado(e: Escuela, mut nota: Nota, n: math.Vec3, luz: math.Vec3, mut peso: math.Vec3, mut s: u32) -> (math.Vec3, f32) {
+    let aprende_aqui = e.parte.len() > 0 && nota.antes < 0.0
+    let t = if aprende_aqui { e.parte[nota.zona] } else { 0.0f32 }
+    let selector = mezcla_grano(s, 0xadab1234)
+    let d = if t > 0.0 && azar(mut selector) < t { sortea_cpu(e, nota.zona, mut s) } else { difusa(n, mut s) }
+    let coseno = std.num.max(0.0, d.dot(n))/3.14159265
+    if !aprende_aqui { return (d, coseno) }
+    nota.antes = motor.luminancia(luz)
+    nota.celda = casilla_cpu(d)
+    nota.material = coseno
+    nota.tabla = pdf_tabla(e, nota.zona, nota.celda)
+    nota.densidad = coseno*(1.0-t)+t*nota.tabla
+    if t > 0.0 {
+        peso = peso.scale(if nota.densidad > 0.0 { coseno/nota.densidad } else { 0.0f32 })
+    }
+    (d, nota.densidad)
+}
+
+// El segundo estimador del cielo usa la misma densidad mixta que el rebote.
+fn muestra_guiada(b: Arbol, e: motor.Escena, o: math.Vec3, n: math.Vec3, escuela: Escuela, nota: Nota, mut s: u32) -> math.Vec3 {
+    if b.tabla.len() == 0 { return math.Vec3.ZERO }
+    if escuela.parte.len() == 0 || nota.antes >= 0.0 || escuela.parte[nota.zona] == 0.0 {
+        return muestra_ambiente(b, e, o, n, mut s)
+    }
+    let u = azar(mut s)
+    let v = azar(mut s)
+    let (d, pl) = toma_foto(b.tabla, e.panorama.desplazamiento, u, v)
+    if pl <= 0.0 || n.dot(d) <= 0.0 { return math.Vec3.ZERO }
+    let t = escuela.parte[nota.zona]
+    let pb = (1.0-t)*n.dot(d)/3.14159265 + t*pdf_tabla(escuela, nota.zona, casilla_cpu(d))
+    let l = ambiente(e, d).scale(pl/(pl*pl+pb*pb))
+    ilumina_muestra(b, e, o, n, 2.0, d, l, 1.0e6, mut s)
+}
+
+priv fn alfa_cpu(i: u64) -> f32 {
+    if i == 4 { 0.9 } else { 0.25*i.to_f32() }
+}
+
+priv fn registra_guia(mut e: Escuela, nota: Nota, escala: f32) {
+    let i = nota.zona*389
+    let x = std.num.max(nota.color-nota.antes, 0.0)*nota.prob*escala
+    e.masa[i+nota.celda] += std.num.min(x*x*nota.densidad, 1.0)
+    if nota.tabla <= 0.0 { return }
+    for j in 0..5u64 {
+        let t = alfa_cpu(j)
+        let p = (1.0-t)*nota.material + t*nota.tabla
+        e.masa[i+256+j] += std.num.min(x*x*nota.densidad/std.num.max(p, 1.0e-9), 16.0)*16384.0
+    }
+}
+
+priv fn prepara_zonas(mut e: Escuela) {
+    let w = (e.ancho+15)/16
+    let h = (e.alto+15)/16
+    for i in 0..e.parte.len() {
+        let total: Vec<f32> = Vec.filled(389, 0.0)
+        let x = i%w
+        let y = i/w
+        for j in (std.num.max(y, 1)-1)..std.num.min(y+2, h) {
+            for k in (std.num.max(x, 1)-1)..std.num.min(x+2, w) {
+                let vecino = j*w+k
+                let factor = if vecino == i { 4.0f32 } else { 1.0 }
+                for t in 0..389u64 { total[t] += factor*e.masa[vecino*389+t] }
+            }
+        }
+        let base = i*129
+        for t in 0..128u64 { e.luces[base+t+1] = e.luces[base+t]+total[261+t] }
+        let brillo = e.luces[base+128]
+        if brillo > 0.0 {
+            for t in 1..129u64 { e.luces[base+t] /= brillo }
+        }
+        let suma = 0.0f32
+        for t in 0..256u64 {
+            total[t] = std.f32.sqrt(total[t])
+            suma += total[t]
+        }
+        if suma <= 0.0 { continue }
+        // Dos por ciento de masa uniforme. Un único acumulado de 256
+        // casillas sustituye a las dos búsquedas por fila y columna.
+        let suelo = 0.02*suma/256.0
+        let acum = 0.0f32
+        for t in 0..256u64 {
+            acum += total[t]+suelo
+            e.tabla[i*257+t+1] = acum
+        }
+        for t in 1..257u64 { e.tabla[i*257+t] /= acum }
+        let menor = total[256]
+        for t in 257..261u64 { menor = std.num.min(menor, total[t]) }
+        let den = 0.0f32
+        let num = 0.0f32
+        for t in 0..5u64 {
+            let peso = std.f32.pow((menor+1.0)/(total[t+256]+1.0), 8.0)
+            num += peso*alfa_cpu(t)
+            den += peso
+        }
+        // Las primeras tablas apenas tienen observaciones por casilla.
+        // En tomas breves se conserva una mayoría de muestras del material.
+        // A baja resolución de muestreo se mide primero la tabla sin
+        // usarla para desviar caminos. Hace falta ganar al material.
+        let ventaja = (total[256]-menor)/std.num.max(total[256], 1.0)
+        let confianza = std.num.clamp((ventaja-0.05)*2.0, 0.0, 1.0)
+        let parte = if e.k == 0 { 0.5f32 } else { num/den }
+        e.parte[i] = parte*(1.0-e.minimo*(1.0-confianza))
+    }
+}
+
+priv fn prepara_ruleta(mut e: Escuela) {
+    let w = (e.ancho+7)/8
+    let h = (e.alto+7)/8
+    for i in 0..e.empeno.len() {
+        let suma = math.Vec4.ZERO
+        let x = i%w
+        let y = i/w
+        for j in (std.num.max(y, 1)-1)..std.num.min(y+2, h) {
+            for k in (std.num.max(x, 1)-1)..std.num.min(x+2, w) {
+                suma = suma.add(e.costes[j*w+k])
+            }
+        }
+        let ajena = std.num.max(suma.x-suma.y, 0.02*suma.x)
+        let n = (std.num.min(x+2,w)-(std.num.max(x,1)-1))*(std.num.min(y+2,h)-(std.num.max(y,1)-1))
+        let cuenta = n.to_f32()*64.0*e.k.to_f32()
+        let cociente = 0.4*suma.z*cuenta/std.num.max(suma.w*ajena, 1.0e-12)
+        e.empeno[i] = if suma.x > 1.0e-9*cuenta { std.num.clamp(std.f32.sqrt(cociente), 0.15, 8.0) } else { 1.0 }
+    }
+}
+
+fn actualiza(mut e: Escuela, a: motor.Ajustes, notas: Vec<Nota>, color: Vec<math.Vec3>, exposicion: f32) {
+    if !e.activa { return }
+    let blanco = 0.18/std.num.max(exposicion, 0.0001)
+    let guia = e.parte.len() > 0 && e.k < 16
+    let mide = e.ruleta && e.k <= 48
+    if !guia && !mide { return }
+    for i in 0..notas.len() {
+        let nota = notas[i]
+        if !nota.valida { continue }
+        let y = e.media[i]+blanco
+        let escala = blanco/(y*y)
+        if guia && nota.emision > 0.0 {
+            e.masa[nota.zona*389+261+nota.tramo] += std.num.min(nota.emision*escala, 1.0)
+        }
+        if guia && nota.antes >= 0.0 {
+            registra_guia(mut e, nota, if e.k == 0 { 1.0/(nota.color+blanco) } else { escala })
+        }
+        let l = motor.luminancia(color[i])
+        e.media[i] += (l-e.media[i])/(e.k+1).to_f32()
+        if mide {
+            let v = l/(l+blanco)
+            let delta = v-e.anterior[i]
+            e.anterior[i] = v
+            if e.k == 0 { continue }
+            let zona = ((i/e.ancho)/8)*((e.ancho+7)/8)+(i%e.ancho)/8
+            let ruido = std.num.min(0.5*a.muestras.to_f32()*delta*delta, 1.0)
+            let x = if nota.fuerza > 0.0 { std.num.max(nota.color-nota.directa, 0.0)*escala } else { 0.0f32 }
+            let m = std.num.max(nota.fuerza, 0.0)
+            let q = x*x*nota.prob/std.num.max(m, 1.0e-12)
+            let coste = math.Vec4.new(ruido, std.num.min(x*x, 1.0), std.num.min(q, 1.0), std.num.min(m, 1.0))
+            e.costes[zona] = e.costes[zona].add(coste)
+        }
+    }
+    if guia { prepara_zonas(mut e) }
+    if mide && e.k > 0 { prepara_ruleta(mut e) }
+    e.k += 1
+}

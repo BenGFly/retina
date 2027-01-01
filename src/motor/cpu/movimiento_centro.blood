@@ -1,0 +1,49 @@
+// movimiento.comp usa el centro del píxel sin desenfoque ni fluctuación.
+// El umbral de cobertura evita que el azar cambie la capa entre vecinos.
+namespace motor.cpu
+
+fn movimiento_centro(b: Arbol, e: motor.Escena, origen: math.Vec3, d: math.Vec3, mut guia: Guia) {
+    let r = Rayo { o: origen, d, uso: .Camara }
+    for _ in 0..64u32 {
+        let h = busca(b, r, LEJOS)
+        if h.t == LEJOS {
+            guia.fondo = true
+            guia.p = d
+            guia.rastro = Rastro {}
+            return
+        }
+        let t = b.caras[h.cara]
+        let p = r.o.add(d.scale(h.t))
+        let m = e.materiales[t.material]
+        if m.usa_alfa() {
+            let (_, uv) = superficie(b, h, p)
+            if cobertura(patrones(b, t, p, evalua(e, m, uv, p))) < 0.5 {
+                r.o = p.add(d.scale(EPS))
+                continue
+            }
+        }
+        guia.p = p
+        guia.rastro = ancla(b, t, p)
+        guia.transmite = m.cristal > 0.5 && !m.sin_sombra
+        return
+    }
+    guia.normal = math.Vec3.ZERO
+}
+
+test "CPU: el movimiento atraviesa la capa minoritaria y sigue el cristal dominante" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let k = e.malla(motor.formas.suelo(4.0, 4.0))
+        let capa = e.material(motor.Material { opacidad: 0.2 })
+        let vidrio = e.material(motor.Material { cristal: 1.0 })
+        let _ = e.objeto(k, capa, math.Transform.from_translation(math.Vec3.Y))
+        let j = e.objeto(k, vidrio, math.Transform.IDENTITY)
+        let b = prepara(e, true)
+        let g = Guia {}
+        movimiento_centro(b, e, math.Vec3.Y.scale(2.0), math.Vec3.Y.neg(), mut g)
+        assert g.transmite && g.rastro.objeto == j+1 && g.p.length() < 0.0001
+        let cielo = Guia {}
+        movimiento_centro(b, e, math.Vec3.Y.scale(2.0), math.Vec3.Y, mut cielo)
+        assert cielo.fondo && cielo.p == math.Vec3.Y
+    }
+}

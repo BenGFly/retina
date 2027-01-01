@@ -1,0 +1,51 @@
+namespace motor.cpu
+
+test "CPU: la pelusa concentra el brillo en los ángulos rasantes" {
+    let m = motor.Material { tela: math.Vec3.new(1.0, 0.5, 0.0), tela_rugosidad: 0.5 }
+    let (frente, _, _) = pelusa(m, 1.0)
+    let (borde, a, c) = pelusa(m, 0.05)
+    assert borde.x > frente.x && borde.y > 0.0 && borde.z == 0.0
+    assert a > 0.0 && c < 0.0
+}
+
+test "CPU: el paseo atraviesa una pared fina y conserva el peso sin choques" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let mat = motor.Material { translucido: 1.0, alcance: math.Vec3.splat(1.0) }
+        let k = e.malla(motor.formas.suelo(10.0, 10.0))
+        let i = e.material(mat)
+        let _ = e.objeto(k, i, math.Transform.from_translation(math.Vec3.Y.scale(-0.001)))
+        let b = prepara(e, false)
+        let s = 42u32
+        let (o, d, w, _) = paseo(b, e, math.Vec3.ZERO, math.Vec3.Y, math.Vec3.Y, mat, math.Vec3.splat(1.0), 4, 8, true, mut s)
+        assert o.y < -0.001 && d.y < 0.0 && (w.x - 1.0).abs() < 1.0e-5
+        assert supervivencia(0.1) < supervivencia(0.8)
+    }
+}
+
+test "CPU: una fibra sin pigmento devuelve la energía en ambas direcciones" {
+    provide { std.tasks.PoolTasks } {
+        let e = motor.Escena.nueva()
+        let m = motor.Malla.vacia()
+        let _ = m.hebra([math.Vec3.ZERO, math.Vec3.Y], 0.02, 0.02)
+        let k = e.malla(m)
+        let i = e.pelo(motor.Pelo { melanina: 0.0 })
+        let _ = e.objeto(k, i, math.Transform.IDENTITY)
+        let b = prepara(e, true)
+        let r = Rayo { o: math.Vec3.new(0.001, 0.5, 1.0), d: math.Vec3.Z.neg(), uso: .Camara }
+        let h = busca(b, r, LEJOS)
+        assert h.t < LEJOS
+        let p = r.o.add(r.d.scale(h.t))
+        let (n, uv) = superficie(b, h, p)
+        let mat = evalua(e, e.materiales[i.to_u64()], uv, p)
+        let t = b.caras[h.cara]
+        let s = 219u32
+        let reflejos = 0u32
+        for _ in 0..256 {
+            let (_, d, w, _) = sigue_fibra(b, e, t, mat, p, t.normal, n, r.d, mut s)
+            assert (d.length() - 1.0).abs() < 1.0e-5 && (w.x - 1.0).abs() < 1.0e-5
+            if d.z > 0.0 { reflejos += 1 }
+        }
+        assert reflejos > 0 && reflejos < 256
+    }
+}

@@ -1,0 +1,177 @@
+// Sesión CPU. Reutiliza cuadros completos y marca las actualizaciones parciales.
+namespace motor
+
+pub fn atiende_cpu(mut e: Escena, serie: Ajustes, ultimo: u32, pose: (f32, mut Escena) -> ())
+needs { std.tasks.Tasks, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+    let antes = original(e)
+    let memoria = memoria_cpu(e)
+    let cambios: Vec<Retoque> = []
+    let entrada = std.io.StdinLineReader.new(std.io.Options.bounded(1048576))
+    di("{\"ok\":true,\"listo\":true,\"grafica\":\"CPU\",\"ancho\":${serie.ancho},\"alto\":${serie.alto},\"detalle\":${serie.detalle},\"fps\":${serie.fps},\"instantes\":${serie.trozos},\"muestras\":${serie.muestras},\"cristal\":${serie.cristal},\"estabiliza\":${serie.estabiliza},\"mb\":0,\"avisos\":[]}")?
+    loop {
+        let linea = match (entrada.next_line() catch { _ => .None }) { .Some(l) => l, .None => break }
+        if linea.trim().len() == 0 { continue }
+        let contesta = try {
+            let orden = std.json.Cursor.new(std.bytes.of_str(linea).view_of())
+            let cual = orden.str_or("orden", "")?
+            if cual == "sal" { break }
+            if cual == "lista" {
+                "{\"ok\":true,\"objetos\":${lista(e.nombres_objeto, e.objetos.len())},\"materiales\":${lista(e.nombres_material, e.materiales.len())}}"
+            } else if cual == "mira" {
+                mira(e, orden)?
+            } else if cual == "cambia" {
+                edita(mut e, orden, antes, mut cambios)?
+                "{\"ok\":true,\"cambios\":${cambios.len()}}"
+            } else if cual == "deshaz" {
+                let n = cambios.len()
+                cambios.clear()
+                restaura(antes, mut e)
+                "{\"ok\":true,\"quitados\":$n}"
+            } else if cual == "imagen" || cual == "tira" {
+                captura_cpu(mut memoria, mut e, serie, ultimo, orden, cual == "tira", antes, cambios, pose)?
+            } else if cual == "guarda" || cual == "recupera" {
+                archivo_cpu(mut memoria, orden, serie, ultimo, cambios, cual == "guarda")?
+            } else { fail Queja { que: "orden no disponible en CPU: $cual" } }
+        } catch {
+            ErrorCrudo { que } => "{\"ok\":false,\"error\":${cita(que)}}"
+            Queja { que } => "{\"ok\":false,\"error\":${cita(que)}}"
+            std.json.Bad { .. } => "{\"ok\":false,\"error\":\"JSON mal escrito\"}"
+            std.sys.IoError { .. } => "{\"ok\":false,\"error\":\"no se ha podido escribir el archivo\"}"
+            _ => "{\"ok\":false,\"error\":\"no se ha podido codificar el PNG\"}"
+        }
+        di(contesta)?
+    }
+}
+
+priv fn captura_cpu(mut memoria: MemoriaCPU, mut e: Escena, serie: Ajustes, ultimo: u32, orden: std.json.Cursor, tira: bool,
+    antes: Original, cambios: Vec<Retoque>, pose: (f32, mut Escena) -> ()) -> str
+needs { std.tasks.Tasks, std.sys.Fs } fails { Queja, std.json.Bad, image.Error, std.sys.IoError } {
+    let t0 = std.perf.now_ns()
+    let n = cifra(orden, "n", 0, ultimo)?
+    let cuantos = if tira { std.num.clamp(orden.u64_or("cuantos", 5)?.to_u32(), 3, 16) } else { 1u32 }
+    if cuantos-1 > ultimo-n { fail Queja { que: "la tira sale del corto" } }
+    let (trozos, muestras, cristal, estabiliza) = calidad_pedida(orden, serie, if tira { "final" } else { "prueba" }, serie)?
+    if trozos == 0 || muestras == 0 { fail Queja { que: "faltan muestras" } }
+    let a = Ajustes { trozos, muestras, cristal, estabiliza, ..serie }
+    let w = a.ancho
+    let h = a.alto
+    let z = Caja { x0: 0, y0: 0, x1: w, y1: h }
+    if orden.opt_str("objeto")? is .Some(nombre) {
+        let k = busca_nombre(e.nombres_objeto, e.objetos.len(), nombre)
+        if k.len() == 0 { fail Queja { que: "no hay ningún objeto llamado «$nombre»" } }
+        let union: Option<Caja> = .None
+        for j in n..(n+cuantos) {
+            for c in cambios { repon(antes, mut e, c) }
+            pose(segundo_de(a, j, a.trozos/2), mut e)
+            if caja_de(e, k, w, h) is .Some(c) { union = .Some(if union is .Some(q) { junta(q, c) } else { c }) }
+            for c in cambios { let _ = aplica(mut e, c) }
+            if caja_de(e, k, w, h) is .Some(c) { union = .Some(if union is .Some(q) { junta(q, c) } else { c }) }
+        }
+        if union is .Some(q) { z = q } else { fail Queja { que: "el objeto no sale en la imagen" } }
+    } else if orden.opt_field("zona")? is .Some(c) {
+        let v: Vec<u32> = []
+        let resto = c
+        while resto.next_elem()? is .Some(x) { v.push(x.as_u64()?.to_u32()) }
+        if v.len() != 4 || v[0] >= v[2] || v[1] >= v[3] || v[2] > w || v[3] > h { fail Queja { que: "zona: [x0,y0,x1,y1] en píxeles, dentro de ${w}x${h}" } }
+        z = Caja { x0: v[0], y0: v[1], x1: v[2], y1: v[3] }
+    }
+    let escala = if tira { 1u32 } else { std.num.clamp(orden.u64_or("amplia", 1)?.to_u32(), 1, 8) }
+    let ancho = (z.x1-z.x0)*escala
+    let alto = (z.y1-z.y0)*escala
+    let fotos: Vec<Vec<u8>> = []
+    let alta = resolucion_cpu(a)
+    let margen = con_margen(por_dentro(z, alta.detalle), alta)
+    let parcial = !orden.bool_or("entera", false)? && (margen.x0 > 0 || margen.y0 > 0 || margen.x1 < alta.ancho || margen.y1 < alta.alto)
+    let firma = firma_de(cambios)
+    let enteros = 0u32
+    let parches = 0u32
+    let rescatados = 0u32
+    let cambio = ""
+    let inicio = std.perf.now_ns()
+    for j in n..(n+cuantos) {
+        let calidad = calidad_cpu(memoria.claves, a, j)
+        let clave = calidad ^ firma
+        let indice = memoria.planos.len()
+        for i in 0..memoria.planos.len() {
+            if memoria.planos[i].n == j && memoria.planos[i].calidad == calidad { indice = i; break }
+        }
+        let existe = indice < memoria.planos.len()
+        let reutiliza = existe && !memoria.planos[indice].parcial && memoria.planos[indice].clave == clave
+        let parche = existe && !reutiliza && parcial
+        if reutiliza {
+            rescatados += 1
+            for c in cambios { repon(antes, mut e, c) }
+            pose(segundo_de(a, j, a.trozos-1), mut e)
+            for c in cambios { let _ = aplica(mut e, c) }
+        } else {
+            let opciones = if parche {
+                motor.cpu.Opciones { ultimo, x0: margen.x0, y0: margen.y0, x1: margen.x1, y1: margen.y1 }
+            } else { motor.cpu.Opciones { ultimo } }
+            let luz = motor.cpu.serie_lineal(mut e, a, opciones, j, { t, mut x => {
+                for c in cambios { repon(antes, mut x, c) }
+                pose(t, mut x)
+                for c in cambios { let _ = aplica(mut x, c) }
+            } })
+            if parche {
+                // Las guías y la limpieza necesitan un margen. Solo instalamos el interior.
+                let interior = por_dentro(z, alta.detalle)
+                for y in interior.y0..interior.y1 {
+                    let fila = y.to_u64() * alta.ancho.to_u64()
+                    for x in interior.x0..interior.x1 {
+                        let i = fila + x.to_u64()
+                        memoria.planos[indice].color[i] = luz[i]
+                    }
+                }
+                memoria.planos[indice].parcial = true
+                parches += 1
+            } else {
+                instala_cpu(mut memoria, j, calidad, clave, false, move luz)
+                indice = memoria.planos.len()-1
+                enteros += 1
+            }
+        }
+        let rgba = motor.cpu.revela_serie(memoria.planos[indice].color, e.revelado, a, j)
+        fotos.push(recorta(rgba.view_of(), w, z, escala))
+        if !tira {
+            for x in memoria.recuerdos {
+                if x.n == j { cambio = ",\"cambia\":${diferencia(x.pixeles.view_of(), rgba.view_of(), w, z)}" }
+            }
+            memoria.recuerdos.retain({ x => x.n != j })
+            if memoria.recuerdos.len() >= RECUERDA {
+                let viejo = memoria.recuerdos[0].n
+                memoria.recuerdos.retain({ x => x.n != viejo })
+            }
+            memoria.recuerdos.push(Recuerdo { n: j, pixeles: move rgba })
+        }
+    }
+    let trazado = ms_desde(inicio)
+    let aproximada = parches > 0
+    let s = "{\"ok\":true,\"n\":$n,\"aproximada\":$aproximada,\"zona\":[${z.x0},${z.y0},${z.x1},${z.y1}]$cambio"
+    s.push(",\"enteros\":$enteros,\"trozos\":$parches,\"rescatados\":$rescatados,\"cola_ms\":0,\"trazado_ms\":$trazado")
+    let sale = orden.str_or("sale", "")?
+    if tira {
+        let t = tiembla(fotos, ancho, alto)
+        s.push(",\"cuantos\":$cuantos,\"temblor\":${t.media},\"alto\":${t.alto}")
+        let cual = "$n $cuantos ${orden.str_or("objeto", "")?} $trozos $muestras $cristal $estabiliza ${a.previos}"
+        if orden.opt_str("objeto")? is .None { cual.push(" ${z.x0} ${z.y0} ${z.x1} ${z.y1}") }
+        for x in memoria.medidos { if x.cual == cual { s.push(",\"antes\":{\"temblor\":${x.media},\"alto\":${x.alto}}") } }
+        memoria.medidos.retain({ x => x.cual != cual })
+        memoria.medidos.push(Medido { cual, media: t.media, alto: t.alto })
+        s.push(",\"peores\":[")
+        for i in 0..t.peores.len() {
+            let c = t.peores[i].caja
+            if i > 0 { s.push(",") }
+            s.push("{\"zona\":[${z.x0 + c.x0},${z.y0 + c.y0},${z.x0 + c.x1},${z.y0 + c.y1}],\"temblor\":${t.peores[i].temblor}}")
+        }
+        s.push("]")
+        if sale.len() > 0 {
+            let l = monta_tira(fotos, ancho, alto)
+            std.sys.Fs.write(sale, motor.png.codifica_rgb(l.ancho, l.alto, l.pixeles.view_of())?)?
+        }
+    } else if sale.len() > 0 {
+        std.sys.Fs.write(sale, motor.png.codifica_rgb(ancho, alto, fotos[0].view_of())?)?
+    }
+    if sale.len() > 0 { s.push(",\"sale\":${cita(sale)}") }
+    s.push(",\"todo_ms\":${ms_desde(t0)}}")
+    s
+}

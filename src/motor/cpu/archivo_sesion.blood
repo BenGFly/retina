@@ -1,0 +1,91 @@
+// RCPU 1 conserva RGB lineal ya limpio para volver a revelar en la sesión.
+// No tiene los planos de trabajo del crudo Vulkan. Enteros y flotantes IEEE
+// en orden de menor a mayor peso. La suma cubre la cabecera y la carga.
+namespace motor
+
+priv const TIPO_SESION_CPU: u32 = 0x5550_4352
+priv const VERSION_SESION_CPU: u32 = 1
+priv const CAB_SESION_CPU: u64 = 48
+
+priv fn tam_sesion_cpu(a: Ajustes) -> u64 fails { ErrorCrudo } {
+    let pixeles = a.ancho.to_u64()*a.alto.to_u64()
+    if pixeles == 0 || pixeles > image.MAX_RASTER_PIXELS || a.detalle < 1 || a.detalle > 4 {
+        fail ErrorCrudo { que: "dimensiones o detalle incompatibles con el archivo CPU" }
+    }
+    pixeles*12
+}
+
+priv fn suma_sesion_cpu(d: [u8]) -> u64 {
+    std.hash.wyhash(d[CAB_SESION_CPU..d.len()], std.hash.wyhash(d[0..40], 0))
+}
+
+priv fn guarda_cpu(ruta: str, n: u32, a: Ajustes, clave: u64, color: Vec<math.Vec3>, comprime: bool) -> u64
+needs { std.sys.Fs } fails { ErrorCrudo, std.sys.IoError } {
+    let tam = tam_sesion_cpu(a)?
+    if color.len() != tam/12 { fail ErrorCrudo { que: "falta parte del fotograma CPU" } }
+    let d: Vec<u8> = Vec.filled(CAB_SESION_CPU+tam, 0)
+    {
+        let dst = d.view_of_mut()
+        for i in 0..color.len() {
+            let c = color[i]
+            if !c.is_finite() { fail ErrorCrudo { que: "color no finito en la imagen CPU" } }
+            let j = CAB_SESION_CPU + 12*i
+            std.bytes.store_u32_le_slice(mut dst, j, std.f32.to_bits(c.x))
+            std.bytes.store_u32_le_slice(mut dst, j+4, std.f32.to_bits(c.y))
+            std.bytes.store_u32_le_slice(mut dst, j+8, std.f32.to_bits(c.z))
+        }
+    }
+    let marca = 0u32
+    if comprime {
+        let z: Vec<u8> = Vec.filled(CAB_SESION_CPU, 0)
+        let _ = std.compress.zstd.compress_into(d.view_of()[CAB_SESION_CPU..d.len()], mut z)
+        if z.len() < d.len() { d = move z; marca = 1 }
+    }
+    let campos = [TIPO_SESION_CPU, VERSION_SESION_CPU, a.ancho, a.alto, a.detalle, n, marca, 0u32]
+    let dst = d.view_of_mut()
+    for i in 0..8 { std.bytes.store_u32_le_slice(mut dst, 4*i, campos[i]) }
+    std.bytes.store_u64_le_slice(mut dst, 32, clave)
+    let suma = suma_sesion_cpu(dst)
+    std.bytes.store_u64_le_slice(mut dst, 40, suma)
+    std.sys.Fs.write_atomic(ruta, d.view_of())?
+    d.len()
+}
+
+priv fn plano_cpu(d: [u8], tam: u64) -> Vec<math.Vec3> fails { ErrorCrudo } {
+    if d.len() != tam { fail ErrorCrudo { que: "el plano CPU tiene otro tamaño" } }
+    let color: Vec<math.Vec3> = Vec.with_capacity(tam/12)
+    for i in 0..(tam/12) {
+        let j = 12*i
+        let c = math.Vec3.new(std.f32.from_bits(std.bytes.load_u32_le(d, j)),
+            std.f32.from_bits(std.bytes.load_u32_le(d, j+4)), std.f32.from_bits(std.bytes.load_u32_le(d, j+8)))
+        if !c.is_finite() { fail ErrorCrudo { que: "color no finito en el archivo CPU" } }
+        color.push(c)
+    }
+    color
+}
+
+priv fn lee_cpu(ruta: str, n: u32, a: Ajustes, clave: u64) -> Vec<math.Vec3>
+needs { std.sys.Fs } fails { ErrorCrudo } {
+    // Los límites proceden de la sesión, nunca de lo que diga la cabecera.
+    let tam = tam_sesion_cpu(a)?
+    let datos = std.sys.Fs.read_regular_bounded(ruta, CAB_SESION_CPU+tam) catch { err => fail ErrorCrudo { que: "no se pudo leer el fotograma CPU de $ruta ($err)" } }
+    let d = datos.view_of()
+    if d.len() <= CAB_SESION_CPU || std.bytes.load_u32_le(d, 0) != TIPO_SESION_CPU {
+        fail ErrorCrudo { que: "falta la cabecera de sesión CPU" }
+    }
+    if std.bytes.load_u32_le(d, 4) != VERSION_SESION_CPU || std.bytes.load_u32_le(d, 28) != 0 {
+        fail ErrorCrudo { que: "versión incompatible del archivo CPU" }
+    }
+    if std.bytes.load_u32_le(d, 8) != a.ancho || std.bytes.load_u32_le(d, 12) != a.alto || std.bytes.load_u32_le(d, 16) != a.detalle {
+        fail ErrorCrudo { que: "resolución o detalle distintos en el archivo CPU" }
+    }
+    if std.bytes.load_u32_le(d, 20) != n { fail ErrorCrudo { que: "el archivo CPU es de otro fotograma" } }
+    if std.bytes.load_u64_le(d, 32) != clave { fail ErrorCrudo { que: "otra escena o calidad de trazado en el archivo CPU" } }
+    if std.bytes.load_u64_le(d, 40) != suma_sesion_cpu(d) { fail ErrorCrudo { que: "archivo CPU dañado" } }
+    let carga = d[CAB_SESION_CPU..d.len()]
+    let marca = std.bytes.load_u32_le(d, 24)
+    if marca == 0 { return plano_cpu(carga, tam)? }
+    if marca != 1 { fail ErrorCrudo { que: "compresión desconocida en el archivo CPU" } }
+    let b = std.compress.zstd.decompress(carga, tam) catch { _ => fail ErrorCrudo { que: "falló la descompresión Zstd del archivo CPU" } }
+    plano_cpu(b.view_of(), tam)?
+}
