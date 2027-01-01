@@ -22,8 +22,12 @@ def fuente():
     for carpeta, tipos in (("src", {".blood"}), ("shaders", {".glsl", ".comp"})):
         archivos.extend(sorted(p for p in (RAIZ / carpeta).rglob("*") if p.suffix in tipos))
     for p in archivos:
+        datos = p.read_bytes()
+        # Al copiar desde macOS, tar puede incluir metadatos AppleDouble.
+        if p.name.startswith("._") and datos.startswith(bytes.fromhex("00051607 00020000")):
+            continue
         h.update(p.relative_to(RAIZ).as_posix().encode() + b"\0")
-        h.update(p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+        h.update(datos.replace(b"\r\n", b"\n") + b"\0")
     return h.hexdigest()
 
 

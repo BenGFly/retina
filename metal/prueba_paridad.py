@@ -39,6 +39,21 @@ def rechaza(v, m):
 
 
 def prueba(tmp):
+    with patch.object(paridad, "RAIZ", tmp):
+        (tmp / "package.lock").write_bytes(b"")
+        (tmp / "src").mkdir()
+        fuente = tmp / "src/escena.blood"
+        fuente.write_bytes(b"// escena")
+        original = paridad.fuente()
+        meta = fuente.with_name("._escena.blood")
+        meta.write_bytes(bytes.fromhex("00051607 00020000") + bytes(64))
+        assert paridad.fuente() == original
+        meta.write_bytes(b"// fuente")
+        assert paridad.fuente() != original
+        meta.unlink()
+        fuente.write_bytes(b"// otra escena")
+        assert paridad.fuente() != original
+
     a = dict(ancho=64, trozos=4, muestras=4, cristal=8, semilla=17, limpiar=False, radio=0, curvas=False)
     v, m = tmp / "vk", tmp / "metal"
     with patch.object(paridad.subprocess, "run", simula):
