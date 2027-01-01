@@ -1,0 +1,5 @@
+pub fn instantanea(a: motor.Ajustes, n: u32, paso: Option<u32>, curvas: bool, vecina: i32, sesion: str) -> Vec<u8>
+needs { std.sys.Fs, std.sys.Stdio, std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { std.sys.IoError, motor.gpu.Error } {
+    let e = escena()
+    motor.instantanea_metal(mut e,a,n,{ _,mut _x => () },paso,curvas,vecina,sesion,10000000)?
+}

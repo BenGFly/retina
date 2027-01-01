@@ -1,0 +1,11 @@
+pub fn instantanea(a: motor.Ajustes, n: u32, paso: Option<u32>) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error } {
+    if n > 1 { fail motor.gpu.Error { donde: "caso de panel fuera de rango", codigo: 0 } }
+    let c = casos()[0]
+    let e = escena()
+    let area = c.u.cross(c.v).length()
+    let vatios = (PI / exacta(c)).to_f32() * area / BLANCO * PI.to_f32()
+    e.lamparas = [motor.Lampara { tipo: c.tipo, posicion: c.centro, direccion: math.Vec3.NEG_Z,
+                                  luz: math.Vec3.splat(vatios), sin_mis: n != 0, u: c.u, v: c.v }]
+    motor.exporta_metal(mut e, a, n, { _, mut _x => () }, paso)?
+}

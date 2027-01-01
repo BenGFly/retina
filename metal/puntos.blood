@@ -1,0 +1,5 @@
+pub fn instantanea(a: motor.Ajustes, paso: Option<u32>) -> Vec<u8>
+needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error } {
+    let e = bola_de_cristal()
+    motor.exporta_metal(mut e,a,0,{ _,mut _x => () },paso)?
+}
