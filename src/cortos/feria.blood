@@ -8,6 +8,8 @@ pub const VERSION: u32 = 1
 pub const FOTOGRAMAS: u32 = 288
 const PI: f32 = 3.14159265
 const FPS: f32 = 24.0
+// Ojos, cristal, pelo, piel, texturas, humo, todo.
+priv const DESDE: [f32; 7] = [0.0, 42.0, 78.0, 114.0, 150.0, 186.0, 222.0]
 
 fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
 fn xy(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
@@ -20,13 +22,39 @@ fn kp(t: f32, v: f32, paso: anim.Paso) -> anim.Clave { anim.Clave { t, v, paso }
 /// En qué plano cae el segundo `t`, cuánto lleva ese plano y por qué segundo de «Lumbre» va la vela.
 /// Los cortes caen entre fotogramas: a mitad de uno, esa imagen mezclaría los dos planos.
 fn plano_en(t: f32) -> (u64, f32, f32) {
-    // ojos, cristal, pelo, piel, texturas, humo, todo
-    let desde: [f32; 7] = [0.0, 42.0, 78.0, 114.0, 150.0, 186.0, 222.0]
     let vela: [f32; 7] = [0.92, 2.45, 2.35, 2.55, 2.40, 4.62, 11.20]
     let i: u64 = 0
-    for j in 1..7 { if t * FPS >= desde[j] - 0.5 { i = j } }
-    let u = t - desde[i] / FPS
+    for j in 1..7 { if t * FPS >= DESDE[j] - 0.5 { i = j } }
+    let u = t - DESDE[i] / FPS
     (i, u, vela[i] + u)
+}
+
+fn toma(cual: u64) -> u32 { 10 + cual.to_u32() }
+
+fn toma_de(n: u32) -> u32 {
+    let (cual, _, _) = plano_en(n.to_f32() / FPS)
+    toma(cual)
+}
+
+// Como en segundo_de, al sumar en f32 el último instante puede redondearse al corte.
+// Basta mirar el fotograma anterior a cada corte una vez por lote.
+fn toma_estable(a: motor.Ajustes) -> bool {
+    if a.trozos == 0 || a.fps != FPS || a.obturador < 0.0 { return false }
+    let dentro = ((a.trozos - 1).to_f32() + 0.5) / a.trozos.to_f32() * a.obturador
+    for j in 1..7 {
+        let n = DESDE[j].to_u32() - 1
+        let (cual, _, _) = plano_en((n.to_f32() + dentro) / a.fps)
+        if toma_de(n) != toma(cual) { return false }
+    }
+    true
+}
+
+test "Feria conserva la ventana entera si el último instante ya es de otra toma" {
+    assert toma_estable(motor.Ajustes { trozos: 8 })
+    assert toma_estable(motor.Ajustes { trozos: 16 })
+    assert !toma_estable(motor.Ajustes { trozos: 32768 })
+    assert !toma_estable(motor.Ajustes { trozos: 1, obturador: 1.0 })
+    assert !toma_estable(motor.Ajustes { fps: 25.0 })
 }
 
 @derive(Copy)
@@ -397,7 +425,7 @@ fn camara(cual: u64, u: f32, vt: f32, canica: f32, mut e: motor.Escena) {
         _ => (v3(0.55, 1.75, 8.3), v3(-0.10, 2.10, 9.5), v3(-0.15, 1.05, 0.0), v3(-0.10, 1.0, 1.20), 27.0f32, 0.060f32)
     }
     let ojo = a.lerp(b, w).add(mano)
-    e.camara = motor.Camara { ojo, mira: mira.add(mano.scale(0.4)), fov, lente, foco: ojo.distance(foco), toma: 10 + cual.to_u32() }
+    e.camara = motor.Camara { ojo, mira: mira.add(mano.scale(0.4)), fov, lente, foco: ojo.distance(foco), toma: toma(cual) }
     // al apagarse la vela, el ojo se acostumbra a la oscuridad
     let ev = if cual == 5 { anim.pista([k(5.0, 0.0), k(5.7, 1.0)], vt) } else if cual == 6 { anim.pista([k(11.35, 0.9), k(11.7, 0.0)], vt) } else { 0.0 }
     let total = (FOTOGRAMAS - 1).to_f32() / FPS
@@ -460,13 +488,17 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { std
                     return 0
                 }
                 std.sys.Stdio.write_out("{\"version\":$VERSION,\"grafica\":\"${m.g.nombre}\",\"camino\":\"${m.g.camino.nombre()}\",\"ancho\":${a.ancho},\"alto\":${a.alto},\"instantes\":${a.trozos},\"muestras\":${a.muestras},\"cristal\":${a.cristal},\"vecinos\":${a.estabiliza},\"triangulos\":$tri,\"hebras\":$tramos,\"objetos\":${e.objetos.len()},\"carga_ms\":${(std.perf.now_ns() - t0) / 1000000}}\n")?
+                // Varios tramos en el mismo proceso pueden ir seguidos y aprovechar lo ya trazado.
+                let independiente = a.limpiar && a.estabiliza > 0 && !tramos_f.contains(",") && toma_estable(a)
                 for tramo in tramos_f.split(",") {
                     let lados: Vec<str> = [x.clone() for x in tramo.split("-")]
                     let f = std.num.parse_u64(lados[0]) ?? 0
                     let ultimo = std.num.min(if lados.len() > 1 { std.num.parse_u64(lados[1]) ?? f } else { f }, FOTOGRAMAS.to_u64() - 1)
+                    if f > ultimo { continue }
+                    let lote: Option<motor.Lote> = if independiente { motor.lote(f.to_u32(), ultimo.to_u32(), toma_de) } else { .None }
                     while f <= ultimo {
                         let t1 = std.perf.now_ns()
-                        let t = m.fotograma(mut e, f.to_u32(), { s, mut x => pose(s, r, mut x) })?
+                        let t = m.fotograma(mut e, f.to_u32(), { s, mut x => pose(s, r, mut x) }, lote)?
                         let hecho = std.perf.now_ns()
                         std.sys.Fs.write("$carpeta/${10000 + f}.png", m.png()?)?
                         std.sys.Stdio.write_out("{\"n\":$f,\"trazado\":${t.trazado},\"limpieza\":${t.limpieza},\"revelado\":${t.revelado},\"todo\":${(hecho - t1).to_f32() / 1000000.0},\"png\":${(std.perf.now_ns() - hecho).to_f32() / 1000000.0},\"mb\":${m.g.pico_local / 1048576}}\n")?
