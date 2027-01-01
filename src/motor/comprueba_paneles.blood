@@ -167,7 +167,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
             let bien = std.f32.abs(media - esperada) < MARGEN && pico < PICO
             if !bien { mal += 1 }
             std.sys.Stdio.write_out("${if bien { "bien" } else { "MAL" }} malla emisora con $rebotes rebotes ($forma), media $media y máximo $pico respecto al valor analítico\n")?
-            if forma == "cuatro" && rebotes == 0 {
+            if (forma == "par" || forma == "cuatro") && rebotes == 0 {
                 // Una pose deja de ser mate. Volver a la pose anterior tiene
                 // que reproducir hasta la última muestra, sin reiniciar la escena.
                 let antes = r.pfm()?
@@ -176,7 +176,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
                 let brillo = r.pfm()?
                 // La misma superficie con brillo recibe la misma energía con
                 // cero y con un rebote. No hay un tercer objeto que refleje luz.
-                for rugosidad in [1.0f32, 0.18] {
+                for rugosidad in [1.0f32, 0.5, 0.25, 0.18] {
                     e.materiales[0].rugosidad = rugosidad
                     r.adapta(e)?
                     r.a.rebotes = 0
@@ -187,9 +187,25 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
                     let otra = r.luz_en(0, 0, 64)?.x
                     let igual = directa > 0.5 && std.f32.abs(directa - otra) < 0.003
                     if !igual { mal += 1 }
-                    std.sys.Stdio.write_out("${if igual { "bien" } else { "MAL" }} rugosidad $rugosidad, luz con cero rebotes $directa y con uno $otra\n")?
+                    std.sys.Stdio.write_out("${if igual { "bien" } else { "MAL" }} rugosidad $rugosidad ($forma), luz con cero rebotes $directa y con uno $otra\n")?
                 }
+                // Un panel grande cubre casi todo el lóbulo del reflejo
+                // frontal. El negro elimina la luz difusa. Solo con propuestas
+                // de área se recuperaba la media, pero aparecían puntos blancos.
                 r.a.rebotes = 0
+                e.materiales[0].base = math.Vec3.ZERO
+                for rugosidad in [0.18f32, 0.25] {
+                    e.materiales[0].rugosidad = rugosidad
+                    let _ = r.fotograma(mut e, 0, { _, mut _x => () })?
+                    let frontal = radiancia * 0.04 // Fresnel a incidencia normal para IOR 1,5
+                    let media_negro = r.luz_en(0, 0, 64)?.x / frontal
+                    let max_negro = 0.0f32
+                    for x in r.plano(.Luz)? { max_negro = std.num.max(max_negro, x / frontal) }
+                    let liso = std.f32.abs(media_negro - 1.0) < 0.02 && max_negro < 1.5
+                    if !liso { mal += 1 }
+                    std.sys.Stdio.write_out("${if liso { "bien" } else { "MAL" }} reflejo sobre negro $rugosidad ($forma), media $media_negro y máximo $max_negro respecto a Fresnel\n")?
+                }
+                e.materiales[0].base = math.Vec3.splat(BLANCO)
                 e.materiales[0].rugosidad = 1.0
                 e.materiales[0].ior = 1.0
                 let _ = r.fotograma(mut e, 0, { _, mut _x => () })?

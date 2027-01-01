@@ -101,7 +101,7 @@ vec3 devuelve(vec3 d, vec3 wo, vec3 o, mat3 B, Capas c, int modo, float sin_difu
 vec3 mate_exacto(vec3 dif, float c) { precise vec3 f = dif * c / PI; return f; }
 
 const uint PROPUESTAS = 3u;
-const bool DIRECTA_FINAL = ESCENA_MATE || ESCENA_ANCHA;
+const bool ESCENA_LISA = ESCENA_MATE || ESCENA_DIELECTRICA;
 const uint INDIRECTAS = 2u;
 
 // Las dos ramas del MIS han de sumar uno, también en la última conexión.
@@ -176,11 +176,43 @@ float area_mate(Luz l, vec3 p, vec3 n, float dob, vec2 u, inout vec2 bc) {
   return suma * dist * dist * dist / (h * (1. + h / h1) * k * k);
 }
 
+// Al cerrar un reflejo fino, el sorteo de luz directa ya cubre el difuso.
+// Reservar la dirección del material para la microcara. Se evalúa la BRDF
+// completa en ambos sorteos y se usan las mismas densidades en los dos.
+Capas solo_reflejo(Capas c) {
+  c.pd = 0.; c.ps = 1.;
+  return c;
+}
+
+// En esta variante todos los objetos son opacos y de emisión constante.
+// Si el rayo no termina en una fuente de la lista, no hace falta levantar
+// la superficie ni entrar otra vez en el bucle del trazador.
+vec3 reflejo_final(vec3 p, vec3 ng, mat3 B, vec3 o, Capas c, vec2 u) {
+  c = solo_reflejo(c);
+  vec3 i = reflect(-o, microcara(o, c.a, u)), d = B * i;
+  if (i.z <= 0. || dot(d, ng) <= 0.) return vec3(0.);
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, accelerationStructureEXT(T_.acel), gl_RayFlagsOpaqueEXT | CARAS, TODO, salida_cara(p, ng), 0., d, 1e6);
+  while (rayQueryProceedEXT(q)) {}
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return vec3(0.);
+  int luz = Insts(T_.insts).d[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)].luz;
+  if (luz < 0) return vec3(0.);
+  Luz l = Luces(T_.luces).d[uint(luz) + rayQueryGetIntersectionPrimitiveIndexEXT(q, true)];
+  float t = rayQueryGetIntersectionTEXT(q, true);
+  float pl = l.prob * t * t / max(.5 * abs(dot(cross(l.e1, l.e2), d)), 1e-12);
+  float pb;
+  vec3 f = evalua_capas(c, o, i, 0., true, pb);
+  // peso_rebote_malla(pb, pl) / pb sin dividir entre cero.
+  return f * Mats(T_.mats).d[l.material & ~MUESTRA_LUZ].emision / (pb + float(INDIRECTAS) * pl);
+}
+
 // Luz directa en un punto. `modo` 0: capas opacas; 1: difuso puro (salida de la cera o la piel); 2: una mota de humo,
 // sin superficie, que reparte la luz según `entra` (hacia delante o hacia atrás). `sin_difuso` es la parte
 // del difuso que entra en el material y `entra`, la probabilidad de que el camino la siga: se cuenta en su propia rama.
 // El modo 3 (pelo) y el 4 (vidrio rugoso) también reciben luz desde detrás.
-vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra, Fibra h, bool solo_fuente, bool secundaria) {
+// En el último choque, solo_fuente entrega todo el peso al emisor. Si se
+// pide espejo_final, se comparte con una muestra de la microcara.
+vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra, Fibra h, bool solo_fuente, bool secundaria, bool espejo_final) {
   vec3 L = vec3(0.); vec3 o = wo * B;
   if (CON_LAMPARAS) for (uint i = 0u; i < T_.n_lamparas; ++i) {
     vec3 d; float t, pl;
@@ -217,18 +249,25 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
   if (T_.n_luces > 0u) {
     // Se miran varias fuentes repartidas por potencia y el rayo de sombra va a una sola, elegida según lo que cada una daría aquí
     // si nada la tapara. La media es la misma que con una al azar, y casi siempre se acierta con la que importa.
-    // Si bastan dos triángulos, tomar uno de cada ahorra la tercera propuesta.
+    // Si bastan dos triángulos, tomar una muestra de cada uno ahorra la tercera.
     // Cada uno pesa 1/2, aunque las potencias difieran. Se refleja el par
     // aleatorio para compensar fluctuaciones sin cambiar las dos marginales.
     bool pareja = solo_fuente && T_.n_luces == 2u;
-    // Sin la muestra del material al final, se prueban seis candidatos
-    // si tres no cubren la lista. Solo el elegido lanza un rayo de sombra.
+    // Al cerrar el camino probamos seis direcciones si hay muchas luces
+    // o el brillo es estrecho. Solo la elegida lanza un rayo de sombra.
     bool muchas = T_.n_luces > PROPUESTAS;
     uint cuantas = pareja ? 2u : CON_GUIA ? CANDIDATAS : PROPUESTAS;
-    if (solo_fuente && muchas) cuantas = 2u * PROPUESTAS;
-    else if (EQUILIBRA_MALLAS && !DIRECTA_FINAL && secundaria && muchas) cuantas = INDIRECTAS;
+    if ((solo_fuente && muchas) || espejo_final) cuantas = 2u * PROPUESTAS;
+    else if (EQUILIBRA_MALLAS && !ESCENA_LISA && secundaria && muchas) cuantas = INDIRECTAS;
     Luces ls = Luces(T_.luces); vec3 mejor = vec3(0.), hacia = vec3(0.), punto = vec3(0.), cara = vec3(0.); float suma = 0., suya = 0., lejos = 0., e0 = azar1(), cambia = azar1(); vec2 u0 = azar2();
     bool tabla = CON_GUIA && g_luces && luces_de(g_tabla).acum[GUIA_LUCES] > 0.; uint cual = 0u, de_tabla = tabla ? DE_TABLA : 0u;
+    // Densidad de la normal visible, dividida por el jacobiano del
+    // reflejo. Esta forma de G1 / (4 coseno) también sirve de canto.
+    float factor = 0.;
+    if (ESCENA_DIELECTRICA) {
+      float co = max(o.z, 0.);
+      factor = 1. / (2. * (co + sqrt(co * co + c.a * c.a * (1. - co * co))));
+    }
     float mejor_pl = 0.;
     for (uint j = 0u; j < cuantas; j++) {
       uint a = 0u, b = T_.n_luces - 1u, tramo = 0u; float e;
@@ -248,7 +287,7 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
       if (cl <= 1e-5 || !llega(modo, ng, B[2], d, c)) continue;
       float pl = l.prob * d2 / max(cl * .5 * dob, 1e-12); if (tabla) pl *= mas_luz(j < de_tabla ? tramo : tramo_de(a));
       float pb = 0.; vec3 f;
-      if (ESCENA_ANCHA) f = vec3(1.);
+      if (ESCENA_DIELECTRICA) f = vec3(1.);
       else if (ESCENA_MATE && !CON_RELIEVE_BLENDER) {
         float cs = max(dot(B[2], d), 0.);
         f = mate_exacto(c.dif, cs); pb = cs / PI;
@@ -263,18 +302,23 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
         cobertura = cobertura_luz(emisor, a, bc, uv);
       }
       float peso = solo_fuente ? cobertura * area * cl / ((pareja ? 1. / float(T_.n_luces) : l.prob) * d2)
-                                : ESCENA_ANCHA ? 1. : peso_directo_malla(pl, pb, cobertura);
+                                : ESCENA_DIELECTRICA ? 1. : peso_directo_malla(pl, pb, cobertura);
       vec3 da = f * emision_fuente(mat, uv, nl, d) * peso; float s = lum(da);
-      // En un dieléctrico rugoso el coseno basta para repartir el sorteo.
-      // Solo estima la probabilidad de elegir este candidato. El reflejo y
-      // su densidad se evalúan completos para la dirección elegida.
-      if (ESCENA_ANCHA) {
+      // En un dieléctrico no basta el coseno. La densidad de la mezcla
+      // mate y GGX favorece también las luces cercanas al reflejo.
+      // Solo estimamos su peso en el sorteo. Para la dirección elegida
+      // se evalúa debajo el material completo, incluido Fresnel.
+      if (ESCENA_DIELECTRICA) {
         float cs = max(dot(B[2], d), 0.);
-        s *= cs * (solo_fuente ? 1. : peso_directo_malla(pl, cs / PI, 1.));
+        float nh = min(1., dot(B[2], normalize(wo + d)));
+        float espejo = factor * D_ggx(nh, c.a);
+        float estimada = c.pd * cs / PI + c.ps * espejo;
+        float densidad = espejo_final ? espejo : estimada;
+        s *= estimada * (solo_fuente ? 1. : peso_directo_malla(pl, densidad, 1.));
       }
       if (s <= 0.) continue;
-      // Una bombilla cerrada suele tapar su cara trasera. Hasta tres triángulos
-      // no llegan a cerrarla y no conviene restar peso a uno por su orientación.
+      // Una bombilla cerrada suele tapar su cara trasera. Este factor solo
+      // cambia la probabilidad del sorteo, nunca la emisión del triángulo.
       if (!solo_fuente && dot(nl, d) > 0.) s *= DE_ESPALDAS;
       suma += s; float parte = s / suma;   // el mismo número sirve para todos los relevos: lo que sobra de cada uno vuelve a estar repartido entre 0 y 1
       if (cambia < parte) {
@@ -284,8 +328,9 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
       cambia = min(cambia, .99999994);
     }
     if (suma > 0.) {
-      if (ESCENA_ANCHA) {
+      if (ESCENA_DIELECTRICA) {
         float pb;
+        if (espejo_final) c = solo_reflejo(c);
         vec3 f = devuelve(hacia, wo, o, B, c, modo, sin_difuso, entra, h, pb);
         mejor *= f * (solo_fuente ? 1. : peso_directo_malla(mejor_pl, pb, 1.));
       }
@@ -299,5 +344,5 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
 
 vec3 directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_difuso, float entra) {
   Fibra sin_fibra;
-  return luz_directa(p, ng, B, wo, c, modo, sin_difuso, entra, sin_fibra, false, false);
+  return luz_directa(p, ng, B, wo, c, modo, sin_difuso, entra, sin_fibra, false, false, false);
 }

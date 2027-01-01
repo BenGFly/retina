@@ -42,7 +42,7 @@ const bool CON_PELO_FINO = (OPCIONES & 262144u) != 0u;   // hebras de menos de u
 const bool CON_LAMPARAS = (OPCIONES & 524288u) != 0u;
 const bool EXACTO = (OPCIONES & 1048576u) != 0u;
 const bool ESCENA_MATE = EXACTO && (OPCIONES_2 & 16u) != 0u;
-const bool ESCENA_ANCHA = EXACTO && (OPCIONES_2 & 32u) != 0u;
+const bool ESCENA_DIELECTRICA = EXACTO && (OPCIONES_2 & 32u) != 0u;
 const bool CON_BARNIZ = (OPCIONES & 32768u) != 0u;
 const bool CON_DENTRO = (OPCIONES & 2147483648u) != 0u;   // luz que entra en el material
 const bool CON_FILTRO_PIXEL = (OPCIONES & 16777216u) != 0u;

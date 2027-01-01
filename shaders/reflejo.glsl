@@ -95,7 +95,7 @@ Capas capas(Sup s, float co, float cb) {
   c.mas_barniz = 1.; c.albedo_barniz = 0.;
   if (EXACTO && CON_BARNIZ && c.bz > 0.) { vec2 capa = capa_dielectrica(s.barniz_rug, cb, 1.5, .2); c.albedo_barniz = c.bz * capa.x; c.mas_barniz = capa.y; }
   float wc = !CON_BARNIZ ? 0. : EXACTO ? c.albedo_barniz : c.bz * schlick(vec3(.04), cb).x, ws, resto = 1.;
-  if (ESCENA_ANCHA || (s.metal == 0. && (EXACTO ? s.ior >= 1. : s.ior == 1.) && !(CON_SUELO && s.f0.x >= 0.))) {
+  if (ESCENA_DIELECTRICA || (s.metal == 0. && (EXACTO ? s.ior >= 1. : s.ior == 1.) && !(CON_SUELO && s.f0.x >= 0.))) {
     // A índice 1 no hay interfaz, ni siquiera de canto. Guardar ese índice
     // distingue el mate de un metal negro o de un brillo que no se sorteó.
     c.eta = s.ior;

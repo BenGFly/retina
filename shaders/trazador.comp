@@ -224,7 +224,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
         if (!hecho) { alb = talb * m.base; nor = fibra_fina() ? h.ejes[1] : h.normal; hecho = true; }
         Capas sin_capas;
         if (CON_GUIA) g_luces = de_zona = luces1;
-        vec3 dl = luz_directa(h.p, vec3(0.), mat3(1.), -d, sin_capas, 3, 0., 0., h, false, false) * T;
+        vec3 dl = luz_directa(h.p, vec3(0.), mat3(1.), -d, sin_capas, 3, 0., 0., h, false, false, false) * T;
         if (CON_GUIA) g_luces = luces1 = false;
         dl = recorta(dl, reb);
         L += dl;
@@ -380,11 +380,17 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     // La tabla de la zona vale para lo mate; un reflejo limpio lo elige siempre el material
     bool con_tabla = false;
     if (CON_GUIA) { g_escala = clamp(c.pd + c.ph + c.ps * smoothstep(.04, .25, c.a), 0., 1.); con_tabla = primera && g_escala > .1; g_guia = con_tabla ? Guia(g_tabla).cuanto * g_escala : 0.; g_luces = de_zona = luces1 && g_escala > .1; luces1 = luces1 && !de_zona; }
-    // En materiales mates o con reflejos anchos la última muestra de luz
-    // puede llevar todo el peso. Antes se conserva MIS para las luces raras.
-    solo_fuente = DIRECTA_FINAL && (ultima || g_todas);
+    // c.a es la rugosidad al cuadrado. Un reflejo ancho se integra
+    // con luz directa. En la primera superficie, si predomina el difuso
+    // y hay más luces que propuestas, también compensa repartir seis
+    // muestras de luz salvo en los reflejos más estrechos. En los choques
+    // anteriores al límite mantenemos MIS si una fuente puede quedar fuera.
+    bool directo = reb == 0u && T_.n_luces > PROPUESTAS && c.pd >= c.ps && c.a >= .05;
+    bool amplio = ESCENA_MATE || (ESCENA_DIELECTRICA && (c.eta == 1. || c.a >= .25 || directo));
+    solo_fuente = amplio && (ultima || g_todas);
+    bool espejo_final = ESCENA_DIELECTRICA && ultima && !solo_fuente;
     Fibra sin_fibra;
-    vec3 dl = luz_directa(g.p, ng, B, wo, c, 0, ps, pt, sin_fibra, solo_fuente, reb > 0u) * T; dl = recorta(dl, reb); L += dl; if (CON_GUIA) g_luces = false;
+    vec3 dl = luz_directa(g.p, ng, B, wo, c, 0, ps, pt, sin_fibra, solo_fuente, reb > 0u, espejo_final) * T; dl = recorta(dl, reb); L += dl; if (CON_GUIA) g_luces = false;
     caustica = 0u;
     if (hay_fotones && reb < T_.rebotes && c.pd > .05 && c.a > .01 && c.ph == 0.) {
       float area;
@@ -393,17 +399,25 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
       caustica = 1u;
     }
     if (!EXACTO && reb >= T_.rebotes) break;
-    if (ultima && (DIRECTA_FINAL || (T_.n_luces == 0u && !g_otra_fuente))) break;
-    conexion = !DIRECTA_FINAL && ultima; ++reb;
+    if (ultima && (solo_fuente || (T_.n_luces == 0u && !g_otra_fuente))) break;
+    conexion = ultima; ++reb;
     vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
     if (!EXACTO && !sigue(T, fuerza, reb, L)) break;
     // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va.
-    // En exacto, la ruleta empieza en el tercer rebote, o en el cuarto si la muestra directa cierra el camino.
+    // En exacto, aplazamos la ruleta del tercer rebote al cuarto en las
+    // escenas lisas. Si en un dieléctrico queda menos del 1 % de energía,
+    // rara vez compensa trazar ese rayo sin hacer antes el sorteo.
     // Usamos la raíz de la fuerza. Con la fuerza a secas, de un suelo gris solo seguía uno de cada veinte caminos y ese
     // pesaba por veinte. En el modo normal el camino suele acabar antes en la caché de luz. En metal la raíz quitaba
     // un 5 % de error, pero en una T4 tardaba un 12 % más. En el pelo y en el humo tampoco compensa.
     vec2 u = azar2(); vec3 il;
-    if (EXACTO && reb > (DIRECTA_FINAL ? 3u : 2u) && !sigue(T, sqrt(fuerza), reb, L, u.x)) break;
+    bool aplaza = ESCENA_LISA && (!ESCENA_DIELECTRICA || fuerza >= .01);
+    if (EXACTO && reb > (aplaza ? 3u : 2u) && !sigue(T, sqrt(fuerza), reb, L, u.x)) break;
+    if (espejo_final) {
+      if (CON_PUNTOS && c.a > ANCHO) rebote_ancho(L);
+      L += recorta(T * reflejo_final(g.p, ng, B, wl, c, u), reb);
+      break;
+    }
     // En Lambert puro, la única capa se sortea por coseno. Mantener el
     // mismo orden de productos y divisiones que en evalua_capas.
     if (ESCENA_MATE && !CON_RELIEVE_BLENDER) {

@@ -113,18 +113,18 @@ test "el camino mate es exclusivo del modo exacto y se abandona al cambiar una c
     let _ = e.material(area)
     let op = EXACTO | FILTRO_PIXEL
     let mate = op | SOLO_MATE
-    assert especializa_mate(0, e) == 0
-    assert especializa_mate(op, e) == mate
+    assert especializa_lisos(0, e) == 0
+    assert especializa_lisos(op, e) == mate
     assert opciones_de_pose(mate, e) == mate
     assert opciones_de_pose(op, e) == mate
     assert opciones_de_pose(op | BARNIZ | DENTRO, e) == (mate | BARNIZ | DENTRO)
     for bit in [LAMPARAS, BUSCA_CIELO, GUIA, PELO, HUMO, FOTONES, IMAGENES, FAROLES, ALFA] {
-        assert especializa_mate(op | bit, e) == (op | bit)
+        assert especializa_lisos(op | bit, e) == (op | bit)
     }
     for otro in [Material {}, Material { metal: 0.5, ..m }, Material { patron: .Vertices, ..m }, Material { pelo: .Some(Pelo {}), ..m },
                  Material { cristal: 0.5, ..m }, Material { fino: true, ..m }, Material { cara_emisora: .Frente, ..m }] {
         e.materiales[0] = otro
-        assert especializa_mate(op, e) == op
+        assert especializa_lisos(op, e) == op
         assert opciones_de_pose(mate, e) == op
     }
     e.materiales[0] = Material { barniz: 0.5, ..m }
@@ -141,7 +141,7 @@ test "un metal sin asignar conserva la luz mate hasta que lo usa un objeto o una
     let _ = e.objeto(malla, pared, math.Transform.IDENTITY)
     let _ = e.objeto(malla, pared, math.Transform.IDENTITY)
     let mate = EXACTO | SOLO_MATE
-    assert especializa_mate(EXACTO, e) == mate
+    assert especializa_lisos(EXACTO, e) == mate
     e.objetos[1].material = metal
     assert opciones_de_pose(mate, e) == EXACTO
     e.objetos[1].material = pared
@@ -152,33 +152,38 @@ test "un metal sin asignar conserva la luz mate hasta que lo usa un objeto o una
     assert opciones_de_pose(EXACTO, e) == mate
 }
 
-test "el brillo ancho se revisa cuando se anima la rugosidad de un dieléctrico" {
+test "un dieléctrico conserva el programa al animar la rugosidad y cambia al pasar a mate o metal" {
     let e = Escena.nueva()
     let pared = e.material(Material { ior: 1.0 })
     let suelo = e.material(Material { ior: 1.5, rugosidad: 0.5 })
     let malla = e.malla(Malla.vacia())
     let _ = e.objeto(malla, pared, math.Transform.IDENTITY)
     let _ = e.objeto(malla, suelo, math.Transform.IDENTITY)
-    let amplia = EXACTO | BRILLO_ANCHO
+    let lisa = EXACTO | DIELECTRICOS_LISOS
     let mate = EXACTO | SOLO_MATE
-    assert especializa_mate(0, e) == 0
-    assert especializa_mate(EXACTO, e) == amplia
-    assert opciones_de_pose(amplia | ALFA, e) == (EXACTO | ALFA)
-    assert opciones_de_pose(amplia | GUIA, e) == (EXACTO | GUIA)
-    e.materiales[1].rugosidad = 0.49
-    assert opciones_de_pose(amplia, e) == EXACTO
+    assert especializa_lisos(0, e) == 0
+    assert especializa_lisos(EXACTO, e) == lisa
+    assert opciones_de_pose(lisa | ALFA, e) == (EXACTO | ALFA)
+    assert opciones_de_pose(lisa | GUIA, e) == (EXACTO | GUIA)
+    for rugosidad in [0.49f32, 0.25, 0.18, 0.0, 0.5, 1.0] {
+        e.materiales[1].rugosidad = rugosidad
+        assert opciones_de_pose(lisa, e) == lisa
+        assert opciones_de_pose(mate, e) == lisa
+    }
+    e.materiales[1].ior = 0.9
+    assert opciones_de_pose(lisa, e) == EXACTO
     e.materiales[1].ior = 1.0
-    assert opciones_de_pose(amplia, e) == mate
+    assert opciones_de_pose(lisa, e) == mate
     e.materiales[1] = Material { ior: 1.5, rugosidad: 1.0 }
-    assert opciones_de_pose(mate, e) == amplia
+    assert opciones_de_pose(mate, e) == lisa
     e.materiales[1].metal = 0.1
-    assert opciones_de_pose(amplia, e) == EXACTO
+    assert opciones_de_pose(lisa, e) == EXACTO
 }
 
 test "al alternar los tres finales se recupera cada trazador sin duplicarlo" {
     let v = motor.gpu.Tuberia.vacia()
     let mate = VarianteTrazador { opciones: EXACTO | SOLO_MATE, programa: v }
-    let brillo = VarianteTrazador { opciones: EXACTO | BRILLO_ANCHO, programa: v }
+    let brillo = VarianteTrazador { opciones: EXACTO | DIELECTRICOS_LISOS, programa: v }
     let general = VarianteTrazador { opciones: EXACTO, programa: v }
     let otros: Vec<VarianteTrazador> = [mate, brillo]
     assert intercambia(mut otros, general, mate.opciones) is .Some(_)
@@ -193,9 +198,9 @@ test "al alternar los tres finales se recupera cada trazador sin duplicarlo" {
 
 test "un cambio de capacidad invalida la tabla de variantes del rebote final" {
     assert solo_final(SOLO_MATE)
-    assert solo_final(BRILLO_ANCHO)
-    assert solo_final(SOLO_MATE ^ BRILLO_ANCHO)
+    assert solo_final(DIELECTRICOS_LISOS)
+    assert solo_final(SOLO_MATE ^ DIELECTRICOS_LISOS)
     assert !solo_final(BARNIZ)
-    assert !solo_final(BRILLO_ANCHO | GUIA)
+    assert !solo_final(DIELECTRICOS_LISOS | GUIA)
     assert !solo_final(SOLO_MATE | METAL_RUGOSO)
 }
