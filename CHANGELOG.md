@@ -19,6 +19,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 > [!WARNING]
 > **Before you update**
+> - Blood 0.0.30 changes vector math and checksums. Regenerate Vulkan and CPU working frames (CNDL 3 and RCPU 2) before resuming a session.
 > - C API version 4 keeps the existing function signatures. To use `retina_set_lens_shift`, build with the matching header, library and shaders. ([#51])
 > - Raw frames saved before this no longer open: save them again. They now keep the near plane and the lens shift of their camera. ([#51])
 > - Rebuild the shaders to use the memory savings. After that, render any saved raw frames again. ([#61])

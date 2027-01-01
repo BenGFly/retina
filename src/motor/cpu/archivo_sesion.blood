@@ -1,10 +1,10 @@
-// RCPU 1 conserva RGB lineal ya limpio para volver a revelar en la sesión.
+// RCPU 2 conserva RGB lineal ya limpio para volver a revelar en la sesión.
 // No tiene los planos de trabajo del crudo Vulkan. Enteros y flotantes IEEE
 // en orden de menor a mayor peso. La suma cubre la cabecera y la carga.
 namespace motor
 
 priv const TIPO_SESION_CPU: u32 = 0x5550_4352
-priv const VERSION_SESION_CPU: u32 = 1
+priv const VERSION_SESION_CPU: u32 = 2
 priv const CAB_SESION_CPU: u64 = 48
 
 priv fn tam_sesion_cpu(a: Ajustes) -> u64 fails { ErrorCrudo } {

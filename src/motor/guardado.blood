@@ -24,7 +24,7 @@ priv struct FichaCrudo {
 // 132: plano cercano y desvío de la lente. 144: reservado. 152: suma de cabecera y carga. Siguen luz, albedo, normales (12 B/px cada uno)
 // y, si había movimiento, los pasos (20 B/px). No se vuelca la representación de una estructura de Blood.
 priv const INICIO_CRUDO: u32 = 0x4C44_4E43   // CNDL
-priv const VERSION_CRUDO: u32 = 2
+priv const VERSION_CRUDO: u32 = 3
 priv const CAB_CRUDO: u64 = 160
 priv const CON_PASOS: u32 = 1
 priv const COMPRIMIDO: u32 = 2

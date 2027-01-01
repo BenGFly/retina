@@ -139,12 +139,12 @@ test "clave del crudo: omite direcciones y relleno, distingue mapas y posturas" 
     }
 }
 
-// Los dos números son las claves que daba el motor antes de que hubiera pasadas, con estos mismos ajustes.
+// Los dos números son las claves obtenidas con Blood 0.0.30 sin añadir el campo de pasadas, con estos mismos ajustes.
 test "clave del crudo: lo guardado antes de las pasadas no se mezcla con lo nuevo" {
     let c = claves_de(Escena.nueva(), programas_prueba(), 0)
     let a = Ajustes { ancho: 1920, alto: 1080, trozos: 8, muestras: 16 }
     let b = Ajustes { muestras: 64, ..a }
     // Sin pasadas la imagen es la de siempre y lo guardado sigue valiendo. Con ellas algún píxel cambia un poco.
-    assert pasadas(a) == 1 && clave_para(c, a, 5, true).valor == 18255383218075781260
-    assert pasadas(b) == 4 && clave_para(c, b, 5, true).valor != 956132497421327729
+    assert pasadas(a) == 1 && clave_para(c, a, 5, true).valor == 1294426273286484997
+    assert pasadas(b) == 4 && clave_para(c, b, 5, true).valor != 18141143947674497419
 }
