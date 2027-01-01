@@ -206,18 +206,30 @@ priv const DENTRO: u64 = 2147483648
 priv const METAL_RUGOSO: u64 = 4u64 << 32
 /// Solo los renders que piden esta opción compilan el rayo adicional.
 priv const NORMAL_CENTRAL: u64 = 8u64 << 32
-/// Todos los materiales son lisos, opacos y solo difusos. Una pose puede invalidarlo.
+/// Todos los materiales en uso son lisos, opacos y solo difusos. Una pose puede invalidarlo.
 priv const SOLO_MATE: u64 = 16u64 << 32
 
-priv fn especializa_mate(opciones: u64, materiales: [Material]) -> u64 {
+priv fn mate_liso(m: Material) -> bool {
+    m.ior == 1.0 && m.metal == 0.0 && m.cristal == 0.0 && m.patron == .Liso && m.cara_emisora == .Ambas &&
+        !(m.pelo is .Some(_)) && funciones_de(m) == 0
+}
+
+priv fn especializa_mate(opciones: u64, e: Escena) -> u64 {
     // Las capacidades añadidas se conservan, pero la elección del estimador
     // depende de la pose actual. Una misma pose ha de dar las mismas muestras.
     let base = opciones ^ (opciones & SOLO_MATE)
     let otras = IMAGENES | ALFA | HUMO | PELO | LAMPARAS | BUSCA_CIELO | GUIA | FOTONES | FAROLES
-    if (base & (EXACTO | otras)) != EXACTO || materiales.len() == 0 { return base }
-    for m in materiales {
-        if m.ior != 1.0 || m.metal != 0.0 || m.cristal != 0.0 || m.patron != .Liso || m.cara_emisora != .Ambas ||
-           (m.pelo is .Some(_)) || funciones_de(m) != 0 { return base }
+    if (base & (EXACTO | otras)) != EXACTO || e.materiales.len() == 0 { return base }
+    for m in e.materiales {
+        if mate_liso(m) { continue }
+        // Un material reservado para otra toma no cambia la luz. Si la malla
+        // elige por triángulo, evitamos recorrer todas las caras en cada pose
+        // y solo especializamos cuando la tabla entera es mate.
+        if e.objetos.len() == 0 { return base }
+        for o in e.objetos {
+            if !mate_liso(e.materiales[o.material.to_u64()]) || e.mallas[o.malla].mats.len() > 0 { return base }
+        }
+        break
     }
     base | SOLO_MATE
 }
@@ -291,9 +303,9 @@ pub fn Render.adapta(mut r: Render, e: Escena) needs { std.Unsafe, motor.nativo.
 }
 
 // Una pose puede dar barniz o luz interior a un material que no los tenía al abrir.
-priv fn amplia_capas(mut r: Render, materiales: [Material])
+priv fn amplia_capas(mut r: Render, e: Escena)
 needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Error } {
-    let todas = con_capas(r.r.opciones, materiales)
+    let todas = opciones_de_pose(r.r.opciones, e)
     if todas == r.r.opciones { return }
     let t0 = std.perf.now_ns()
     rehace(mut r, todas)?
@@ -303,7 +315,11 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
 priv fn con_capas(opciones: u64, materiales: [Material]) -> u64 {
     let todas = opciones
     for m in materiales { todas = todas | (funciones_de(m) & (BARNIZ | DENTRO)) }
-    especializa_mate(todas, materiales)
+    todas
+}
+
+priv fn opciones_de_pose(opciones: u64, e: Escena) -> u64 {
+    especializa_mate(con_capas(opciones, e.materiales.view_of()), e)
 }
 
 priv fn rehace(mut r: Render, todas: u64)

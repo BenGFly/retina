@@ -337,7 +337,7 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama } fails { motor.gpu.Err
     }
     for x in r.filtro { zq.f32(x) }
 
-    amplia_capas(mut r, e.materiales.view_of())?
+    amplia_capas(mut r, e)?
     let zm = motor.nativo.Zona { base: base + r.r.mats, uso: 0, tam: r.r.huesos - r.r.mats }
     for m in e.materiales {
         if r.imagenes.len() == 0 && m.con_texturas() {

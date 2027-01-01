@@ -108,21 +108,46 @@ test "el paso de los vecinos depende del bloque de envío de ambos programas" {
 test "el camino mate es exclusivo del modo exacto y se abandona al cambiar una capa en la pose" {
     let m = Material { ior: 1.0 }
     let area = Material { ior: 1.0, base: math.Vec3.ZERO, emision: math.Vec3.ONE }
+    let e = Escena.nueva()
+    let _ = e.material(m)
+    let _ = e.material(area)
     let op = EXACTO | FILTRO_PIXEL
     let mate = op | SOLO_MATE
-    assert especializa_mate(0, [m, area]) == 0
-    assert especializa_mate(op, [m, area]) == mate
-    assert con_capas(mate, [m, area]) == mate
-    assert con_capas(op, [m, area]) == mate
-    assert con_capas(op | BARNIZ | DENTRO, [m, area]) == (mate | BARNIZ | DENTRO)
+    assert especializa_mate(0, e) == 0
+    assert especializa_mate(op, e) == mate
+    assert opciones_de_pose(mate, e) == mate
+    assert opciones_de_pose(op, e) == mate
+    assert opciones_de_pose(op | BARNIZ | DENTRO, e) == (mate | BARNIZ | DENTRO)
     for bit in [LAMPARAS, BUSCA_CIELO, GUIA, PELO, HUMO, FOTONES, IMAGENES, FAROLES, ALFA] {
-        assert especializa_mate(op | bit, [m, area]) == (op | bit)
+        assert especializa_mate(op | bit, e) == (op | bit)
     }
     for otro in [Material {}, Material { metal: 0.5, ..m }, Material { patron: .Vertices, ..m }, Material { pelo: .Some(Pelo {}), ..m },
                  Material { cristal: 0.5, ..m }, Material { fino: true, ..m }, Material { cara_emisora: .Frente, ..m }] {
-        assert especializa_mate(op, [m, otro]) == op
-        assert con_capas(mate, [m, otro]) == op
+        e.materiales[0] = otro
+        assert especializa_mate(op, e) == op
+        assert opciones_de_pose(mate, e) == op
     }
-    assert con_capas(mate, [Material { barniz: 0.5, ..m }]) == (op | BARNIZ)
-    assert con_capas(mate, [Material { translucido: 0.5, ..m }]) == (op | DENTRO)
+    e.materiales[0] = Material { barniz: 0.5, ..m }
+    assert opciones_de_pose(mate, e) == (op | BARNIZ)
+    e.materiales[0] = Material { translucido: 0.5, ..m }
+    assert opciones_de_pose(mate, e) == (op | DENTRO)
+}
+
+test "un metal sin asignar conserva la luz mate hasta que lo usa un objeto o una cara" {
+    let e = Escena.nueva()
+    let metal = e.material(Material { metal: 1.0 })
+    let pared = e.material(Material { ior: 1.0 })
+    let malla = e.malla(Malla.vacia())
+    let _ = e.objeto(malla, pared, math.Transform.IDENTITY)
+    let _ = e.objeto(malla, pared, math.Transform.IDENTITY)
+    let mate = EXACTO | SOLO_MATE
+    assert especializa_mate(EXACTO, e) == mate
+    e.objetos[1].material = metal
+    assert opciones_de_pose(mate, e) == EXACTO
+    e.objetos[1].material = pared
+    assert opciones_de_pose(EXACTO, e) == mate
+    e.mallas[malla].mats.push(metal)
+    assert opciones_de_pose(mate, e) == EXACTO
+    e.materiales[metal.to_u64()] = Material { ior: 1.0 }
+    assert opciones_de_pose(EXACTO, e) == mate
 }
