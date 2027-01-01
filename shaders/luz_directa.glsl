@@ -221,6 +221,8 @@ vec3 luz_directa(vec3 p, vec3 ng, mat3 B, vec3 wo, Capas c, int modo, float sin_
       else while (a < b) { uint m = (a + b) >> 1; if (ls.d[m].acum > e) b = m; else a = m + 1u; }
       Luz l = ls.d[a]; vec2 u = pareja && j != 0u ? vec2(.99999994) - u0 : fract(u0 + float(j) * vec2(.7548777, .5698403)); float su = sqrt(u.x); vec2 bc = vec2(su * (1. - u.y), su * u.y);
       vec3 nl = cross(l.e1, l.e2); float dob = length(nl);
+      // Al tomar una muestra por triángulo también puede tocar uno sin área.
+      if (EXACTO && !(dob > 0.)) continue;
       float area = solo_fuente ? area_mate(l, p, nl, dob, u, bc) : .5 * dob;
       vec3 q = l.p + bc.x * l.e1 + bc.y * l.e2, d = q - p; float d2 = dot(d, d), t = sqrt(d2); d /= t;
       nl /= dob; float cl = abs(dot(nl, d));
