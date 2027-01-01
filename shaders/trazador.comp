@@ -128,6 +128,8 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
   // En exacto, la última muestra directa ha cedido parte de su peso al sorteo del material.
   // Se sigue esa dirección solo hasta el emisor, sin iluminar otra superficie.
   // También se reserva esa consulta al agotar los 40 pasos de seguridad.
+  // Los tres cortes con ++reb conservan el orden del camino normal.
+  // Al contar después del corte, Vela tarda más en la RTX 5070.
   uint limite = EXACTO ? 41u : 40u;
   for (uint paso_n = 0u; paso_n < limite; paso_n++) {
     if (EXACTO && paso_n == 40u && !conexion) break;
@@ -196,8 +198,8 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
         caustica = 0u;
         vec3 p = o + d * t; T *= h.color; if (!hecho) { alb = min(talb * h.color, vec3(1.)); nor = vec3(0.); hecho = true; }
         Capas c; if (CON_GUIA) g_luces = de_zona = luces1; vec3 dl = directa(p, vec3(0.), mat3(1.), -d, c, 2, 0., h.adelante) * T; if (CON_GUIA) g_luces = luces1 = false; dl = recorta(dl, reb); L += dl;
-        if (!EXACTO && reb >= T_.rebotes) break;
-        solo_fuente = false; conexion = ultima; ++reb; ++motas;
+        if (++reb > T_.rebotes && !EXACTO) break;
+        solo_fuente = false; conexion = ultima; ++motas;
         vec3 v = rebota_humo(d, h.adelante, azar2()); pdf = fase(dot(d, v), h.adelante); d = v; o = p; ori = p; difuso = true; primera = false; abre = 1.; if (CON_PUNTOS) rebote_ancho(L);
         if (!conexion && !sigue(T, max(T.x, max(T.y, T.z)), reb, L)) break;
         continue;
@@ -228,8 +230,8 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
         if (CON_GUIA) g_luces = luces1 = false;
         dl = recorta(dl, reb);
         L += dl;
-        if (!EXACTO && reb >= T_.rebotes) break;
-        solo_fuente = false; conexion = ultima; ++reb;
+        if (++reb > T_.rebotes && !EXACTO) break;
+        solo_fuente = false; conexion = ultima;
         vec3 f = sigue_fibra(h, d, pdf);
         if (!(pdf > 0.)) break;
         T *= f / pdf; o = h.p; ori = o; difuso = false; primera = false; abre = 1.; if (CON_PUNTOS) rebote_ancho(L); if (CON_CACHE) huella = -1e9;
@@ -398,9 +400,9 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
       L += recorta(T * recoge_fotones(sitio, ng, B, wl, c, ps, reb, false), reb);
       caustica = 1u;
     }
-    if (!EXACTO && reb >= T_.rebotes) break;
+    if (++reb > T_.rebotes && !EXACTO) break;
     if (ultima && (solo_fuente || (T_.n_luces == 0u && !g_otra_fuente))) break;
-    conexion = !solo_fuente && ultima; ++reb;
+    conexion = !solo_fuente && ultima;
     vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
     if (!EXACTO && !sigue(T, fuerza, reb, L)) break;
     // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va.
