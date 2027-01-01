@@ -2,6 +2,22 @@
 #include <cassert>
 
 int main() {
+    // Dos zonas con pesos aprendidos. Al reducir los tramos, solo se
+    // borran las sumas y los acumulados de luces de ambas zonas.
+    Escena antes{}, ahora{};
+    antes.ancho = 32; antes.alto = antes.trozos = antes.muestras = antes.reparto = 1;
+    antes.cab.opciones = 1u << 25;
+    antes.tramos_activos = 2;
+    ahora = antes;
+    Muestreo guia(antes);
+    std::vector<unsigned char> datos(guia.guia, 1);
+    guia.cambia_guia(datos.data(), antes, ahora);
+    assert(std::count(datos.begin(), datos.end(), 1) == 2 * 811 * 4);
+    ahora.tramos_activos = 1;
+    guia.cambia_guia(datos.data(), antes, ahora);
+    for (size_t i = 0; i < datos.size(); ++i)
+        assert(datos[i] == (i % (811*4) < (811-257)*4));
+
     Escena e{};
     e.ancho = 1920; e.alto = 1080; e.trozos = 8; e.muestras = 2; e.reparto = 1;
     Muestreo simple(e);

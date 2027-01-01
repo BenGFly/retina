@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         pon(luz, 64+152, 1u);
         pon(luz, 524, 0u);
         for (int i = 1; i <= 128; ++i) pon(luz, 856+4*i, 1u);
-        analiza(luz.data(), luz.size());
+        assert(analiza(luz.data(), luz.size()).tramos_activos == 1);
         auto invalida = [&](size_t pos, uint32_t valor) {
             auto mala = luz;
             pon(mala, pos, valor);

@@ -19,7 +19,7 @@ def prepara(copia):
     argumento = "layout(set = 0, binding = 1) uniform accelerationStructureEXT retinaAS;"
     consultas = {"fotones.comp": 3, "lente.glsl": 1, "luz_directa.glsl": 2,
                  "movimiento.comp": 2, "piel_luz.glsl": 1, "trazador.comp": 3}
-    pendientes = set(consultas) | {"texturas.glsl"}
+    pendientes = set(consultas) | {"texturas.glsl", "guia.glsl"}
     for ruta in FUENTES.rglob("*"):
         if ruta.suffix not in {".glsl", ".comp"}:
             continue
@@ -34,6 +34,14 @@ def prepara(copia):
         texto = cambia("accelerationStructureEXT(T_.acel)", "retinaAS", consultas.get(ruta.name, 0))
         if ruta.stem in RAYOS and ruta.suffix == ".comp":
             texto = cambia(extension, extension + "\n" + argumento)
+        if ruta.name == "guia.glsl":
+            # El último candidato puede redondearse a 1. La cola vacía de la
+            # postura actual tampoco se puede sortear con pesos anteriores.
+            texto = cambia("uint sortea_tramo(inout float u) {",
+                           "uint sortea_tramo(inout float u) {\n  u = min(u, .99999994f);")
+            texto = cambia("float p = z.acum[a], q = z.acum[a + 1u];",
+                           "if (tramos_luz().desde[a] >= T_.n_luces) a = tramo_de(T_.n_luces - 1u);\n"
+                           "  float p = z.acum[a], q = z.acum[a + 1u];")
         if ruta.name == "texturas.glsl":
             # Dos interfaces separadas: en la directa se eliminan las nueve
             # vistas y sus muestreadores. En la otra se conservan las capas.

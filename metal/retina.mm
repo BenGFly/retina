@@ -461,6 +461,7 @@ void traza(id<MTLCommandQueue> cola, Programas& programas, const std::string& en
             Bufer siguiente = lee(gpu, entrada + "." + std::to_string(envio));
             Escena nueva = analiza(siguiente.contents, siguiente.length);
             if (!e.siguiente(nueva)) falla("Instantes incompatibles o desordenados");
+            if (guia) m.cambia_guia(guia.contents, e, nueva);
             if (!e.mismo_programa(nueva)) {
                 programa = programas.carga(nueva.cab.blender ? @"trazador_luces.metallib" : @"trazador.metallib", &nueva);
                 if (programa.maxTotalThreadsPerThreadgroup < grupo.width * grupo.height)

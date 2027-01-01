@@ -9,6 +9,16 @@ struct Muestreo {
     uint32_t lado;
     bool rebaja;
     size_t filas, cola, guia, ruleta, cache;
+    // LucesZona ocupa el final de cada zona en guia.glsl (sumas y acumulados).
+    static constexpr size_t luces_zona = 4 * (2 * 128 + 1);
+    static constexpr size_t zona = 4 * (4 + 17 + 16 * 17 + 256 + 5) + luces_zona;
+    void cambia_guia(void* datos, const Escena& antes, const Escena& ahora) const {
+        if (ahora.tramos_activos >= antes.tramos_activos) return;
+        // La tabla de direcciones sigue siendo válida aunque desaparezcan luces.
+        for (size_t fin = zona; fin <= guia; fin += zona)
+            std::memset(static_cast<char*>(datos) + fin - luces_zona, 0, luces_zona);
+    }
+
     explicit Muestreo(const Escena &e, uint32_t fijo = 0) : ancho(e.ancho), alto(e.alto), trozos(e.trozos*e.partes) {
         auto grupos = [](uint32_t n, uint32_t lado) { return 1u + (n - 1u) / lado; };
         zx = grupos(ancho, 16); zy = grupos(alto, 16);
@@ -24,7 +34,6 @@ struct Muestreo {
         cache = !exacto && (opciones & (1u << 26)) ? size_t(36) << exponente : 0;
         lado = cache ? e.lado_cache : 0;
         ruleta = opciones & (1u << 27) ? size_t(20) * bx * by : 0;
-        constexpr size_t zona = 4 * (4 + 17 + 16 * 17 + 256 + 5 + 2 * 128 + 1);
         guia = opciones & (1u << 25) ? zona * zx * zy : 0;
         rondas = e.reparto > 1 ? std::min(16u, std::max(e.cristal, e.reparto)) : 1;
         filas = std::max<size_t>(2, (262144 / (size_t(ancho) * e.muestras)) & ~size_t(1));

@@ -48,7 +48,7 @@ struct Escena {
     Revelado revelado;
     DatosFotos fotos;
     bool vivos = false;
-    uint32_t lado_cache = 16;
+    uint32_t lado_cache = 16, tramos_activos = 0;
     uint32_t toma = 0, fases = 1, partes = 1;
     float obturador = 0;
     std::vector<uint32_t> baldosas;
@@ -259,6 +259,7 @@ inline Escena analiza(const void* blob, size_t bytes) {
         for (unsigned i = 1; i <= 128; ++i) {
             const auto fin = u32(tramos+4*i);
             exige(desde <= fin && fin <= n_luces && (desde != fin || fin == n_luces), "Tramo de luces incorrecto");
+            if (desde < fin) ++e.tramos_activos;
             desde = fin;
         }
         exige(desde == n_luces, "Tabla de luces incompleta");
