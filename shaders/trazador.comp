@@ -400,7 +400,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     }
     if (!EXACTO && reb >= T_.rebotes) break;
     if (ultima && (solo_fuente || (T_.n_luces == 0u && !g_otra_fuente))) break;
-    conexion = ultima; ++reb;
+    conexion = !solo_fuente && ultima; ++reb;
     vec3 r = T * color; float fuerza = max(r.x, max(r.y, r.z));
     if (!EXACTO && !sigue(T, fuerza, reb, L)) break;
     // Los mismos dos números eligen la capa (`u.x`), si se sigue la tabla de la zona (`u.y`) y, con lo que sobra, hacia dónde se va.
@@ -411,8 +411,7 @@ vec3 camino(vec3 o, vec3 d, float t0, out vec3 alb, out vec3 nor) {
     // pesaba por veinte. En el modo normal el camino suele acabar antes en la caché de luz. En metal la raíz quitaba
     // un 5 % de error, pero en una T4 tardaba un 12 % más. En el pelo y en el humo tampoco compensa.
     vec2 u = azar2(); vec3 il;
-    bool aplaza = ESCENA_LISA && (!ESCENA_DIELECTRICA || fuerza >= .01);
-    if (EXACTO && reb > (aplaza ? 3u : 2u) && !sigue(T, sqrt(fuerza), reb, L, u.x)) break;
+    if (EXACTO && reb > (ESCENA_LISA && (!ESCENA_DIELECTRICA || fuerza >= .01) ? 3u : 2u) && !sigue(T, sqrt(fuerza), reb, L, u.x)) break;
     if (espejo_final) {
       if (CON_PUNTOS && c.a > ANCHO) rebote_ancho(L);
       L += recorta(T * reflejo_final(g.p, ng, B, wl, c, u), reb);
