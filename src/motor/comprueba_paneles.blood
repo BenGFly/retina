@@ -142,13 +142,20 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Stdio, std.sys
     let radiancia = (PI / exacta(c)).to_f32() / BLANCO
     let a = motor.Ajustes { ancho: 64, alto: 64, trozos: 1, muestras: 128, rebotes: 0, exacto: true, limpiar: false, validar: true }
     let mal: u8 = 0
-    for forma in ["par", "invertida", "cuatro", "mitad"] {
+    for forma in ["par", "invertida", "cuatro", "cinco", "mitad"] {
         let e = escena()
         e.lamparas = []
         let g = e.mallas[0].clone()
         // El triángulo sin área no puede anular el que sí ilumina.
         if forma == "mitad" { g.indices = [0, 1, 2, 0, 2, 2] }
         if forma == "invertida" { g.indices = [0, 1, 2, 0, 3, 2] }
+        // Cinco áreas distintas obligan a recorrer tramos pares e impares
+        // de la distribución acumulada. El panel sigue siendo el mismo.
+        if forma == "cinco" {
+            motor.formas.vertice(mut g, p(0.2, -0.25, 0.0), math.Vec3.Z, 0.0, 0.0)
+            motor.formas.vertice(mut g, p(-0.4, -1.0, 0.0), math.Vec3.Z, 0.0, 0.0)
+            g.indices = [0, 5, 4, 5, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
+        }
         if forma == "cuatro" {
             motor.formas.vertice(mut g, math.Vec3.ZERO, math.Vec3.Z, 0.0, 0.0)
             g.indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]
