@@ -130,7 +130,7 @@ node herramientas/retina.mjs render frame=128 object=caterpillar out=a.png
 - **Re-render one object.** The rest of the frame is kept, and the answer says so when something outside may be out of date.
 - **Answers are data.** One line of JSON: how much the picture changed, where, and how long it took. An agent knows whether its edit did anything before opening the image.
 - **Flicker is a number.** A model that looks at stills cannot see a video shimmer. `strip` measures it, points to the worst regions and compares with the last try.
-- **Check a cut before rendering.** [`continuity`](docs/continuity.md) follows projected points from a Blood scene on the CPU. With FFmpeg it can also flag unexpected cuts and holds in a finished video and return the frames around them.
+- **Check a cut before rendering.** [`continuity`](docs/continuity.md) (`node herramientas/retina.mjs continuity tracks=...`, Spanish alias `continuidad`, plus the MCP `continuity` tool) follows projected points from a Blood scene on the CPU. With FFmpeg it can also flag unexpected cuts and holds in a finished video and return the frames around them.
 - **Mistakes are cheap.** A wrong field changes nothing and the error lists the valid ones. `undo` goes back.
 - **Films are code.** Models, materials, animation and cuts live in one Blood file, with no binary project. Agents can write it, people can review the diff, and it recompiles in about two seconds.
 - **Several agents, one GPU.** Jobs take turns, so nobody spoils anybody's timings.
@@ -190,7 +190,7 @@ The first run warms up each build. The table shows median load time and peak GPU
 
 The GPU remains the default. For the experimental [CPU renderer](#cpu-renderer), skip the GPU setup below.
 
-You need [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang 16 or newer, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), [Open Image Denoise](https://www.openimagedenoise.org/) 2.5, [FFmpeg](https://ffmpeg.org/) for the videos and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
+You need [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang 16 or newer, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), [Open Image Denoise](https://www.openimagedenoise.org/) 2.5, [Node.js](https://nodejs.org/) 22+ for the CLI/MCP/continuity tools, [FFmpeg](https://ffmpeg.org/) for the videos and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
 
 ### Windows 10 or 11
 
@@ -243,7 +243,7 @@ The arguments are `file.glb [folder] [first] [last] [step] [width] [shutter step
 
 Retina uses the first perspective camera unless you name one. A missing named camera fails. With no camera it fits one view to up to 49 poses across the animation, including skin and shape keys. Fast motion between samples can still leave the frame. The studio sky and sun stay on. Imported punctual lights follow their nodes. Without them, an emissive sphere adds direct light and reflections while staying hidden from the camera.
 
-For a live session, set `GLB_FILE` and optionally `GLB_CAMARA` in the environment, then run `node herramientas/retina.mjs open glb`. Check the import warnings for skipped features.
+For a live session, set `GLB_FILE` and optionally `GLB_CAMARA` in the environment, then run `node herramientas/retina.mjs open glb`. Check the import warnings for skipped features. `cortos.glb` supports Vulkan only; for a CPU still of a GLB, use `cortos.carga scene.glb --cpu frame.png ...`.
 
 ### CPU renderer
 

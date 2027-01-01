@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Report all findings for this revision
-        uses: hashgraph-online/blood-scanner@adc567eae3de3145fafab1993d873a3d47d89c32 # action-v0.17.0
+        uses: hashgraph-online/blood-scanner@6f880f514172ffc21c5c8cc2c83796ac50f5627b # action-v0.20.1
         with:
           plugin_dir: .
           format: json
