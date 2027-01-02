@@ -5,7 +5,7 @@ description: Check Retina tracks or rendered video for jumps, holds, framing and
 
 # retina-continuity
 
-Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.23](https://github.com/anomalyco/blood/blob/v0.0.23/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
+Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
 
 Use Node from the checkout. Copy the two JSON files from this skill’s examples directory if installed separately. The wheel should move ten pixels per frame. At frame 32 the original goes too far, then reverses.
 

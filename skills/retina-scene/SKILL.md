@@ -5,7 +5,7 @@ description: Author Retina films in Blood, tune lighting and materials in a live
 
 # retina-scene
 
-Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.23](https://github.com/anomalyco/blood/blob/v0.0.23/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
+Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
 
 Start from [Vela](https://github.com/BenGFly/retina/blob/main/src/cortos/vela.blood) for a character or [Feria](https://github.com/BenGFly/retina/blob/main/src/cortos/feria.blood) for multiple shots. For a new film copy the closest example into src/cortos, give it a unique namespace and build its main. Pair each motor.Render.nuevo with defer r.cierra() immediately. Keep the film source with the project.
 
