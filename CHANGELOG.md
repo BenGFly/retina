@@ -31,7 +31,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Changed
 
 - Animated Vulkan frames reuse unchanged scene data and mesh lights. Retina skips or refits the top-level acceleration structure between shutter slices. ([#74])
-- Build Retina with Blood 0.0.30. Thanks to @maxffarrell. ([#70])
+- Build Retina with Blood 0.0.30. Thanks to @maxffarrell. ([#75], [#70])
 
 ## [0.0.6] - 2027-01-01
 
@@ -250,6 +250,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#75]: https://github.com/BenGFly/retina/pull/75
 [#74]: https://github.com/BenGFly/retina/pull/74
 [#72]: https://github.com/BenGFly/retina/pull/72
 [#71]: https://github.com/BenGFly/retina/pull/71
