@@ -222,6 +222,16 @@ priv fn probabilidad_luz(f: f32, suma: f64, mut acum: f64, ultima: bool) -> [f32
     [p.to_f32(), if ultima { 2.0 } else { acum.to_f32() }]
 }
 
+// En el bucle de los emisores esta multiplicación evita tres llamadas
+// por vértice cuando el compilador deja fuera de línea la suma de vectores.
+// El orden de los productos y sumas es el de Transform.transform_point3.
+@inline(always)
+priv fn punto_de_luz(t: math.Transform, v: math.Vec3) -> math.Vec3 {
+    math.Vec3.new(t.x_axis.x * v.x + t.y_axis.x * v.y + t.z_axis.x * v.z + t.translation.x,
+                  t.x_axis.y * v.x + t.y_axis.y * v.y + t.z_axis.y * v.z + t.translation.y,
+                  t.x_axis.z * v.x + t.y_axis.z * v.y + t.z_axis.z * v.z + t.translation.z)
+}
+
 /// Escribe la lista de triángulos que dan luz y, detrás, los tramos en que se divide.
 priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, emisores: [u64], mut subida: SubidaInstante,
                        mut fuerza: Vec<f32>, previo: u64 = 0, actual: u64 = 0,
@@ -263,14 +273,14 @@ priv fn escribe_luces(mut z: motor.nativo.Zona, e: Escena, emisores: [u64], mut 
         let reutiliza = malla.n_vertices() <= cuantos * 2 && cuantos > 3
         if reutiliza {
             puntos.clear()
-            for v in 0..malla.n_vertices() { puntos.push(t.transform_point3(malla.punto(v))) }
+            for v in 0..malla.n_vertices() { puntos.push(punto_de_luz(t, malla.punto(v))) }
         }
         for k in 0..cuantos {
             let a = malla.indices[k * 3].to_u64()
             let b = malla.indices[k * 3 + 1].to_u64()
             let c = malla.indices[k * 3 + 2].to_u64()
             let (p, q, r) = if reutiliza { (puntos[a], puntos[b], puntos[c]) } else {
-                (t.transform_point3(malla.punto(a)), t.transform_point3(malla.punto(b)), t.transform_point3(malla.punto(c)))
+                (punto_de_luz(t, malla.punto(a)), punto_de_luz(t, malla.punto(b)), punto_de_luz(t, malla.punto(c)))
             }
             let ab = q.sub(p)
             let ac = r.sub(p)

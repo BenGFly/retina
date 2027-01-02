@@ -399,3 +399,26 @@ test "el reparto de emisores conserva el orden y solo reserva caras de luces vá
     assert lista.triangulos == MAX_LUCES
     assert lista.objetos.len() == 2 && lista.objetos[0] == 3 && lista.objetos[1] == 11
 }
+
+test "las luces transforman los vértices en el mismo orden que el resto de la escena" {
+    let t = math.Transform.IDENTITY
+    t.x_axis = math.Vec3.new(-2.0, 0.125, -0.5)
+    t.y_axis = math.Vec3.new(0.7, 0.3, 0.0)
+    t.z_axis = math.Vec3.new(0.4, -0.125, 1.0)
+    t.translation = math.Vec3.new(16777216.0, -0.2, 0.01)
+    let valores: [f32; 8] = [-8388608.0, -0.7, -0.0, 0.0, 0.02, 0.3, 2.0, 8388608.0]
+    for m in [math.Transform.IDENTITY, t] {
+        for x in valores {
+            for y in valores {
+                for z in valores {
+                    let p = math.Vec3.new(x, y, z)
+                    let a = m.transform_point3(p)
+                    let b = punto_de_luz(m, p)
+                    assert std.f32.to_bits(a.x) == std.f32.to_bits(b.x)
+                    assert std.f32.to_bits(a.y) == std.f32.to_bits(b.y)
+                    assert std.f32.to_bits(a.z) == std.f32.to_bits(b.z)
+                }
+            }
+        }
+    }
+}
