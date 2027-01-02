@@ -110,7 +110,7 @@ priv fn Clave.tramo(mut h: Clave, p: u64, tam: u64) needs { std.Unsafe } {
 }
 
 /// Mismo reparto que escribe_instante. Los campos de 64 bits de Toma son direcciones, también en el filtro directo.
-priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, pesos: u64, luces: u32) needs { std.Unsafe } {
+priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, pesos: u64, luces: u32, origen_luces: u64 = 0) needs { std.Unsafe } {
     h.tramo(p + 64, 192)
     h.tramo(p + 264, 24)
     h.tramo(p + 296, 12)
@@ -150,7 +150,7 @@ priv fn suma_instante(mut h: Clave, p: u64, r: Reparto, e: Escena, huesos: u64, 
     h.tramo(p + r.huesos, 48 * huesos)
     h.tramo(p + r.formas, 4 * pesos)
     h.tramo(p + r.humos, 96 * e.humos.len())
-    h.tramo(p + r.luces, 72 * luces.to_u64())
+    h.tramo(if origen_luces != 0 { origen_luces } else { p + r.luces }, 72 * luces.to_u64())
 }
 
 /// Dos cámaras, dos listas de transformaciones sin direcciones y los huesos y expresiones de ambos lados.

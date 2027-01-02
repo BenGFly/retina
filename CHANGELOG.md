@@ -22,6 +22,10 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 - An optional [Metal renderer](metal/README.md) for Apple Silicon supports stills, animation and live sessions. Thanks to @maxffarrell. ([#72])
 
+### Changed
+
+- Animated Vulkan frames reuse unchanged scene data and mesh lights. Retina skips or refits the top-level acceleration structure between shutter slices. ([#74])
+
 ## [0.0.6] - 2027-01-01
 
 Retina now renders USD stages through Hydra, opens animated GLB scenes, runs an opt-in native Blood CPU tracer, checks motion and video continuity offline and ships five portable agent skills. Hair uses less GPU memory, batch cuts skip unrelated neighbours and exact mode keeps last-bounce light energy.
@@ -239,6 +243,7 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#74]: https://github.com/BenGFly/retina/pull/74
 [#72]: https://github.com/BenGFly/retina/pull/72
 [#71]: https://github.com/BenGFly/retina/pull/71
 [#69]: https://github.com/BenGFly/retina/pull/69

@@ -201,8 +201,14 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
     // Se reserva el máximo de luces solo en memoria auxiliar.
     let zl = motor.nativo.Zona.nueva(MAX_LUCES * 72 + TAM_TRAMOS)
     defer zl.cierra()
-    let inicio: Vec<i32> = []
-    let luces = escribe_luces(mut zl, e, mut inicio)
+    let inicio: Vec<i32> = Vec.with_capacity(no)
+    let emisores = Emisores {}
+    for i in 0..no {
+        let o = e.objetos[i]
+        inicio.push(primera_luz(mut emisores, i, o.visible, e.materiales[o.material.to_u64()], e.mallas[o.malla]))
+    }
+    let fuerzas: Vec<f32> = []
+    let luces = escribe_luces(mut zl, e, emisores.objetos.view_of(), mut SubidaInstante {}, mut fuerzas)
     // Si todos los emisores tienen área cero, escribe_luces descarta la
     // tabla después de asignar los índices provisionales de las instancias.
     if luces == 0 {
@@ -239,7 +245,8 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
     let zs = motor.nativo.Zona { base: base + humos, uso: 0, tam: cam_mov - humos }
     for h in e.humos { escribe_humo(mut zs, h) }
     let zq = motor.nativo.Zona { base: base + 64 + TAM_TOMA, uso: 0, tam: vk - 64 - TAM_TOMA }
-    let faroles = escribe_faroles(mut zq, e, mut inicio)
+    let de_lente: Vec<bool> = Vec.filled(no, false)
+    let faroles = escribe_faroles(mut zq, e, mut de_lente)
     let funciones_luz = escribe_lamparas(mut zq, e.lamparas, blender)?
     for x in filtro { zq.f32(x) }
     let zt = motor.nativo.Zona { base: base + tamanos, uso: 0, tam: no * 8 }
@@ -265,7 +272,7 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
             if !m.cambia() { fijas[o.malla] = .Some(nueva) }
             nueva
         }
-        let farol = inicio[i] == FAROL
+        let farol = de_lente[i]
         escribe_filas(mut zv, if farol { o.t.mul(math.Transform.from_scale(math.Vec3.splat(FAROL_MAYOR))) } else { o.t })
         let cara = caras[o.malla]
         let cornea = g.mats == 0 && material.sin_sombra && material.cristal > 0.0
@@ -283,7 +290,7 @@ needs { std.Unsafe, motor.nativo.Win, std.tasks.Tasks } fails { motor.gpu.Error 
         zi.u64(g.indices)
         zi.u64(g.mats)
         zi.u32(o.material)
-        zi.u32(if m.curvas { 0xFFFF_FFFEu32 } else { inicio[i].to_u32() })
+        zi.u32(if m.curvas { 0xFFFF_FFFEu32 } else if farol { FAROL.to_u32() } else { inicio[i].to_u32() })
         zi.u64(g.uv)
     }
 

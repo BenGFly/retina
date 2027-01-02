@@ -291,12 +291,12 @@ needs { std.Unsafe, motor.nativo.Win, motor.nativo.Llama, std.sys.Fs } fails { E
         let (cam_mov, sig_cam) = camara_tramo(r.a, mut e, n, k, cam_prev, pose)
         cam_prev = sig_cam
         if r.estable.radio > 0 && k == r.a.trozos / 2 {
-            let _ = escribe_vecinas(r, mut e, n, t, pose)
+            let _ = escribe_vecinas(r, mut e, n, t, pose)?
             if f.vecinas != clave_movimiento(r) { fail ErrorCrudo { que: "en $ruta no coincide la clave de movimiento de los vecinos de $n" } }
         }
         pose(t, mut e)
-        let luces = escribe_instante(mut r, e, semilla_de(r.a, n), k, t, cam_mov)?
-        suma_instante(mut clave, r.subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, luces)
+        let subida = escribe_instante(mut r, e, semilla_de(r.a, n), k, t, cam_mov)?
+        suma_instante(mut clave, subida.mapa, r.r, e, r.estable.n_huesos, r.estable.n_pesos, subida.n_luces, subida.origen_luces)
     }
     if f.dinamica != clave.valor { fail ErrorCrudo { que: "en $ruta no coincide la clave de escena para $n. Comprueba la cámara, los materiales, las luces y la postura" } }
     // El revelado puede haber cambiado sin alterar un solo rayo.
