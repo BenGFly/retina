@@ -18,6 +18,12 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 
 ## [Unreleased]
 
+> [!WARNING]
+> **Before you update**
+> - With Blood 0.0.30, regenerate `.crudo` (CNDL 3) and `.rcpu` (RCPU 2) frames before resuming. Retina rebuilds `.vkcache` automatically. ([#70])
+> - JPEG 4:4:4 output can differ slightly because rounding changed in Blood 0.0.24. ([#70])
+> - Rebuild the C library because the `std.hot` ABI changed. ([#70])
+
 ### Added
 
 - An optional [Metal renderer](metal/README.md) for Apple Silicon supports stills, animation and live sessions. Thanks to @maxffarrell. ([#72])
@@ -25,6 +31,7 @@ A yellow **Warning** means that something of yours can stop working, or look dif
 ### Changed
 
 - Animated Vulkan frames reuse unchanged scene data and mesh lights. Retina skips or refits the top-level acceleration structure between shutter slices. ([#74])
+- Build Retina with Blood 0.0.30. Thanks to @maxffarrell. ([#75], [#70])
 
 ## [0.0.6] - 2027-01-01
 
@@ -243,9 +250,11 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
 [0.0.2]: https://github.com/BenGFly/retina/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/BenGFly/retina/tree/v0.0.1
 
+[#75]: https://github.com/BenGFly/retina/pull/75
 [#74]: https://github.com/BenGFly/retina/pull/74
 [#72]: https://github.com/BenGFly/retina/pull/72
 [#71]: https://github.com/BenGFly/retina/pull/71
+[#70]: https://github.com/BenGFly/retina/pull/70
 [#69]: https://github.com/BenGFly/retina/pull/69
 [#66]: https://github.com/BenGFly/retina/pull/66
 [#65]: https://github.com/BenGFly/retina/pull/65

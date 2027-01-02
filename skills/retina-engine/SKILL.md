@@ -5,7 +5,7 @@ description: Modify Retina rendering code or shaders, diagnose regressions, and 
 
 # retina-engine
 
-Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.23](https://github.com/anomalyco/blood/blob/v0.0.23/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
+Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
 
 Read [contribution requirements](https://github.com/BenGFly/retina/blob/main/CONTRIBUTING.md) and locate the subsystem on the agent guide’s engine map. Record the revision, Blood version, GPU, driver, scene, seeds and settings. Install NumPy and Pillow with `python -m pip install numpy Pillow`. Build the shaders and `cortos.feria.main` before each measurement (on Windows, `./shaders.ps1` then `./c.ps1 cortos.feria.main`). Reserve the GPU exclusively for both runs. Capture the baseline before editing.
 

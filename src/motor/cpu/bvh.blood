@@ -196,17 +196,28 @@ fn registra(mut h: Choque, uso: Uso, i: u64, c: Triangulo, z: f32) {
     if z > EPS && z < h.t { h = Choque { t: z, cara: i } }
 }
 
+// Igual que en simd.blood, redondea cada operación a f32. Vec3 usa intermedios f64.
+@inline(always)
+fn cruz32(a: math.Vec3, b: math.Vec3) -> math.Vec3 {
+    math.Vec3.new(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x)
+}
+
+@inline(always)
+fn producto32(a: math.Vec3, b: math.Vec3) -> f32 {
+    a.x*b.x + a.y*b.y + a.z*b.z
+}
+
 @inline(always)
 fn escalar(mut h: Choque, r: Rayo, i: u64, c: Triangulo) {
-    let p = r.d.cross(c.v)
+    let p = cruz32(r.d, c.v)
     let s = r.o.sub(c.a)
-    let q = s.cross(c.u)
-    let det = c.u.dot(p)
+    let q = cruz32(s, c.u)
+    let det = producto32(c.u, p)
     if det.abs() < 1.0e-10 { return }
-    let x = s.dot(p) / det
-    let y = r.d.dot(q) / det
+    let x = producto32(s, p) / det
+    let y = producto32(r.d, q) / det
     if x < 0.0 || y < 0.0 || x + y > 1.0 { return }
-    registra(mut h, r.uso, i, c, c.v.dot(q) / det)
+    registra(mut h, r.uso, i, c, producto32(c.v, q) / det)
 }
 
 @inline(always)

@@ -194,7 +194,7 @@ On Apple Silicon, the optional [native Metal renderer](metal/README.md) has a se
 
 The GPU remains the default. For the experimental [CPU renderer](#cpu-renderer), skip the GPU setup below.
 
-You need [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), Clang 16 or newer, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), [Open Image Denoise](https://www.openimagedenoise.org/) 2.5, [Node.js](https://nodejs.org/) 22+ for the CLI/MCP/continuity tools, [FFmpeg](https://ffmpeg.org/) for the videos and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
+You need [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30), Clang 16 or newer, the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), [Open Image Denoise](https://www.openimagedenoise.org/) 2.5, [Node.js](https://nodejs.org/) 22+ for the CLI/MCP/continuity tools, [FFmpeg](https://ffmpeg.org/) for the videos and a GPU with ray tracing (`VK_KHR_ray_query`). It has only been tested on NVIDIA: an RTX 5070 on Windows and a Tesla T4 on Linux.
 
 ### Windows 10 or 11
 
@@ -211,7 +211,7 @@ Open a new PowerShell 7 window (`pwsh`). Blood and Open Image Denoise go inside 
 git clone https://github.com/BenGFly/retina.git
 cd retina
 mkdir .tools/blood, .tools/oidn
-curl.exe -Lo .tools/blood.zip https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-windows-x86_64.zip
+curl.exe -Lo .tools/blood.zip https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-windows-x86_64.zip
 curl.exe -Lo .tools/oidn.zip https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x64.windows.zip
 tar -xf .tools/blood.zip -C .tools/blood
 tar -xf .tools/oidn.zip -C .tools/oidn --strip-components 1
@@ -251,7 +251,7 @@ For a live session, set `GLB_FILE` and optionally `GLB_CAMARA` in the environmen
 
 ### CPU renderer
 
-On x86-64 Linux, install Blood 0.0.23, Clang 16 or later, LLD and Git. From the repository root:
+On x86-64 Linux, install Blood 0.0.30, Clang 16 or later, LLD and Git. From the repository root:
 
 ```sh
 blood pkg fetch

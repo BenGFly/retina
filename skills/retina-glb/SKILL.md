@@ -5,7 +5,7 @@ description: Import Blender GLB assets into Retina, check a CPU still, or render
 
 # retina-glb
 
-Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.23](https://github.com/anomalyco/blood/blob/v0.0.23/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
+Run from a [Retina](https://github.com/BenGFly/retina) checkout. See [AGENTS.md](https://github.com/BenGFly/retina/blob/main/AGENTS.md) for the canonical workflow and [Blood v0.0.30](https://github.com/anomalyco/blood/blob/v0.0.30/skills/blood/SKILL.md) for language guidance. Match the tag to package.blood if the checkout differs.
 
 Preserve the source asset. Start with a bundled control to separate setup failures from import failures. On Linux:
 
